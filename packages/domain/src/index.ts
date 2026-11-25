@@ -75,3 +75,4 @@ export const egyptianGovernorate = (value: unknown): EgyptianGovernorate | null 
 
 export const egyptianGovernorateName = (value: unknown, locale: 'ar' | 'en' = 'ar'): string =>
   egyptianGovernorate(value)?.[locale] ?? (typeof value === 'string' ? value.trim() : '');
+export * from './permissions.js';

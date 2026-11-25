@@ -24,6 +24,9 @@ type Props = {
   onExcel: (shipping: boolean) => void;
   onHistory: () => void;
   onDocument: (action: DocumentAction, print: boolean) => void;
+  canExport?: boolean;
+  canPrint?: boolean;
+  canReadHistory?: boolean;
 };
 
 export function OrderOutputDialog({
@@ -34,6 +37,9 @@ export function OrderOutputDialog({
   onExcel,
   onDocument,
   onHistory,
+  canExport = true,
+  canPrint = true,
+  canReadHistory = true,
 }: Props) {
   const [mode, setMode] = useState<'download' | 'print'>('download');
   const copy = getOutputDialogCopy(locale);
@@ -104,6 +110,7 @@ export function OrderOutputDialog({
               <Stack className="order-output-dialog__excel-actions">
                 <Button
                   variant="outlined"
+                  disabled={!canExport}
                   onClick={() => {
                     onClose();
                     onExcel(false);
@@ -113,6 +120,7 @@ export function OrderOutputDialog({
                 </Button>
                 <Button
                   variant="outlined"
+                  disabled={!canExport}
                   onClick={() => {
                     onClose();
                     onExcel(true);
@@ -120,7 +128,7 @@ export function OrderOutputDialog({
                 >
                   {copy.shippingSheet}
                 </Button>
-                <Button variant="text" onClick={onHistory}>
+                <Button variant="text" onClick={onHistory} disabled={!canReadHistory}>
                   {tr(locale, 'spreadsheetHistory.button')}
                 </Button>
               </Stack>
@@ -152,6 +160,7 @@ export function OrderOutputDialog({
                           ? copy.printShipping
                           : copy.downloadShipping
                   }
+                  disabled={!canPrint}
                   onClick={() => {
                     onClose();
                     onDocument(item.action, mode === 'print');

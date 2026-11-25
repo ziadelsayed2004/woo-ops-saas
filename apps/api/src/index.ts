@@ -45,6 +45,8 @@ import {
   accountUpdateSchema,
   accountResetSchema,
   memberRoleUpdateSchema,
+  adminCreateSchema,
+  adminAccessSchema,
   invitationCreateSchema,
   invitationAcceptSchema,
   passwordChangeSchema,
@@ -91,7 +93,9 @@ import {
   encryptSecretEnvelope,
   decryptSecretEnvelope,
 } from '@woo-ops/connectors';
-import { AuthService, can, recordAudit } from './auth.js';
+import { AuthService, can, recordAudit, hashPassword } from './auth.js';
+import { hasAdminPermission } from '@woo-ops/domain';
+import { requiredAdminPermissions } from './admin-access.js';
 import { verifyWebhookSignature } from '@woo-ops/connectors';
 import { generateDocument } from '@woo-ops/documents';
 import type { DocumentFormat, DocumentOrder } from '@woo-ops/documents';
@@ -138,6 +142,14 @@ mkdirSync(exportStorageRoot, { recursive: true });
 mkdirSync(paymentProofStorageRoot, { recursive: true });
 const store = new SqliteStore(databasePath);
 const auth = new AuthService(store.db);
+// Reuse authentication only within one request. Every new request reads current permissions.
+const requestUsers = new WeakMap<Request, ReturnType<AuthService['current']>>();
+const currentRequestUser = (request: Request): ReturnType<AuthService['current']> => {
+  if (requestUsers.has(request)) return requestUsers.get(request) ?? null;
+  const user = auth.current(request);
+  requestUsers.set(request, user);
+  return user;
+};
 const boundedJobConfig = (
   name: string,
   fallback: number,
@@ -261,7 +273,7 @@ const sendApiError = (response: Response, status: number, code: string, message:
   });
 };
 const authenticatedUser = (request: Request, response: Response): CurrentUser | null => {
-  const user = auth.current(request);
+  const user = currentRequestUser(request);
   if (!user) {
     sendApiError(response, 401, 'AUTH_UNAUTHENTICATED', 'Authentication required');
     return null;
@@ -301,6 +313,7 @@ const operationContext = (user: CurrentUser, response: Response): AccountContext
 });
 const operationStatus = (error: unknown): number => {
   const code = error instanceof Error ? error.message : '';
+  if (code === 'MEMBER_PERMISSIONS_INVALID') return 400;
   if (code.includes('PERMISSION')) return 403;
   if (code.includes('NOT_FOUND')) return 404;
   if (code.includes('CONFLICT') || code.includes('EXPIRED') || code.includes('RETRY')) return 409;
@@ -464,6 +477,38 @@ app.use((request, response, next) => {
   }
   next();
 });
+app.use((request, response, next) => {
+  // Express routes are case-insensitive and accept trailing slashes by default.
+  const path = request.path.toLowerCase().replace(/\/+$/u, '');
+  if (
+    !path.startsWith('/api/v1/') ||
+    path.startsWith('/api/v1/auth/') ||
+    path.startsWith('/api/v1/webhooks/') ||
+    path === '/api/v1/connections/woocommerce/return'
+  ) {
+    next();
+    return;
+  }
+  const user = currentRequestUser(request);
+  if (!user || user.role === 'owner' || user.permissions == null) {
+    next();
+    return;
+  }
+  const required = requiredAdminPermissions(path, request.method, request.body?.action);
+  if (
+    required === 'owner' ||
+    !required.every((permission) => hasAdminPermission(user, permission))
+  ) {
+    sendApiError(
+      response,
+      403,
+      'ADMIN_PERMISSION_DENIED',
+      'This action is not allowed for this administrator',
+    );
+    return;
+  }
+  next();
+});
 const healthBody = (): {
   body: ReturnType<typeof healthResponseSchema.parse>;
   healthy: boolean;
@@ -612,7 +657,7 @@ app.get('/api/v1/operations/usage', (request, response) => {
   }
 });
 app.post('/api/v1/orders/query', (request, response) => {
-  const user = auth.current(request);
+  const user = currentRequestUser(request);
   if (!user) {
     response.status(401).json({
       error: {
@@ -810,7 +855,7 @@ app.get('/api/v1/customers/:customerKey', (request, response) => {
   }
 });
 app.get('/api/v1/orders/:orderId', (request, response) => {
-  const user = auth.current(request);
+  const user = currentRequestUser(request);
   if (!user) {
     response.status(401).json({
       error: {
@@ -1710,7 +1755,7 @@ app.post('/api/v1/auth/login', (request, response) => {
   }
 });
 app.get('/api/v1/auth/session', (request, response) => {
-  const user = auth.current(request);
+  const user = currentRequestUser(request);
   if (!user) {
     response.status(401).json({
       error: {
@@ -1724,7 +1769,7 @@ app.get('/api/v1/auth/session', (request, response) => {
   response.json({ user });
 });
 app.post('/api/v1/auth/logout', (request, response) => {
-  const currentUser = auth.current(request);
+  const currentUser = currentRequestUser(request);
   if (!currentUser) {
     response.status(204).end();
     return;
@@ -1902,6 +1947,53 @@ app.get('/api/v1/members', (request, response) => {
     sendOperationError(response, error);
   }
 });
+app.post('/api/v1/members', (request, response) => {
+  const user = requireMemberAdmin(request, response, true);
+  if (!user) return;
+  if (user.role !== 'owner') {
+    sendApiError(response, 403, 'FORBIDDEN', 'Super Admin required');
+    return;
+  }
+  const parsed = adminCreateSchema.safeParse(request.body);
+  if (!parsed.success) {
+    sendApiError(response, 400, 'MEMBER_INPUT_INVALID', 'Administrator data is invalid');
+    return;
+  }
+  try {
+    const { password, ...input } = parsed.data;
+    const member = store.createManagedAdmin(operationContext(user, response), {
+      ...input,
+      passwordHash: hashPassword(password),
+    });
+    response.status(201).json({ member });
+  } catch (error) {
+    sendOperationError(response, error);
+  }
+});
+app.patch('/api/v1/members/:userId/access', (request, response) => {
+  const user = requireMemberAdmin(request, response, true);
+  if (!user) return;
+  if (user.role !== 'owner') {
+    sendApiError(response, 403, 'FORBIDDEN', 'Super Admin required');
+    return;
+  }
+  const parsed = adminAccessSchema.safeParse(request.body);
+  if (!parsed.success) {
+    sendApiError(response, 400, 'MEMBER_INPUT_INVALID', 'Administrator access is invalid');
+    return;
+  }
+  try {
+    response.json({
+      member: store.updateManagedAdminAccess(
+        operationContext(user, response),
+        request.params.userId,
+        parsed.data,
+      ),
+    });
+  } catch (error) {
+    sendOperationError(response, error);
+  }
+});
 app.get('/api/v1/members/invitations', (request, response) => {
   const user = requireMemberAdmin(request, response);
   if (!user) return;
@@ -2043,7 +2135,7 @@ app.post('/api/v1/sessions/revoke-all', (request, response) => {
   }
 });
 app.get('/api/v1/audit-events', (request, response) => {
-  const user = auth.current(request);
+  const user = currentRequestUser(request);
   if (!user || !can(user.role, 'audit:read')) {
     response.status(401).json({
       error: {

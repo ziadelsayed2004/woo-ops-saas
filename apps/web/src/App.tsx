@@ -50,6 +50,7 @@ import { SpreadsheetHistoryDialog } from './SpreadsheetHistoryDialog';
 import { downloadWhenSpreadsheetReady } from './exportDownloads';
 import { getAppCopy, translate as tr, type TranslationKey } from './i18n';
 import { wooOrderExportColumns, wooShippingExportColumns } from './wooExportColumns';
+import { hasAdminPermission, type AdminPermission } from '@woo-ops/domain';
 import {
   EGYPTIAN_GOVERNORATES,
   egyptianGovernorate,
@@ -1272,12 +1273,14 @@ function OrderDetail({
   t,
   onClose,
   onUpdated,
+  canResync = true,
 }: {
   order: Order;
   locale: Locale;
   t: (typeof copy)[Locale];
   onClose: () => void;
   onUpdated?: (order: Order) => void;
+  canResync?: boolean;
 }) {
   const [tab, setTab] = useState(0);
   const [workflowMessage, setWorkflowMessage] = useState('');
@@ -1587,6 +1590,7 @@ function OrderDetail({
               <Button
                 variant="outlined"
                 onClick={() => void requestResync()}
+                disabled={!canResync}
                 className="order-detail__resync"
               >
                 {t.resync}
@@ -2965,6 +2969,10 @@ function ExportsWorkspace({
   currentOrderQuery,
   historyOnly = false,
   canDeleteHistory = false,
+  canReadExcel = true,
+  canWriteExcel = true,
+  canReadDocuments = true,
+  canWriteDocuments = true,
 }: {
   direction: Direction;
   t: (typeof copy)[Locale];
@@ -2972,6 +2980,10 @@ function ExportsWorkspace({
   currentOrderQuery: JsonRecord;
   historyOnly?: boolean;
   canDeleteHistory?: boolean;
+  canReadExcel?: boolean;
+  canWriteExcel?: boolean;
+  canReadDocuments?: boolean;
+  canWriteDocuments?: boolean;
 }) {
   const [profileId, setProfileId] = useState('');
   const [versionId, setVersionId] = useState('');
@@ -2986,6 +2998,12 @@ function ExportsWorkspace({
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [historyTab, setHistoryTab] = useState<ExportHistoryTab>(exportHistoryTabFromLocation);
+  const activeHistoryTab =
+    historyTab === 'documents' && canReadDocuments
+      ? 'documents'
+      : canReadExcel
+        ? 'spreadsheets'
+        : 'documents';
   const [spreadsheetHistoryOpen, setSpreadsheetHistoryOpen] = useState(false);
   const spreadsheetLocale = direction === 'rtl' ? 'ar' : 'en';
   const visibleDocumentArtifacts = documentFilesBatchId
@@ -3105,7 +3123,10 @@ function ExportsWorkspace({
 
   useEffect(() => {
     setLoading(true);
-    void Promise.all([...(historyOnly ? [] : [loadProfiles()]), loadDocumentBatches(true)])
+    void Promise.all([
+      ...(historyOnly || !canWriteExcel ? [] : [loadProfiles()]),
+      ...(canReadDocuments ? [loadDocumentBatches(true)] : []),
+    ])
       .catch(() => setMessage('EXPORT_LOAD_FAILED'))
       .finally(() => setLoading(false));
   }, []);
@@ -3209,20 +3230,21 @@ function ExportsWorkspace({
       {message && <Alert severity={message.endsWith('FAILED') ? 'error' : 'info'}>{message}</Alert>}
       <Paper variant="outlined" className="app-l3230c7">
         <Tabs
-          value={historyTab}
+          value={activeHistoryTab}
           onChange={(_event, value: ExportHistoryTab) => selectHistoryTab(value)}
           variant="scrollable"
           scrollButtons="auto"
           aria-label={tr(direction === 'rtl' ? 'ar' : 'en', 'inline.app.exportCommandTypes')}
         >
-          <Tab value="spreadsheets" label="Excel" />
+          <Tab value="spreadsheets" label="Excel" disabled={!canReadExcel} />
           <Tab
             value="documents"
+            disabled={!canReadDocuments}
             label={tr(direction === 'rtl' ? 'ar' : 'en', 'inline.app.invoicesPrint')}
           />
         </Tabs>
       </Paper>
-      {!historyOnly && (
+      {!historyOnly && canReadExcel && (
         <Paper variant="outlined" className="app-l3246c9">
           <Stack className="app-l3247c11">
             <Typography variant="h6" component="h2" className="app-l3248c13">
@@ -3256,7 +3278,7 @@ function ExportsWorkspace({
               <Button
                 variant="contained"
                 onClick={() => void createBatch()}
-                disabled={loading || !versionId}
+                disabled={loading || !versionId || !canWriteExcel}
               >
                 {loading ? (
                   <CircularProgress size={18} aria-label={t.loading} />
@@ -3283,7 +3305,7 @@ function ExportsWorkspace({
       />
       <Paper
         variant="outlined"
-        hidden={historyTab !== 'documents'}
+        hidden={activeHistoryTab !== 'documents'}
         className="app-export-history-panel"
         data-testid="export-document-jobs"
       >
@@ -3374,7 +3396,7 @@ function ExportsWorkspace({
                           size="small"
                           color="warning"
                           onClick={() => void retryDocumentBatch(batch.id)}
-                          disabled={loading}
+                          disabled={loading || !canWriteDocuments}
                         >
                           {t.retryDocumentBatch}
                         </Button>
@@ -3521,11 +3543,27 @@ const viewFromPath = (path: string): AppView => {
     'settings',
     'members',
     'operations',
+    'users',
   ];
   return supported.includes(value as AppView) ? (value as AppView) : 'orders';
 };
 
 const pathForView = (view: AppView): string => (view === 'orders' ? '/' : `/${view}`);
+
+const initialUserView = (user: AuthenticatedUser): AppView => {
+  const candidates: readonly [AppView, AdminPermission][] = [
+    ['orders', 'orders:read'],
+    ['catalog', 'catalog:read'],
+    ['members', 'customers:read'],
+    ['overview', 'analytics:read'],
+    ['exports', 'exports:read'],
+    ['exports', 'documents:read'],
+    ['connections', 'connections:read'],
+    ['settings', 'settings:read'],
+    ['operations', 'operations:read'],
+  ];
+  return candidates.find(([, permission]) => hasAdminPermission(user, permission))?.[0] ?? 'orders';
+};
 
 export function App({
   locale,
@@ -3649,6 +3687,8 @@ export function App({
         const body = (await response.json()) as { user: AuthenticatedUser };
         setAuthUser(body.user);
         setAuthStatus('authenticated');
+        if (window.location.pathname === '/' && !hasAdminPermission(body.user, 'orders:read'))
+          setView(initialUserView(body.user));
       })
       .catch(() => {
         if (active) setAuthStatus('unauthenticated');
@@ -3663,8 +3703,10 @@ export function App({
     const timer = window.setInterval(
       () => {
         void fetch('/api/v1/auth/session', { credentials: 'include' })
-          .then((response) => {
+          .then(async (response) => {
             if (response.status === 401) expireSession();
+            else if (response.ok)
+              setAuthUser(((await response.json()) as { user: AuthenticatedUser }).user);
           })
           .catch(() => undefined);
       },
@@ -4403,6 +4445,7 @@ export function App({
         onAuthenticated={(user) => {
           setAuthUser(user);
           setAuthStatus('authenticated');
+          if (!hasAdminPermission(user, 'orders:read')) setView(initialUserView(user));
           setSessionMessage('');
         }}
       />
@@ -4424,7 +4467,33 @@ export function App({
     { view: 'settings', label: adminLabel('settings', locale) },
     { view: 'members', label: adminLabel('members', locale) },
     { view: 'operations', label: adminLabel('operations', locale) },
+    ...(authUser.role === 'owner'
+      ? [{ view: 'users' as const, label: tr(locale, 'userManagement.title') }]
+      : []),
   ];
+  const viewPermission = (candidate: AppView): AdminPermission | null =>
+    ({
+      overview: 'analytics:read',
+      analytics: 'analytics:read',
+      orders: 'orders:read',
+      manual: 'orders:read',
+      'manual-create': 'orders:write',
+      catalog: 'catalog:read',
+      exports: 'exports:read',
+      connections: 'connections:read',
+      'field-mappings': 'connections:read',
+      settings: 'settings:read',
+      members: 'customers:read',
+      operations: 'operations:read',
+      users: null,
+    })[candidate] as AdminPermission | null;
+  const canView = (candidate: AppView) =>
+    candidate === 'users'
+      ? authUser.role === 'owner'
+      : candidate === 'exports'
+        ? hasAdminPermission(authUser, 'exports:read') ||
+          hasAdminPermission(authUser, 'documents:read')
+        : hasAdminPermission(authUser, viewPermission(candidate)!);
   const isAdminView = [
     'overview',
     'connections',
@@ -4432,6 +4501,7 @@ export function App({
     'settings',
     'members',
     'operations',
+    'users',
   ].includes(view);
 
   return (
@@ -4441,17 +4511,20 @@ export function App({
         locale={locale}
         userEmail={authUser.email}
         active={view === 'manual' || view === 'manual-create' ? 'orders' : view}
-        navigation={navigation.map((item) => ({
-          id: item.view,
-          label: item.label,
-          group: ['overview', 'orders', 'catalog', 'exports', 'analytics'].includes(item.view)
-            ? ('workspace' as const)
-            : ('management' as const),
-        }))}
+        navigation={navigation
+          .filter((item) => canView(item.view))
+          .map((item) => ({
+            id: item.view,
+            label: item.label,
+            group: ['overview', 'orders', 'catalog', 'exports', 'analytics'].includes(item.view)
+              ? ('workspace' as const)
+              : ('management' as const),
+          }))}
         onNavigate={(id) => setView(id as AppView)}
         onToggleLocale={onToggleLocale}
         onLogout={() => void logout()}
         onCreateManual={() => setView('manual-create')}
+        canCreateManual={authUser.role !== 'viewer' && hasAdminPermission(authUser, 'orders:write')}
       >
         {connectionNotice && view === 'connections' && (
           <Alert
@@ -4490,10 +4563,14 @@ export function App({
             </Tabs>
           </Paper>
         )}
-        {isAdminView ? (
+        {!canView(view) ? (
+          <Alert severity="warning">{tr(locale, 'userManagement.denied')}</Alert>
+        ) : isAdminView ? (
           <AdminWorkspace
             section={view as AdminSection}
-            canExport={authUser.role !== 'viewer'}
+            canExport={
+              authUser.role !== 'viewer' && hasAdminPermission(authUser, 'customers:write')
+            }
             locale={locale}
             onLocaleChange={onLocaleChange}
             onSessionExpired={expireSession}
@@ -4507,7 +4584,19 @@ export function App({
             t={t}
             savedViews={savedViews}
             currentOrderQuery={currentOrderQuery}
-            canDeleteHistory={authUser.role !== 'viewer'}
+            canDeleteHistory={
+              authUser.role !== 'viewer' && hasAdminPermission(authUser, 'exports:write')
+            }
+            canReadExcel={hasAdminPermission(authUser, 'exports:read')}
+            canWriteExcel={
+              authUser.role !== 'viewer' &&
+              hasAdminPermission(authUser, 'exports:write') &&
+              hasAdminPermission(authUser, 'orders:read')
+            }
+            canReadDocuments={hasAdminPermission(authUser, 'documents:read')}
+            canWriteDocuments={
+              authUser.role !== 'viewer' && hasAdminPermission(authUser, 'documents:write')
+            }
           />
         ) : view === 'analytics' ? (
           <AnalyticsWorkspace locale={locale} t={t} />
@@ -4541,14 +4630,24 @@ export function App({
               </Box>
               <Stack className="app-l4536c15">
                 {view === 'manual' && (
-                  <Button variant="contained" onClick={() => setView('manual-create')}>
+                  <Button
+                    variant="contained"
+                    onClick={() => setView('manual-create')}
+                    disabled={
+                      authUser.role === 'viewer' || !hasAdminPermission(authUser, 'orders:write')
+                    }
+                  >
                     {tr(locale, 'inline.app.newManualOrder')}
                   </Button>
                 )}
                 <Button variant="outlined" onClick={() => void loadOrders()} disabled={loading}>
                   {loading ? <CircularProgress size={18} aria-label={t.loading} /> : t.refresh}
                 </Button>
-                <Button variant="outlined" onClick={() => setSpreadsheetHistoryOpen(true)}>
+                <Button
+                  variant="outlined"
+                  onClick={() => setSpreadsheetHistoryOpen(true)}
+                  disabled={!hasAdminPermission(authUser, 'exports:read')}
+                >
                   {tr(locale, 'spreadsheetHistory.button')}
                 </Button>
                 <FormControl size="small" className="app-l4540c17">
@@ -4806,6 +4905,7 @@ export function App({
                     <Button
                       size="small"
                       color="warning"
+                      disabled={!hasAdminPermission(authUser, 'exports:write')}
                       onClick={() => void unexportSelectedOrder()}
                     >
                       {tr(locale, 'inline.app.reverseExportState')}
@@ -4819,6 +4919,13 @@ export function App({
             )}
             <OrderOutputDialog
               open={outputDialogOpen}
+              canExport={
+                authUser.role !== 'viewer' && hasAdminPermission(authUser, 'exports:write')
+              }
+              canPrint={
+                authUser.role !== 'viewer' && hasAdminPermission(authUser, 'documents:write')
+              }
+              canReadHistory={hasAdminPermission(authUser, 'exports:read')}
               locale={locale}
               count={selectAllMatching ? totalCount : selectedIds.size}
               onClose={() => setOutputDialogOpen(false)}
@@ -4834,7 +4941,9 @@ export function App({
             <SpreadsheetHistoryDialog
               open={spreadsheetHistoryOpen}
               locale={locale}
-              canDelete={authUser.role !== 'viewer'}
+              canDelete={
+                authUser.role !== 'viewer' && hasAdminPermission(authUser, 'exports:write')
+              }
               onClose={() => setSpreadsheetHistoryOpen(false)}
             />
             {selectionMessage && (
@@ -5026,6 +5135,11 @@ export function App({
         {selected && (
           <OrderDetail
             order={selected}
+            canResync={
+              authUser.role !== 'viewer' &&
+              hasAdminPermission(authUser, 'orders:write') &&
+              hasAdminPermission(authUser, 'connections:write')
+            }
             locale={locale}
             t={t}
             onClose={() => setSelected(null)}

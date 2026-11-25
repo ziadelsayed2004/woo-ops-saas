@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { SqliteStore } from '@woo-ops/persistence';
-import { AuthService } from '../src/auth.js';
+import { AuthService, hashPassword } from '../src/auth.js';
 
 const contextFor = (user, correlationId = randomUUID()) => ({
   accountId: user.accountId,
@@ -20,6 +20,109 @@ const fixture = () => {
   const auth = new AuthService(store.db);
   return { directory, store, auth };
 };
+
+test('managed admins cannot create users, change owner access or cross account boundaries', () => {
+  const { directory, store, auth } = fixture();
+  try {
+    const owner = auth.register('super@example.test', 'correct horse battery staple', 'Owner');
+    const other = auth.register('other@example.test', 'correct horse battery staple', 'Other');
+    const input = {
+      email: 'lura@example.test',
+      displayName: 'Lura',
+      passwordHash: hashPassword('new secure password'),
+      permissions: ['orders:read'],
+    };
+    const member = store.createManagedAdmin(contextFor(owner), input);
+    const admin = { id: member.userId, accountId: owner.accountId, role: 'admin' };
+    assert.throws(() => store.listMembers(contextFor(admin)), /PERMISSION_DENIED/);
+    assert.throws(
+      () => store.changeMemberRole(contextFor(admin), owner.id, 'admin'),
+      /PERMISSION_DENIED/,
+    );
+    assert.throws(() => store.revokeMembership(contextFor(admin), owner.id), /PERMISSION_DENIED/);
+    assert.equal(auth.login(input.email, 'new secure password').user.accountId, owner.accountId);
+    assert.throws(
+      () =>
+        store.createManagedAdmin(contextFor(admin), { ...input, email: 'elevate@example.test' }),
+      /PERMISSION_DENIED/,
+    );
+    assert.throws(
+      () =>
+        store.updateManagedAdminAccess(contextFor(other), member.userId, {
+          displayName: 'Intruder',
+          permissions: [],
+        }),
+      /MEMBER_NOT_FOUND/,
+    );
+    assert.throws(
+      () =>
+        store.updateManagedAdminAccess(contextFor(owner), owner.id, {
+          displayName: 'Owner',
+          permissions: [],
+        }),
+      /PERMISSION_DENIED/,
+    );
+    assert.throws(
+      () =>
+        store.updateManagedAdminAccess(contextFor(admin), owner.id, {
+          displayName: 'Owner',
+          permissions: [],
+        }),
+      /PERMISSION_DENIED/,
+    );
+    assert.throws(
+      () => store.createManagedAdmin(contextFor(other), input),
+      /MEMBER_EMAIL_CONFLICT/,
+    );
+    assert.equal(
+      store.listMembers(contextFor(owner)).find((item) => item.userId === member.userId)
+        .displayName,
+      'Lura',
+    );
+    const audit = store.db
+      .prepare('SELECT summary_json FROM audit_events WHERE action = ?')
+      .get('membership.admin-created');
+    assert.equal(audit.summary_json.includes(input.passwordHash), false);
+    assert.equal(
+      store.db.prepare('SELECT password_hash FROM users WHERE id = ?').get(member.userId)
+        .password_hash,
+      input.passwordHash,
+    );
+  } finally {
+    store.db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('schema 26 upgrade preserves the Super Admin login and existing orders', () => {
+  const { directory, store, auth } = fixture();
+  let upgraded;
+  try {
+    const owner = auth.register(
+      'existing-owner@example.test',
+      'correct horse battery staple',
+      'Existing',
+    );
+    const order = store.createManualOrder(contextFor(owner), {
+      currency: 'EGP',
+      lines: [{ name: 'Preserved product', quantity: 1, unitPriceMinor: '1000' }],
+    });
+    store.db.exec(
+      'ALTER TABLE account_memberships DROP COLUMN display_name; ALTER TABLE account_memberships DROP COLUMN permissions_json; DELETE FROM schema_migrations WHERE version = 27;',
+    );
+    store.db.close();
+    upgraded = new SqliteStore(join(directory, 'administration.sqlite'));
+    const login = new AuthService(upgraded.db).login(owner.email, 'correct horse battery staple');
+    assert.equal(login.user.role, 'owner');
+    assert.equal(login.user.permissions, null);
+    assert.equal(upgraded.getOrder(contextFor(owner), order.id).id, order.id);
+    assert.equal(upgraded.healthSnapshot().schemaVersion, 27);
+  } finally {
+    if (store.db.open) store.db.close();
+    if (upgraded?.db.open) upgraded.db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test('account administration is scoped, role protected, and revokes member sessions', () => {
   const { directory, store, auth } = fixture();
@@ -194,7 +297,7 @@ test('account settings validate timezone and health exposes migration and queue 
     );
     const health = store.healthSnapshot();
     assert.equal(health.database, 'connected');
-    assert.equal(health.schemaVersion, 26);
+    assert.equal(health.schemaVersion, 27);
     assert.deepEqual(health.queue, { queued: 0, running: 0, deadLettered: 0 });
   } finally {
     if (store.db.open) store.db.close();

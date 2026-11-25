@@ -57,6 +57,7 @@ const iconFor = (id: string): ReactNode =>
     'field-mappings': <MapOutlined />,
     settings: <SettingsOutlined />,
     members: <ManageAccountsOutlined />,
+    users: <ManageAccountsOutlined />,
     operations: <SyncOutlined />,
   })[id] ?? <DashboardOutlined />;
 
@@ -70,6 +71,7 @@ export function WorkspaceShell({
   onToggleLocale,
   onLogout,
   onCreateManual,
+  canCreateManual = true,
   children,
 }: {
   direction: 'rtl' | 'ltr';
@@ -81,6 +83,7 @@ export function WorkspaceShell({
   onToggleLocale: () => void;
   onLogout: () => void;
   onCreateManual: () => void;
+  canCreateManual?: boolean;
   children: ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -223,6 +226,7 @@ export function WorkspaceShell({
             variant="contained"
             size="small"
             onClick={onCreateManual}
+            disabled={!canCreateManual}
             className="workspace-shell-l288c11"
           >
             {copy.createManualOrder}

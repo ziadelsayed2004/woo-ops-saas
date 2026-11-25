@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { SqliteDatabase } from '@woo-ops/persistence';
+import { validateAdminPermissions, type AdminPermission } from '@woo-ops/domain';
 
 const SESSION_COOKIE = 'woo_ops_session';
 const CSRF_COOKIE = 'woo_ops_csrf';
@@ -8,7 +9,14 @@ const SESSION_DAYS = 14;
 const MAX_PASSWORD_LENGTH = 1024;
 const MAX_ACCOUNT_NAME_LENGTH = 160;
 
-type AuthUser = { id: string; email: string; accountId: string; role: string };
+type AuthUser = {
+  id: string;
+  email: string;
+  accountId: string;
+  role: string;
+  displayName?: string;
+  permissions?: readonly AdminPermission[] | null;
+};
 type SessionRow = {
   user_id: string;
   account_id: string;
@@ -17,6 +25,8 @@ type SessionRow = {
   revoked_at: string | null;
   email: string;
   role: string;
+  display_name: string;
+  permissions_json: string | null;
 };
 
 const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
@@ -65,6 +75,27 @@ const setCookies = (response: Response, session: string, csrf: string): void => 
 export class AuthService {
   constructor(private readonly db: SqliteDatabase) {}
 
+  private access(
+    user: AuthUser,
+    existing?: { display_name: string; permissions_json: string | null },
+  ): AuthUser {
+    const membership =
+      existing ??
+      (this.db
+        .prepare(
+          'SELECT display_name, permissions_json FROM account_memberships WHERE account_id = ? AND user_id = ?',
+        )
+        .get(user.accountId, user.id) as { display_name: string; permissions_json: string | null });
+    return {
+      ...user,
+      displayName: membership.display_name,
+      permissions:
+        user.role === 'owner' || membership.permissions_json === null
+          ? null
+          : validateAdminPermissions(JSON.parse(membership.permissions_json)),
+    };
+  }
+
   registrationOpen(): boolean {
     if (process.env.NODE_ENV !== 'production') return true;
     const row = this.db.prepare('SELECT COUNT(*) AS total FROM accounts').get() as {
@@ -97,7 +128,12 @@ export class AuthService {
         now.toISOString(),
       );
     return {
-      user: { id: row.id, email: row.email, accountId: row.account_id, role: row.role },
+      user: this.access({
+        id: row.id,
+        email: row.email,
+        accountId: row.account_id,
+        role: row.role,
+      }),
       session,
       csrf,
     };
@@ -155,14 +191,22 @@ export class AuthService {
     if (!token) return null;
     const row = this.db
       .prepare(
-        "SELECT s.user_id, s.account_id, s.csrf_hash, s.expires_at, s.revoked_at, u.email, m.role FROM sessions s JOIN users u ON u.id = s.user_id JOIN account_memberships m ON m.user_id = s.user_id AND m.account_id = s.account_id AND m.status = 'active' WHERE s.token_hash = ? LIMIT 1",
+        "SELECT s.user_id, s.account_id, s.csrf_hash, s.expires_at, s.revoked_at, u.email, m.role, m.display_name, m.permissions_json FROM sessions s JOIN users u ON u.id = s.user_id JOIN account_memberships m ON m.user_id = s.user_id AND m.account_id = s.account_id AND m.status = 'active' WHERE s.token_hash = ? LIMIT 1",
       )
       .get(hashToken(token)) as SessionRow | undefined;
     if (!row || row.revoked_at || row.expires_at <= new Date().toISOString()) return null;
     this.db
       .prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ? AND revoked_at IS NULL')
       .run(new Date().toISOString(), hashToken(token));
-    return { id: row.user_id, email: row.email, accountId: row.account_id, role: row.role };
+    return this.access(
+      {
+        id: row.user_id,
+        email: row.email,
+        accountId: row.account_id,
+        role: row.role,
+      },
+      row,
+    );
   }
 
   verifyCurrentPassword(userId: string, accountId: string, currentPassword: string): void {

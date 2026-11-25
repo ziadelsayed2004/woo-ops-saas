@@ -82,6 +82,27 @@ export const connectionDisconnectSchema = z
   })
   .strict();
 export const memberRoleUpdateSchema = z.object({ role: accountRoleSchema }).strict();
+const adminPermissionsSchema = z
+  .array(
+    z
+      .string()
+      .regex(
+        /^(orders|catalog|customers|analytics|exports|documents|connections|settings|operations):(read|write)$/u,
+      ),
+  )
+  .max(18);
+export const adminAccessSchema = z
+  .object({
+    displayName: z.string().trim().min(1).max(120),
+    permissions: adminPermissionsSchema,
+  })
+  .strict();
+export const adminCreateSchema = adminAccessSchema
+  .extend({
+    email: z.string().trim().email().max(320),
+    password: z.string().min(12).max(1024),
+  })
+  .strict();
 export const invitationCreateSchema = z
   .object({
     email: z.string().trim().email().max(320),

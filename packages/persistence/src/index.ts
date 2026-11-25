@@ -12,6 +12,8 @@ import {
 export type { RecoveryFilter, RecoveryItem, RecoveryReport } from './customer-recovery.js';
 import {
   calculateStoreTaxes,
+  validateAdminPermissions,
+  type AdminPermission,
   taxAddress,
   validateStoreTaxPolicy,
   type StoreTaxPolicy,
@@ -731,6 +733,8 @@ export type MemberRecord = Readonly<{
   createdAt: string;
   updatedAt: string;
   revokedAt: string | null;
+  displayName?: string;
+  permissions?: readonly AdminPermission[] | null;
 }>;
 export type InvitationRecord = Readonly<{
   id: string;
@@ -1849,7 +1853,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = 26;
+export const schemaVersion = 27;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2529,6 +2533,12 @@ const migrations: readonly Migration[] = [
     sql: `ALTER TABLE customer_recovery_reports ADD COLUMN history_deleted_at TEXT;
       CREATE INDEX customer_reports_visible_history ON customer_recovery_reports(account_id, created_at DESC, id DESC)
       WHERE history_deleted_at IS NULL;`,
+  },
+  {
+    version: 27,
+    name: 'managed-admin-access',
+    sql: `ALTER TABLE account_memberships ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
+      ALTER TABLE account_memberships ADD COLUMN permissions_json TEXT;`,
   },
 ];
 
@@ -3663,6 +3673,18 @@ export class SqliteStore {
     return context.actorId as string;
   }
 
+  private requireMemberManager(context: AccountContext): string {
+    const actorId = this.requireAccountAdmin(context);
+    const membership = this.db
+      .prepare(
+        'SELECT permissions_json, role FROM account_memberships WHERE account_id = ? AND user_id = ?',
+      )
+      .get(context.accountId, actorId) as { permissions_json: string | null; role: string };
+    if (membership.role !== 'owner' && membership.permissions_json !== null)
+      throw new Error('MEMBER_MANAGEMENT_PERMISSION_DENIED');
+    return actorId;
+  }
+
   resetAccountOperationalData(context: AccountContext): {
     deletedRecords: number;
     preservedConnections: number;
@@ -4363,10 +4385,11 @@ export class SqliteStore {
   }
 
   listMembers(context: AccountContext): MemberRecord[] {
-    this.requireAccountAdmin(context);
+    this.requireMemberManager(context);
     const rows = this.db
       .prepare(
-        `SELECT u.id AS user_id, u.email, m.role, m.status, m.created_at, m.updated_at, m.revoked_at
+        `SELECT u.id AS user_id, u.email, m.role, m.status, m.created_at, m.updated_at, m.revoked_at,
+          m.display_name, m.permissions_json
          FROM account_memberships m JOIN users u ON u.id = m.user_id
          WHERE m.account_id = ? ORDER BY CASE m.status WHEN 'active' THEN 0 ELSE 1 END, u.email, u.id`,
       )
@@ -4378,6 +4401,8 @@ export class SqliteStore {
       created_at: string;
       updated_at: string;
       revoked_at: string | null;
+      display_name: string;
+      permissions_json: string | null;
     }>;
     return rows.map((row) => ({
       userId: row.user_id,
@@ -4387,14 +4412,106 @@ export class SqliteStore {
       createdAt: row.created_at,
       updatedAt: row.updated_at || row.created_at,
       revokedAt: row.revoked_at,
+      displayName: row.display_name,
+      permissions:
+        row.permissions_json === null
+          ? null
+          : validateAdminPermissions(JSON.parse(row.permissions_json)),
     }));
+  }
+
+  createManagedAdmin(
+    context: AccountContext,
+    input: {
+      email: string;
+      displayName: string;
+      passwordHash: string;
+      permissions: readonly string[];
+    },
+  ): MemberRecord {
+    if (this.assertMember(context) !== 'owner') throw new Error('ACCOUNT_OWNER_PERMISSION_DENIED');
+    const email = input.email.trim().toLowerCase();
+    const displayName = input.displayName.trim();
+    const permissions = validateAdminPermissions(input.permissions);
+    if (
+      !/^\S+@\S+\.\S+$/u.test(email) ||
+      email.length > 320 ||
+      !displayName ||
+      displayName.length > 120 ||
+      !/^scrypt\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{86}$/u.test(input.passwordHash)
+    )
+      throw new Error('MEMBER_INPUT_INVALID');
+    const id = randomId();
+    const now = new Date().toISOString();
+    this.db.transaction(() => {
+      if (this.db.prepare('SELECT 1 FROM users WHERE email = ?').get(email))
+        throw new Error('MEMBER_EMAIL_CONFLICT');
+      const count = this.db
+        .prepare('SELECT COUNT(*) AS count FROM account_memberships WHERE account_id = ?')
+        .get(context.accountId) as { count: number };
+      if (count.count >= 200) throw new Error('MEMBER_LIMIT_EXCEEDED');
+      this.db
+        .prepare(
+          'INSERT INTO users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(id, email, input.passwordHash, now, now);
+      this.db
+        .prepare(
+          `INSERT INTO account_memberships
+        (account_id, user_id, role, status, display_name, permissions_json, created_at, updated_at)
+        VALUES (?, ?, 'admin', 'active', ?, ?, ?, ?)`,
+        )
+        .run(context.accountId, id, displayName, JSON.stringify(permissions), now, now);
+      this.audit(context, 'membership.admin-created', 'membership', id, {
+        email,
+        displayName,
+        permissions,
+      });
+    })();
+    return this.listMembers(context).find((member) => member.userId === id) as MemberRecord;
+  }
+
+  updateManagedAdminAccess(
+    context: AccountContext,
+    userId: string,
+    input: {
+      displayName: string;
+      permissions: readonly string[];
+    },
+  ): MemberRecord {
+    if (this.assertMember(context) !== 'owner') throw new Error('ACCOUNT_OWNER_PERMISSION_DENIED');
+    const permissions = validateAdminPermissions(input.permissions);
+    const displayName = input.displayName.trim();
+    if (!displayName || displayName.length > 120) throw new Error('MEMBER_INPUT_INVALID');
+    const target = this.db
+      .prepare(
+        'SELECT role FROM account_memberships WHERE account_id = ? AND user_id = ? AND status = ?',
+      )
+      .get(context.accountId, userId, 'active') as { role: string } | undefined;
+    if (!target) throw new Error('MEMBER_NOT_FOUND');
+    if (target.role === 'owner' || context.actorId === userId)
+      throw new Error('MEMBER_OWNER_PERMISSION_DENIED');
+    if (target.role !== 'admin') throw new Error('MEMBER_ROLE_INVALID');
+    const now = new Date().toISOString();
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          'UPDATE account_memberships SET display_name = ?, permissions_json = ?, updated_at = ? WHERE account_id = ? AND user_id = ?',
+        )
+        .run(displayName, JSON.stringify(permissions), now, context.accountId, userId);
+      this.audit(context, 'membership.permissions-changed', 'membership', userId, {
+        displayName,
+        permissions,
+      });
+    })();
+    return this.listMembers(context).find((member) => member.userId === userId) as MemberRecord;
   }
 
   createInvitation(
     context: AccountContext,
     input: { email: string; role: Exclude<AccountRole, 'owner'>; expiresAt: string },
   ): InvitationRecord {
-    const actorId = this.requireAccountAdmin(context);
+    const actorId = this.requireMemberManager(context);
     const email = input.email.trim().toLowerCase();
     if (!/^\S+@\S+\.\S+$/u.test(email) || email.length > 320)
       throw new Error('INVITATION_EMAIL_INVALID');
@@ -4460,7 +4577,7 @@ export class SqliteStore {
   }
 
   listInvitations(context: AccountContext): InvitationRecord[] {
-    this.requireAccountAdmin(context);
+    this.requireMemberManager(context);
     const rows = this.db
       .prepare(
         `SELECT id, email, role, expires_at, accepted_at, revoked_at, created_at
@@ -4487,7 +4604,7 @@ export class SqliteStore {
   }
 
   revokeInvitation(context: AccountContext, invitationId: string): void {
-    this.requireAccountAdmin(context);
+    this.requireMemberManager(context);
     const result = this.db
       .prepare(
         'UPDATE account_invitations SET revoked_at = ? WHERE account_id = ? AND id = ? AND accepted_at IS NULL AND revoked_at IS NULL',
@@ -4575,7 +4692,7 @@ export class SqliteStore {
   }
 
   changeMemberRole(context: AccountContext, userId: string, role: AccountRole): MemberRecord {
-    const actorId = this.requireAccountAdmin(context);
+    const actorId = this.requireMemberManager(context);
     if (userId === actorId) throw new Error('MEMBER_SELF_ROLE_CHANGE');
     if (!['owner', 'admin', 'operator', 'viewer'].includes(role))
       throw new Error('MEMBER_ROLE_INVALID');
@@ -4614,7 +4731,7 @@ export class SqliteStore {
 
   revokeMembership(context: AccountContext, userId: string): void {
     const actorRole = this.assertMember(context);
-    const actorId = this.requireAccountAdmin(context);
+    const actorId = this.requireMemberManager(context);
     const target = this.db
       .prepare('SELECT role, status FROM account_memberships WHERE account_id = ? AND user_id = ?')
       .get(context.accountId, userId) as { role: AccountRole; status: string } | undefined;

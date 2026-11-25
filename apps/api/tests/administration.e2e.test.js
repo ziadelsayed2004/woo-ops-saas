@@ -137,6 +137,161 @@ test('account administration API enforces CSRF, scopes invitations, and reports 
     const members = await request('/api/v1/members', { headers: readHeaders });
     assert.equal(members.response.status, 200);
     assert.equal(members.body.items.length, 1);
+    assert.equal(members.body.items[0].role, 'owner');
+    const adminInput = {
+      displayName: 'Lura',
+      email: 'lura@example.test',
+      password: 'Lura test password 2026!',
+      permissions: ['orders:read', 'catalog:read'],
+    };
+    const createAdmin = (input = adminInput, headers = writeHeaders) =>
+      request('/api/v1/members', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(input),
+      });
+    assert.equal((await createAdmin(adminInput, readHeaders)).response.status, 403);
+    assert.equal((await createAdmin({ ...adminInput, role: 'owner' })).response.status, 400);
+    assert.equal(
+      (await createAdmin({ ...adminInput, permissions: ['orders:write'] })).response.status,
+      400,
+    );
+    assert.equal(
+      (await createAdmin({ ...adminInput, permissions: ['members:write'] })).response.status,
+      400,
+    );
+    const adminCreated = await createAdmin();
+    assert.equal(adminCreated.response.status, 201);
+    assert.equal(adminCreated.body.member.displayName, 'Lura');
+    assert.equal(adminCreated.body.member.role, 'admin');
+    assert.equal(JSON.stringify(adminCreated.body).includes(adminInput.password), false);
+    assert.equal(JSON.stringify(adminCreated.body).includes('scrypt'), false);
+    assert.equal((await createAdmin()).response.status, 409);
+    const adminLogin = await request('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: adminInput.email, password: adminInput.password }),
+    });
+    assert.equal(adminLogin.response.status, 200);
+    assert.deepEqual(adminLogin.body.user.permissions, adminInput.permissions);
+    assert.equal(adminLogin.body.user.accountId, login.body.user.accountId);
+    const adminCookies = cookiesFrom(adminLogin.response);
+    const adminHeaders = {
+      cookie: adminCookies,
+      'x-csrf-token': cookieValue(adminCookies, 'woo_ops_csrf'),
+    };
+    assert.equal(
+      (await request('/api/v1/catalog', { headers: adminHeaders })).response.status,
+      200,
+    );
+    assert.equal(
+      (await request('/api/v1/orders/query', { method: 'POST', headers: adminHeaders, body: '{}' }))
+        .response.status,
+      200,
+    );
+    for (const path of [
+      '/api/v1/members',
+      '/api/v1/export-batches',
+      '/api/v1/export-batches/unknown/download',
+      '/api/v1/document-artifacts/unknown',
+      '/api/v1/operations/jobs',
+      '/api/v1/customers',
+      '/api/v1/account',
+      '/api/v1/sessions',
+      '/API/V1/EXPORT-BATCHES',
+      '/api/v1/Export-Batches/unknown/download/',
+    ]) {
+      assert.equal((await request(path, { headers: adminHeaders })).response.status, 403, path);
+    }
+    assert.equal(
+      (await createAdmin({ ...adminInput, email: 'other@example.test' }, adminHeaders)).response
+        .status,
+      403,
+    );
+    assert.equal(
+      (
+        await request('/api/v1/manual-orders', {
+          method: 'POST',
+          headers: adminHeaders,
+          body: '{}',
+        })
+      ).response.status,
+      403,
+    );
+    assert.equal(
+      (
+        await request('/api/v1/bulk-jobs/preview', {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ action: 'create-export' }),
+        })
+      ).response.status,
+      403,
+    );
+    assert.equal(
+      (
+        await request(`/api/v1/members/${adminCreated.body.member.userId}/access`, {
+          method: 'PATCH',
+          headers: adminHeaders,
+          body: JSON.stringify({
+            displayName: 'Lura',
+            permissions: ['orders:read', 'orders:write'],
+          }),
+        })
+      ).response.status,
+      403,
+    );
+    assert.equal(
+      (
+        await request(`/api/v1/members/${login.body.user.id}/access`, {
+          method: 'PATCH',
+          headers: writeHeaders,
+          body: JSON.stringify({ displayName: 'Owner', permissions: [] }),
+        })
+      ).response.status,
+      403,
+    );
+    const editAccess = await request(`/api/v1/members/${adminCreated.body.member.userId}/access`, {
+      method: 'PATCH',
+      headers: writeHeaders,
+      body: JSON.stringify({ displayName: 'Lura updated', permissions: ['catalog:read'] }),
+    });
+    assert.equal(editAccess.response.status, 200);
+    // Revocation applies to an existing session, without waiting for a new login.
+    assert.equal(
+      (await request('/api/v1/orders/query', { method: 'POST', headers: adminHeaders, body: '{}' }))
+        .response.status,
+      403,
+    );
+    assert.equal(
+      (await request('/api/v1/catalog', { headers: adminHeaders })).response.status,
+      200,
+    );
+    assert.equal(
+      (await request('/api/v1/auth/session', { headers: adminHeaders })).body.user.displayName,
+      'Lura updated',
+    );
+    assert.equal(
+      (
+        await request(`/api/v1/members/${adminCreated.body.member.userId}`, {
+          method: 'DELETE',
+          headers: writeHeaders,
+        })
+      ).response.status,
+      204,
+    );
+    assert.equal(
+      (await request('/api/v1/auth/session', { headers: adminHeaders })).response.status,
+      401,
+    );
+    assert.equal(
+      (
+        await request('/api/v1/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ email: adminInput.email, password: adminInput.password }),
+        })
+      ).response.status,
+      401,
+    );
     const inviteeEmail = `invitee-${Date.now()}@example.test`;
     const invitation = await request('/api/v1/members/invitations', {
       method: 'POST',

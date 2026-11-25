@@ -1,6 +1,7 @@
 import { getAdminCopy, translate as tr } from './i18n';
 import './AdminWorkspaces.css';
 import { CustomerRecovery } from './CustomerRecovery';
+import { UserManagement } from './UserManagement';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -36,7 +37,7 @@ import {
 } from '@mui/material';
 
 export type AdminSection =
-  'overview' | 'connections' | 'field-mappings' | 'settings' | 'members' | 'operations';
+  'overview' | 'connections' | 'field-mappings' | 'settings' | 'members' | 'operations' | 'users';
 export type AdminLocale = 'ar' | 'en';
 export type AdminDirection = 'rtl' | 'ltr';
 const displayNumberLocale = (locale: AdminLocale) =>
@@ -46,6 +47,8 @@ export type AuthenticatedUser = {
   accountId: string;
   email: string;
   role: 'owner' | 'admin' | 'operator' | 'viewer';
+  permissions?: readonly string[] | null;
+  displayName?: string;
 };
 
 type Connection = {
@@ -2450,6 +2453,8 @@ export function AdminWorkspace({
   orderPreviewOpen: boolean;
 }) {
   const copy = translations[locale];
+  if (section === 'users')
+    return <UserManagement locale={locale} onSessionExpired={onSessionExpired} />;
   if (section === 'overview')
     return <OverviewWorkspace locale={locale} copy={copy} onSessionExpired={onSessionExpired} />;
   if (section === 'connections')
@@ -2480,9 +2485,11 @@ export function AdminWorkspace({
 }
 
 export const adminLabel = (section: AdminSection, locale: AdminLocale): string =>
-  section === 'members'
-    ? tr(locale, 'inline.admin.customers')
-    : translations[locale][section === 'field-mappings' ? 'mappings' : section];
+  section === 'users'
+    ? tr(locale, 'userManagement.title')
+    : section === 'members'
+      ? tr(locale, 'inline.admin.customers')
+      : translations[locale][section === 'field-mappings' ? 'mappings' : section];
 
 export const sessionExpiredLabel = (locale: AdminLocale): string =>
   translations[locale].sessionExpired;

@@ -1,0 +1,52 @@
+#root .user-management {
+  gap: 24px;
+  min-width: 0;
+}
+#root .user-management__form {
+  padding: 24px;
+  display: grid;
+  gap: 20px;
+}
+#root .user-management__fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+#root .user-management__fields .MuiFormControl-root {
+  min-width: 0;
+}
+#root .user-management__permission-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+#root .user-management__permission {
+  padding: 16px;
+}
+#root .user-management__actions,
+#root .user-management__password-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+@media (max-width: 899px) {
+  #root .user-management__fields,
+  #root .user-management__permission-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 599px) {
+  #root .user-management__fields,
+  #root .user-management__permission-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #root .user-management__form {
+    padding: 16px;
+  }
+}
+.user-management-dialog .MuiDialog-paper {
+  max-width: 420px;
+  border-radius: 12px;
+}
