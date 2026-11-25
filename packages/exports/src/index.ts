@@ -1,4 +1,9 @@
 import ExcelJS from 'exceljs';
+export {
+  generateManualImportTemplate,
+  parseManualImportWorkbook,
+  MANUAL_IMPORT_FILE_LIMIT,
+} from './manual-import.js';
 import { createHash } from 'node:crypto';
 import { egyptianGovernorateName } from '@woo-ops/domain';
 

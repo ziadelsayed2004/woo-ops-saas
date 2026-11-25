@@ -197,6 +197,8 @@ test('account administration API enforces CSRF, scopes invitations, and reports 
       '/api/v1/customers',
       '/api/v1/account',
       '/api/v1/sessions',
+      '/api/v1/manual-orders/imports/template',
+      '/api/v1/manual-orders/imports/unknown',
       '/API/V1/EXPORT-BATCHES',
       '/api/v1/Export-Batches/unknown/download/',
     ]) {

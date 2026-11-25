@@ -1,0 +1,30 @@
+.manual-order-import .MuiDialog-paper {
+  max-width: 880px;
+  border-radius: 12px;
+}
+.manual-order-import .manual-order-import__content {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.manual-order-import .manual-order-import__actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 24px;
+}
+.manual-order-import .manual-order-import__content > .manual-order-import__actions {
+  padding: 0;
+}
+.manual-order-import__file {
+  display: none;
+}
+@media (max-width: 599px) {
+  .manual-order-import .MuiDialog-paper {
+    margin: 12px;
+    width: calc(100% - 24px);
+  }
+  .manual-order-import .MuiDialogContent-root {
+    padding-inline: 16px;
+  }
+}

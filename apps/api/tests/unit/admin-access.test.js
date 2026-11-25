@@ -28,6 +28,8 @@ test('private downloads, preview POSTs and indirect bulk actions respect access'
   check('orders/query', 'POST', ['orders:read']);
   check('manual-orders', 'POST', ['orders:write']);
   check('manual-orders/tax-preview', 'POST', ['orders:read']);
+  check('manual-orders/imports/preview', 'POST', ['orders:write']);
+  check('manual-orders/imports/template', 'GET', ['orders:write']);
   check('export-batches/id/download', 'GET', ['exports:read']);
   check('export-profiles/id/preview', 'POST', ['exports:read']);
   check('document-artifacts/id', 'GET', ['documents:read']);

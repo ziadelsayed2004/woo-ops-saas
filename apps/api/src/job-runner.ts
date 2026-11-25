@@ -6,6 +6,7 @@ import {
 } from '@woo-ops/application';
 import { validateWooOrder } from '@woo-ops/connectors';
 import type { AnalyticsFilter, SqliteStore } from '@woo-ops/persistence';
+import { ManualOrderImports } from '@woo-ops/persistence';
 
 type WorkerContext = Readonly<{ accountId: string; correlationId: string }>;
 
@@ -152,6 +153,18 @@ export const createApiJobRunner = (
   });
 
   const syncEffect = requiredEffect('SYNC', options.effects?.sync);
+  runner.register('manual.import', async (job, context) => {
+    if (!isRecord(job.payload)) throw new Error('MANUAL_IMPORT_JOB_INVALID');
+    const id = requiredString(job.payload.importId, 'MANUAL_IMPORT_JOB_INVALID');
+    const imports = new ManualOrderImports(store);
+    for (;;) {
+      if (await context.isCancellationRequested()) return;
+      const result = imports.processNext(job.accountId, id, job.id, context.correlationId);
+      await context.reportProgress(Math.floor((result.completed * 100) / result.total));
+      if (result.done) return;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  });
   runner.register('sync.initial', syncEffect);
   runner.register('sync.incremental', syncEffect);
   runner.register('sync.reconcile', syncEffect);

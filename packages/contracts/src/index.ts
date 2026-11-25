@@ -506,6 +506,7 @@ export const bulkJobListSchema = z
   .strict();
 
 export const durableJobTypeSchema = z.enum([
+  'manual.import',
   'webhook.process',
   'sync.initial',
   'sync.incremental',

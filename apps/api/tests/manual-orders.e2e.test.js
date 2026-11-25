@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SqliteDatabase as Database, SqliteStore } from '@woo-ops/persistence';
+import ExcelJS from 'exceljs';
 
 const directory = mkdtempSync(join(tmpdir(), 'woo-api-manual-e2e-'));
 const databasePath = join(directory, 'e2e.sqlite');
@@ -212,6 +213,7 @@ try {
         externalId: '10',
         parentExternalId: null,
         name: 'Tax product',
+        sku: '00123',
         sourceJson: JSON.stringify({
           source: { id: 10, price: '100.00', tax_status: 'taxable', tax_class: '' },
         }),
@@ -278,6 +280,78 @@ try {
   assert.equal(automaticOrder.response.status, 201);
   assert.equal(automaticOrder.body.order.amounts.taxMinor, '1400');
   assert.equal(automaticOrder.body.order.taxMode, 'store');
+  const templateResponse = await fetch(`${baseUrl}/api/v1/manual-orders/imports/template`, {
+    headers,
+  });
+  assert.equal(templateResponse.status, 200);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Buffer.from(await templateResponse.arrayBuffer()));
+  workbook.worksheets[0].addRow([
+    'HTTP-001',
+    'Import customer',
+    '01001234567',
+    '',
+    'EGC',
+    'Cairo',
+    'Street 1',
+    '00123',
+    2,
+    '0',
+  ]);
+  workbook.worksheets[0].addRow(['HTTP-001', '', '', '', '', '', '', '00123', 1]);
+  const importBytes = await workbook.xlsx.writeBuffer();
+  const uploadHeaders = {
+    ...headers,
+    'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  };
+  const deniedUpload = await request('/api/v1/manual-orders/imports/preview', {
+    method: 'POST',
+    headers: { ...uploadHeaders, 'x-csrf-token': '' },
+    body: importBytes,
+  });
+  assert.equal(deniedUpload.response.status, 403);
+  const invalidUpload = await request('/api/v1/manual-orders/imports/preview', {
+    method: 'POST',
+    headers: uploadHeaders,
+    body: Buffer.from('invalid'),
+  });
+  assert.equal(invalidUpload.response.status, 400);
+  const upload = await request('/api/v1/manual-orders/imports/preview', {
+    method: 'POST',
+    headers: uploadHeaders,
+    body: importBytes,
+  });
+  assert.equal(upload.response.status, 200);
+  assert.deepEqual(upload.body.issues, []);
+  assert.equal(upload.body.batch.orderCount, 1);
+  assert.equal(upload.body.batch.lineCount, 2);
+  assert.equal(upload.body.batch.orders[0].totalMinor, '34200');
+  const importId = upload.body.batch.id;
+  const commit = await request(`/api/v1/manual-orders/imports/${importId}/commit`, {
+    method: 'POST',
+    headers,
+  });
+  assert.equal(commit.response.status, 202);
+  const repeatedCommit = await request(`/api/v1/manual-orders/imports/${importId}/commit`, {
+    method: 'POST',
+    headers,
+  });
+  assert.equal(repeatedCommit.body.batch.jobId, commit.body.batch.jobId);
+  let importState;
+  const importDeadline = Date.now() + 15000;
+  while (Date.now() < importDeadline) {
+    importState = await request(`/api/v1/manual-orders/imports/${importId}`, { headers });
+    if (importState.body.batch.status === 'completed') break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(importState.body.batch.status, 'completed');
+  assert.equal(importState.body.batch.completedCount, 1);
+  const duplicatedUpload = await request('/api/v1/manual-orders/imports/preview', {
+    method: 'POST',
+    headers: uploadHeaders,
+    body: importBytes,
+  });
+  assert.equal(duplicatedUpload.body.issues[0].code, 'MANUAL_IMPORT_REFERENCE_EXISTS');
   const readyConfig = await request('/api/v1/manual-orders/config', { headers });
   assert.equal(readyConfig.body.taxes.status, 'ready');
   const denied = await request('/api/v1/manual-orders/tax-preview', {
@@ -294,6 +368,10 @@ try {
     }),
   });
   const otherCookies = cookiesFrom(other.response);
+  const importIsolated = await request(`/api/v1/manual-orders/imports/${importId}`, {
+    headers: { cookie: otherCookies },
+  });
+  assert.equal(importIsolated.response.status, 404);
   const isolated = await request('/api/v1/manual-orders/tax-preview', {
     method: 'POST',
     headers: { cookie: otherCookies },

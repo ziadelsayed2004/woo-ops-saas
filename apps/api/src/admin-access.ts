@@ -20,7 +20,8 @@ export const requiredAdminPermissions = (
     if (path.endsWith('/resync')) return ['orders:write', 'connections:write'];
     return [`orders:${mode}`];
   }
-  if (resource === 'manual-orders') return [`orders:${mode}`];
+  if (resource === 'manual-orders')
+    return [path.includes('/imports') ? 'orders:write' : `orders:${mode}`];
   if (resource === 'catalog') return ['catalog:read'];
   if (resource === 'customers' || resource === 'customer-recovery') return [`customers:${mode}`];
   if (resource === 'analytics' || resource === 'cost-rules') return [`analytics:${mode}`];

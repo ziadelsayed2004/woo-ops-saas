@@ -20,6 +20,7 @@ import {
   type TaxProductLine,
 } from '@woo-ops/domain';
 export { SqliteDatabase } from './sqlite.js';
+export { ManualOrderImports } from './manual-import.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { validateSafeTemplate } from '@woo-ops/documents';
 import {
@@ -1853,7 +1854,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = 27;
+export const schemaVersion = 28;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2539,6 +2540,24 @@ const migrations: readonly Migration[] = [
     name: 'managed-admin-access',
     sql: `ALTER TABLE account_memberships ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
       ALTER TABLE account_memberships ADD COLUMN permissions_json TEXT;`,
+  },
+  {
+    version: 28,
+    name: 'manual-order-excel-imports',
+    sql: `CREATE TABLE manual_imports (
+      id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), created_by TEXT NOT NULL REFERENCES users(id),
+      content_hash TEXT NOT NULL, snapshot_json TEXT NOT NULL, job_id TEXT,
+      created_at TEXT NOT NULL, expires_at TEXT NOT NULL, completed_at TEXT, cancelled INTEGER NOT NULL DEFAULT 0, error TEXT,
+      UNIQUE(account_id, content_hash), UNIQUE(account_id, id)
+    );
+    CREATE TABLE manual_import_orders (
+      account_id TEXT NOT NULL, import_id TEXT NOT NULL, reference TEXT NOT NULL, order_id TEXT NOT NULL,
+      PRIMARY KEY(account_id, reference),
+      FOREIGN KEY(account_id, import_id) REFERENCES manual_imports(account_id, id),
+      FOREIGN KEY(account_id, order_id) REFERENCES orders(account_id, id)
+    );
+    CREATE INDEX manual_import_orders_batch ON manual_import_orders(account_id, import_id);
+    CREATE INDEX catalog_items_account_sku ON catalog_items(account_id, sku) WHERE remote_deleted_at IS NULL;`,
   },
 ];
 
@@ -3699,6 +3718,8 @@ export class SqliteStore {
       if (running.count > 0) throw new Error('ACCOUNT_RESET_BUSY');
       this.db.pragma('defer_foreign_keys = ON');
       const tables = [
+        'manual_import_orders',
+        'manual_imports',
         'customer_recovery_snapshots',
         'customer_recovery_reports',
         'document_artifacts',
@@ -6496,9 +6517,10 @@ export class SqliteStore {
       .prepare(
         `SELECT id, status, progress, last_error, updated_at FROM jobs
          WHERE account_id = ? AND type = 'analytics.rebuild'
+           AND (? = 'combined' OR COALESCE(json_extract(payload_json, '$.source'), 'combined') IN (?, 'combined'))
          ORDER BY updated_at DESC, id DESC LIMIT 1`,
       )
-      .get(context.accountId) as
+      .get(context.accountId, input.source ?? 'combined', input.source ?? 'combined') as
       | {
           id: string;
           status: DurableJob['status'];
@@ -6733,9 +6755,18 @@ export class SqliteStore {
       .prepare(
         `SELECT id, origin, connection_id, order_number, external_order_id, remote_status,
           local_status, export_state, stale_export_at, currency, grand_total_minor, source_hash,
-          remote_modified_at, remote_created_at, normalized_json, created_at FROM orders WHERE account_id = ? ORDER BY id ASC`,
+          remote_modified_at, remote_created_at, normalized_json, created_at FROM orders WHERE account_id = ?
+          ${source === 'combined' ? '' : 'AND origin = ?'} ${currency === undefined ? '' : 'AND currency = ?'} ORDER BY id ASC`,
       )
-      .all(context.accountId) as Array<Record<string, unknown>>;
+      .all(
+        context.accountId,
+        ...(source === 'combined' ? [] : [source]),
+        ...(currency === undefined ? [] : [currency]),
+      ) as Array<Record<string, unknown>>;
+    const manualCategories = new Map<string, string[]>();
+    const manualCatalogSelect = this.db.prepare(
+      "SELECT source_json FROM catalog_items WHERE account_id = ? AND kind = 'product' AND external_id = ? AND remote_deleted_at IS NULL LIMIT 2",
+    );
     const snapshotSelect = this.db.prepare(
       `SELECT id, account_id, order_id, line_id, rule_id, currency, source, effective_at,
         quantity, unit_cost_minor, total_cost_minor, source_hash, created_at
@@ -6797,8 +6828,25 @@ export class SqliteStore {
           overrideMap.set(overrideRow.line_id, costOverride(overrideRow));
       }
       const lines = Array.isArray(normalized.lines)
-        ? normalized.lines.map((line) => {
+        ? normalized.lines.map((value) => {
+            let line = value;
             if (!isRecord(line)) return line;
+            if (rowSource === 'manual' && line.categories === undefined && line.productId) {
+              const key = String(line.productId);
+              if (!manualCategories.has(key)) {
+                const catalog = manualCatalogSelect.all(context.accountId, key) as {
+                  source_json: string;
+                }[];
+                const product =
+                  catalog.length === 1 ? parseJsonRecord(catalog[0]!.source_json) : {};
+                const sourceProduct = projectionRecord(product.source);
+                manualCategories.set(
+                  key,
+                  projectionTextList(product.categories ?? sourceProduct.categories),
+                );
+              }
+              line = { ...line, categories: manualCategories.get(key) ?? [] };
+            }
             const lineKey =
               typeof line.lineId === 'string'
                 ? line.lineId

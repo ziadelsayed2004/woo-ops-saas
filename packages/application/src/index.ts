@@ -6,6 +6,7 @@ export const DURABLE_JOB_TYPES = [
   'sync.incremental',
   'sync.reconcile',
   'bulk.process',
+  'manual.import',
   'export.generate',
   'document.generate',
   'analytics.rebuild',

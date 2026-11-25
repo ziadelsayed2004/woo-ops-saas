@@ -172,6 +172,44 @@ test('isolates currency values from Arabic RTL reordering @analytics', async ({ 
   await expect(profit).toHaveText('680.00 EGP');
 });
 
+test('manual analytics stays isolated, uses manual statuses and survives refresh and filter resets @analytics', async ({
+  page,
+}) => {
+  const bodies = await mockAnalyticsApi(page);
+  await page.goto('/analytics?source=manual');
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Manual orders', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(
+    page.getByText(
+      'Metrics and breakdowns below only include local manual orders. WooCommerce orders are excluded.',
+    ),
+  ).toBeVisible();
+  await expect.poll(() => bodies.length).toBeGreaterThanOrEqual(3);
+  expect(bodies.every((body) => body.source === 'manual')).toBe(true);
+  await page.getByLabel('Order status', { exact: true }).click();
+  await page.getByRole('option', { name: 'Confirmed', exact: true }).click();
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect
+    .poll(() => bodies.some((body) => body.source === 'manual' && body.status === 'confirmed'))
+    .toBe(true);
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Manual orders', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.reload();
+  await expect(page.getByRole('tab', { name: 'Manual orders', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.getByRole('tab', { name: 'WooCommerce', exact: true }).click();
+  await expect(page).toHaveURL(/source=woo/u);
+  await expect.poll(() => bodies.at(-1)?.source).toBe('woo');
+});
+
 test('shows an explicit empty state when filters have no facts @analytics', async ({ page }) => {
   await mockAnalyticsApi(page, true);
   await openAnalytics(page);

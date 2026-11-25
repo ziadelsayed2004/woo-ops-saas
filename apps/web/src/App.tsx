@@ -46,6 +46,7 @@ import {
 } from './AdminWorkspaces';
 import { WorkspaceShell } from './WorkspaceShell';
 import { OrderOutputDialog } from './OrderOutputDialog';
+import { ManualOrderImport } from './ManualOrderImport';
 import { SpreadsheetHistoryDialog } from './SpreadsheetHistoryDialog';
 import { downloadWhenSpreadsheetReady } from './exportDownloads';
 import { getAppCopy, translate as tr, type TranslationKey } from './i18n';
@@ -541,6 +542,7 @@ const emptyAnalyticsFilters = (): AnalyticsFilterState => ({
 
 type AnalyticsDimension =
   | 'remoteStatus'
+  | 'localStatus'
   | 'governorate'
   | 'customer'
   | 'shippingMethod'
@@ -567,9 +569,26 @@ const analyticsMetricLabel = (key: AnalyticsMetricKey, t: (typeof copy)[Locale])
 const analyticsSourceLabel = (source: AnalyticsSource, t: (typeof copy)[Locale]): string =>
   source === 'woo' ? t.sourceWoo : source === 'manual' ? t.sourceManual : t.sourceCombined;
 
-function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Locale] }) {
-  const [filters, setFilters] = useState<AnalyticsFilterState>(emptyAnalyticsFilters);
-  const [appliedFilters, setAppliedFilters] = useState<AnalyticsFilterState>(emptyAnalyticsFilters);
+function AnalyticsWorkspace({
+  locale,
+  t,
+  canRebuild = true,
+}: {
+  locale: Locale;
+  t: (typeof copy)[Locale];
+  canRebuild?: boolean;
+}) {
+  const initialFilters = () => ({
+    ...emptyAnalyticsFilters(),
+    source:
+      new URLSearchParams(window.location.search).get('source') === 'manual'
+        ? ('manual' as const)
+        : ('woo' as const),
+  });
+  const [filters, setFilters] = useState<AnalyticsFilterState>(initialFilters);
+  const [appliedFilters, setAppliedFilters] = useState<AnalyticsFilterState>(initialFilters);
+  const analyticsSequence = useRef(0);
+  const analyticsSource = useRef(filters.source);
   const [dimension, setDimension] = useState<AnalyticsDimension>('product');
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -580,6 +599,7 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
     nextFilters: AnalyticsFilterState,
     nextDimension: AnalyticsDimension,
   ) => {
+    const sequence = ++analyticsSequence.current;
     setLoading(true);
     setError(false);
     const payload = {
@@ -624,20 +644,23 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
       const breakdown = (await breakdownResponse.json()) as {
         breakdown: { items: AnalyticsBreakdownItem[] };
       };
+      if (sequence !== analyticsSequence.current) return;
       setData({
         summary: summary.summary,
         timeseries: timeseries.timeseries.items,
         breakdown: breakdown.breakdown.items,
       });
     } catch {
+      if (sequence !== analyticsSequence.current) return;
       setError(true);
       setData(null);
     } finally {
-      setLoading(false);
+      if (sequence === analyticsSequence.current) setLoading(false);
     }
   };
 
   const rebuildAnalytics = async () => {
+    const source = appliedFilters.source;
     const payload = {
       ...(appliedFilters.source === 'combined' ? {} : { source: appliedFilters.source }),
       ...(appliedFilters.currency ? { currency: appliedFilters.currency } : {}),
@@ -667,16 +690,18 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
           lastError: string | null;
         };
       };
+      if (source !== analyticsSource.current) return;
       setRebuildJob(body.job);
       for (let attempt = 0; attempt < 60; attempt += 1) {
         if (body.job.status === 'succeeded' || body.job.status === 'failed') break;
         await new Promise((resolve) => setTimeout(resolve, 500));
         const statusResponse = await fetch(
-          `/api/v1/operations/jobs/${encodeURIComponent(body.job.id)}`,
+          `/api/v1/analytics/rebuilds/${encodeURIComponent(body.job.id)}`,
           { credentials: 'include' },
         );
         if (!statusResponse.ok) break;
         const statusBody = (await statusResponse.json()) as { job: AnalyticsRebuildJob };
+        if (source !== analyticsSource.current) return;
         setRebuildJob(statusBody.job);
         if (['succeeded', 'failed', 'dead-lettered'].includes(statusBody.job.status)) {
           if (statusBody.job.status === 'succeeded') await loadAnalytics(appliedFilters, dimension);
@@ -684,6 +709,7 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
         }
       }
     } catch {
+      if (source !== analyticsSource.current) return;
       setRebuildJob({
         id: 'local-error',
         status: 'failed',
@@ -715,22 +741,58 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
     key: K,
     value: AnalyticsFilterState[K],
   ) => setFilters((current) => ({ ...current, [key]: value }));
+  const changeSource = (source: 'woo' | 'manual') => {
+    analyticsSource.current = source;
+    analyticsSequence.current += 1;
+    const next = { ...emptyAnalyticsFilters(), source };
+    setFilters(next);
+    setAppliedFilters(next);
+    setData(null);
+    setRebuildJob(null);
+    if (dimension === 'remoteStatus' || dimension === 'localStatus')
+      setDimension(source === 'manual' ? 'localStatus' : 'remoteStatus');
+    const url = new URL(window.location.href);
+    url.searchParams.set('source', source);
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${url.pathname}${url.search}${url.hash}`,
+    );
+  };
 
   return (
     <Stack data-testid="analytics-workspace" className="app-l676c5">
+      <Paper variant="outlined">
+        <Tabs
+          value={appliedFilters.source}
+          onChange={(_event, value: 'woo' | 'manual') => changeSource(value)}
+          variant="fullWidth"
+          aria-label={tr(locale, 'manualImport.analyticsSources')}
+        >
+          <Tab value="woo" label={t.sourceWoo} />
+          <Tab value="manual" label={t.sourceManual} />
+        </Tabs>
+      </Paper>
       <Box>
         <Stack className="app-l678c9">
           <Box>
             <Typography variant="h4" component="h1" className="app-l680c13">
               {t.analyticsTitle}
             </Typography>
-            <Typography className="app-l683c13">{t.analyticsSubtitle}</Typography>
+            <Typography className="app-l683c13">
+              {appliedFilters.source === 'manual'
+                ? tr(locale, 'manualImport.manualAnalyticsHint')
+                : t.analyticsSubtitle}
+            </Typography>
           </Box>
           <Button
             variant="outlined"
             onClick={() => void rebuildAnalytics()}
             disabled={
-              loading || rebuildJob?.status === 'queued' || rebuildJob?.status === 'running'
+              !canRebuild ||
+              loading ||
+              rebuildJob?.status === 'queued' ||
+              rebuildJob?.status === 'running'
             }
           >
             {rebuildJob?.status === 'queued' || rebuildJob?.status === 'running'
@@ -762,7 +824,13 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
       >
         <Stack className="app-l719c9">
           <Stack className="app-l720c11">
-            <Chip label={tr(locale, 'inline.app.woocommerceData')} />
+            <Chip
+              label={
+                appliedFilters.source === 'manual'
+                  ? t.sourceManual
+                  : tr(locale, 'inline.app.woocommerceData')
+              }
+            />
             <Typography variant="body2" className="app-l722c13">
               {t.currencySeparated}
             </Typography>
@@ -800,8 +868,20 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
                 onChange={(event) => updateFilter('status', event.target.value)}
               >
                 <MenuItem value="">{t.all}</MenuItem>
-                <MenuItem value="processing">{t.processing}</MenuItem>
-                <MenuItem value="completed">{t.completed}</MenuItem>
+                {appliedFilters.source === 'manual'
+                  ? ['awaiting-payment-proof', 'confirmed', 'new'].map((status) => (
+                      <MenuItem key={status} value={status}>
+                        {manualStatusLabel(status, locale)}
+                      </MenuItem>
+                    ))
+                  : [
+                      <MenuItem key="processing" value="processing">
+                        {t.processing}
+                      </MenuItem>,
+                      <MenuItem key="completed" value="completed">
+                        {t.completed}
+                      </MenuItem>,
+                    ]}
                 <MenuItem value="cancelled">cancelled</MenuItem>
               </Select>
             </FormControl>
@@ -814,7 +894,7 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
               type="button"
               variant="text"
               onClick={() => {
-                const next = emptyAnalyticsFilters();
+                const next = { ...emptyAnalyticsFilters(), source: appliedFilters.source };
                 setFilters(next);
                 setAppliedFilters(next);
               }}
@@ -961,10 +1041,12 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
           </Stack>
 
           <Typography variant="caption" className="app-l936c11">
-            {tr(
-              locale,
-              'inline.app.calculatedFromReadOnlyWoocommerceOrderSnapshotsRefundsAreAttribu',
-            )}
+            {appliedFilters.source === 'manual'
+              ? tr(locale, 'manualImport.manualAnalyticsBasis')
+              : tr(
+                  locale,
+                  'inline.app.calculatedFromReadOnlyWoocommerceOrderSnapshotsRefundsAreAttribu',
+                )}
           </Typography>
 
           <Stack className="app-l943c11">
@@ -1077,7 +1159,10 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
               <Tab value="product" label={t.dimensionProduct} />
               <Tab value="category" label={t.dimensionCategory} />
               <Tab value="customer" label={t.dimensionCustomer} />
-              <Tab value="remoteStatus" label={t.dimensionRemoteStatus} />
+              <Tab
+                value={appliedFilters.source === 'manual' ? 'localStatus' : 'remoteStatus'}
+                label={appliedFilters.source === 'manual' ? t.localStatus : t.dimensionRemoteStatus}
+              />
               <Tab value="governorate" label={t.dimensionGovernorate} />
               <Tab value="shippingMethod" label={t.dimensionShipping} />
               <Tab value="paymentMethod" label={t.payment} />
@@ -1110,7 +1195,9 @@ function AnalyticsWorkspace({ locale, t }: { locale: Locale; t: (typeof copy)[Lo
                       <TableCell>
                         {dimension === 'governorate'
                           ? `${egyptianGovernorateName(item.key, locale)} (${item.key})`
-                          : (item.label ?? item.key)}
+                          : dimension === 'localStatus'
+                            ? manualStatusLabel(item.key, locale)
+                            : (item.label ?? item.key)}
                       </TableCell>
                       <TableCell>{item.currency}</TableCell>
                       <TableCell>
@@ -3598,6 +3685,7 @@ export function App({
   const [selectAllMatching, setSelectAllMatching] = useState(false);
   const [selectionMessage, setSelectionMessage] = useState('');
   const [outputDialogOpen, setOutputDialogOpen] = useState(false);
+  const [manualImportOpen, setManualImportOpen] = useState(false);
   const [spreadsheetHistoryOpen, setSpreadsheetHistoryOpen] = useState(false);
   const [selectionError, setSelectionError] = useState(false);
   const [exportHistoryRevision, setExportHistoryRevision] = useState(0);
@@ -4599,7 +4687,13 @@ export function App({
             }
           />
         ) : view === 'analytics' ? (
-          <AnalyticsWorkspace locale={locale} t={t} />
+          <AnalyticsWorkspace
+            locale={locale}
+            t={t}
+            canRebuild={
+              authUser.role !== 'viewer' && hasAdminPermission(authUser, 'analytics:write')
+            }
+          />
         ) : view === 'catalog' ? (
           <CatalogWorkspace locale={locale} onSync={() => setView('connections')} />
         ) : view === 'manual-create' ? (
@@ -4639,6 +4733,35 @@ export function App({
                   >
                     {tr(locale, 'inline.app.newManualOrder')}
                   </Button>
+                )}
+                {view === 'manual' && (
+                  <>
+                    <Button
+                      variant="outlined"
+                      onClick={() => setManualImportOpen(true)}
+                      disabled={
+                        authUser.role === 'viewer' || !hasAdminPermission(authUser, 'orders:write')
+                      }
+                    >
+                      {tr(locale, 'manualImport.title')}
+                    </Button>
+                    <Button
+                      variant="text"
+                      disabled={!hasAdminPermission(authUser, 'analytics:read')}
+                      onClick={() => {
+                        setView('analytics');
+                        const url = new URL(window.location.href);
+                        url.searchParams.set('source', 'manual');
+                        window.history.replaceState(
+                          window.history.state,
+                          '',
+                          `${url.pathname}${url.search}`,
+                        );
+                      }}
+                    >
+                      {tr(locale, 'manualImport.manualAnalytics')}
+                    </Button>
+                  </>
                 )}
                 <Button variant="outlined" onClick={() => void loadOrders()} disabled={loading}>
                   {loading ? <CircularProgress size={18} aria-label={t.loading} /> : t.refresh}
@@ -4936,6 +5059,15 @@ export function App({
               onHistory={() => {
                 setOutputDialogOpen(false);
                 setSpreadsheetHistoryOpen(true);
+              }}
+            />
+            <ManualOrderImport
+              open={manualImportOpen}
+              onClose={() => setManualImportOpen(false)}
+              locale={locale}
+              accountId={authUser.accountId}
+              onImported={() => {
+                void loadOrders();
               }}
             />
             <SpreadsheetHistoryDialog

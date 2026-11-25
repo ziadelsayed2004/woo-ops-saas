@@ -67,7 +67,7 @@ import {
   customerRecoveryQuerySchema,
   customerRecoveryExportSchema,
 } from '@woo-ops/contracts';
-import { SqliteStore, ORDER_FILTER_CATALOG } from '@woo-ops/persistence';
+import { SqliteStore, ORDER_FILTER_CATALOG, ManualOrderImports } from '@woo-ops/persistence';
 import type {
   AccountContext,
   AccountRole,
@@ -99,7 +99,12 @@ import { requiredAdminPermissions } from './admin-access.js';
 import { verifyWebhookSignature } from '@woo-ops/connectors';
 import { generateDocument } from '@woo-ops/documents';
 import type { DocumentFormat, DocumentOrder } from '@woo-ops/documents';
-import { previewExport } from '@woo-ops/exports';
+import {
+  previewExport,
+  generateManualImportTemplate,
+  parseManualImportWorkbook,
+  MANUAL_IMPORT_FILE_LIMIT,
+} from '@woo-ops/exports';
 import type { ExportProfile as EngineExportProfile } from '@woo-ops/exports';
 import { readPrivatePdf, writePrivatePdf } from './document-files.js';
 import { createExportEffect } from './export-effect.js';
@@ -142,6 +147,8 @@ mkdirSync(exportStorageRoot, { recursive: true });
 mkdirSync(paymentProofStorageRoot, { recursive: true });
 const store = new SqliteStore(databasePath);
 const auth = new AuthService(store.db);
+const manualImports = new ManualOrderImports(store);
+let manualImportTemplate: Promise<Uint8Array> | null = null;
 // Reuse authentication only within one request. Every new request reads current permissions.
 const requestUsers = new WeakMap<Request, ReturnType<AuthService['current']>>();
 const currentRequestUser = (request: Request): ReturnType<AuthService['current']> => {
@@ -451,6 +458,11 @@ app.use((request, response, next) => {
       ['image/jpeg', 'image/png', 'application/pdf'].includes(
         String(request.headers['content-type'] ?? '').toLowerCase(),
       )
+    ) &&
+    !(
+      request.path.toLowerCase().replace(/\/+$/u, '') === '/api/v1/manual-orders/imports/preview' &&
+      String(request.headers['content-type'] ?? '').toLowerCase() ===
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     )
   ) {
     sendApiError(response, 415, 'CONTENT_TYPE_NOT_SUPPORTED', 'JSON request body required');
@@ -574,6 +586,7 @@ const operationJobInput = (value: {
     | 'sync.incremental'
     | 'sync.reconcile'
     | 'bulk.process'
+    | 'manual.import'
     | 'export.generate'
     | 'document.generate'
     | 'analytics.rebuild'
@@ -995,6 +1008,97 @@ app.post('/api/v1/orders/:orderId/notes', (request, response) => {
     sendOperationError(response, error);
   }
 });
+app.get('/api/v1/manual-orders/imports/template', async (request, response) => {
+  const user = authenticatedUser(request, response);
+  if (!user) return;
+  if (!can(user.role, 'operations:write')) {
+    sendApiError(response, 403, 'FORBIDDEN', 'Write access required');
+    return;
+  }
+  try {
+    manualImportTemplate ??= generateManualImportTemplate();
+    const bytes = await manualImportTemplate;
+    response.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    response.setHeader(
+      'Content-Disposition',
+      'attachment; filename="manual-orders-import-template.xlsx"',
+    );
+    response.send(Buffer.from(bytes));
+  } catch {
+    manualImportTemplate = null;
+    sendApiError(response, 400, 'MANUAL_IMPORT_FILE_INVALID', 'Template could not be generated');
+  }
+});
+app.post(
+  '/api/v1/manual-orders/imports/preview',
+  (request, response, next) => {
+    const user = requireOperationWrite(request, response);
+    if (!user) return;
+    const key = `manual-import:${user.accountId}`;
+    const current = attempts.get(key);
+    if (current && current.resetAt > Date.now() && current.count >= 10) {
+      sendApiError(
+        response,
+        429,
+        'MANUAL_IMPORT_RATE_LIMITED',
+        'Please wait before uploading another workbook',
+      );
+      return;
+    }
+    if (!current || current.resetAt <= Date.now())
+      attempts.set(key, { count: 1, resetAt: Date.now() + 60000 });
+    else current.count += 1;
+    next();
+  },
+  express.raw({
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    limit: MANUAL_IMPORT_FILE_LIMIT,
+  }),
+  async (request, response) => {
+    const user = requireOperationWrite(request, response);
+    if (!user) return;
+    if (!Buffer.isBuffer(request.body)) {
+      sendApiError(response, 400, 'MANUAL_IMPORT_FILE_INVALID', 'Upload an XLSX workbook');
+      return;
+    }
+    try {
+      const parsed = await parseManualImportWorkbook(request.body);
+      if (parsed.issues.length) {
+        response.json({ issues: parsed.issues, batch: null });
+        return;
+      }
+      response.json(manualImports.preview(operationContext(user, response), parsed.rows));
+    } catch (error) {
+      sendOperationError(response, error);
+    }
+  },
+);
+app.get('/api/v1/manual-orders/imports/:importId', (request, response) => {
+  const user = authenticatedUser(request, response);
+  if (!user) return;
+  try {
+    response.json({
+      batch: manualImports.status(operationContext(user, response), request.params.importId),
+    });
+  } catch (error) {
+    sendOperationError(response, error);
+  }
+});
+for (const action of ['commit', 'cancel'] as const)
+  app.post(`/api/v1/manual-orders/imports/:importId/${action}`, (request, response) => {
+    const user = requireOperationWrite(request, response);
+    if (!user) return;
+    try {
+      response.status(action === 'commit' ? 202 : 200).json({
+        batch: manualImports[action](operationContext(user, response), request.params.importId),
+      });
+    } catch (error) {
+      sendOperationError(response, error);
+    }
+  });
 app.post('/api/v1/manual-orders', (request, response) => {
   const user = requireOperationWrite(request, response);
   if (!user) return;
@@ -3173,6 +3277,20 @@ app.get('/api/v1/document-artifacts/:artifactId', (request, response) => {
       sendApiError(response, 404, 'DOCUMENT_ARTIFACT_NOT_FOUND', 'Document artifact not found');
       return;
     }
+    sendOperationError(response, error);
+  }
+});
+app.get('/api/v1/analytics/rebuilds/:jobId', (request, response) => {
+  const user = authenticatedUser(request, response);
+  if (!user) return;
+  try {
+    const job = store.getJob(operationContext(user, response), request.params.jobId);
+    if (job.type !== 'analytics.rebuild') {
+      sendApiError(response, 404, 'JOB_NOT_FOUND', 'Analytics job not found');
+      return;
+    }
+    response.json({ job });
+  } catch (error) {
     sendOperationError(response, error);
   }
 });
