@@ -17,6 +17,7 @@ import {
   DialogTitle,
   Drawer,
   FormControl,
+  FormHelperText,
   IconButton,
   InputLabel,
   LinearProgress,
@@ -47,6 +48,13 @@ import {
 import { WorkspaceShell } from './WorkspaceShell';
 import { OrderOutputDialog } from './OrderOutputDialog';
 import { ManualOrderImport } from './ManualOrderImport';
+import {
+  normalizeManualPhone,
+  validManualQuantity,
+  validateManualOrderForm,
+  validateManualProof,
+  type ManualField,
+} from './manualOrderValidation';
 import { SpreadsheetHistoryDialog } from './SpreadsheetHistoryDialog';
 import { downloadWhenSpreadsheetReady } from './exportDownloads';
 import { getAppCopy, translate as tr, type TranslationKey } from './i18n';
@@ -1279,10 +1287,23 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({
+  title,
+  children,
+  heading = 'h6',
+}: {
+  title: string;
+  children: ReactNode;
+  heading?: 'h2' | 'h6';
+}) {
   return (
     <Box className="app-section">
-      <Typography variant="subtitle1" gutterBottom className="app-section__title">
+      <Typography
+        variant="subtitle1"
+        component={heading}
+        gutterBottom
+        className="app-section__title"
+      >
         {title}
       </Typography>
       {children}
@@ -1992,7 +2013,14 @@ function ManualOrderForm({
   const [tags, setTags] = useState('manual');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const [touched, setTouched] = useState<Partial<Record<ManualField, boolean>>>({});
+  const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
+  const [proofUploaded, setProofUploaded] = useState(false);
+  const submitLock = useRef(false);
+  const validationSummary = useRef<HTMLDivElement>(null);
+  const proofInput = useRef<HTMLInputElement>(null);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     const loadAllProducts = async (): Promise<{ items: CatalogItemView[] }> => {
@@ -2027,13 +2055,15 @@ function ManualOrderForm({
       .then(([catalogResponse, configResponse]) => {
         setCatalog(
           catalogResponse.items.filter(
-            (item) => (item.kind === 'product' || item.kind === 'variation') && item.price !== null,
+            (item) =>
+              (item.kind === 'product' || item.kind === 'variation') &&
+              /^\d+(?:\.\d{1,2})?$/u.test(item.price ?? ''),
           ),
         );
         setConfig(configResponse);
         setCurrency(configResponse.currency);
       })
-      .catch(() => setError(true));
+      .catch(() => setError('CONFIG_FAILED'));
   }, []);
   const selectCatalogProduct = (id: string) => {
     setSelectedCatalogId(id);
@@ -2071,7 +2101,7 @@ function ManualOrderForm({
   const currentManualLine = () => {
     const item = catalog.find((candidate) => candidate.id === selectedCatalogId);
     const parsedQuantity = Number(quantity);
-    if (!item || !Number.isInteger(parsedQuantity) || parsedQuantity < 1) return null;
+    if (!item || !validManualQuantity(quantity)) return null;
     return {
       catalogId: item.id,
       name: productName,
@@ -2083,8 +2113,9 @@ function ManualOrderForm({
     };
   };
   const addCurrentLine = () => {
+    setTouched((current) => ({ ...current, product: true, quantity: true }));
     const line = currentManualLine();
-    if (!line) return;
+    if (!line || manualLines.length >= 500) return;
     setManualLines((current) => [...current, line]);
     selectCatalogProduct('');
     setQuantity('1');
@@ -2103,10 +2134,19 @@ function ManualOrderForm({
     feesMinor: feesMinor || '0',
   });
   const taxSettingsReady = config?.taxes?.status === 'ready';
+  const financeValid =
+    /^\d{0,18}$/u.test(discountMinor) &&
+    /^\d{0,18}$/u.test(feesMinor) &&
+    BigInt(discountMinor || '0') <=
+      taxLines.reduce((sum, line) => sum + BigInt(line.unitPriceMinor) * BigInt(line.quantity), 0n);
+  const responseCode = async (response: Response, fallback: string): Promise<string> => {
+    const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
+    return body?.error?.code ?? fallback;
+  };
   useEffect(() => {
     setTaxPreview(null);
     setTaxPreviewError('');
-    if (!taxSettingsReady || !taxLines.length || !governorate) return;
+    if (!taxSettingsReady || !taxLines.length || !governorate || !financeValid) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void fetch('/api/v1/manual-orders/tax-preview', {
@@ -2117,22 +2157,26 @@ function ManualOrderForm({
         body: taxPreviewKey,
       })
         .then(async (response) => {
-          if (!response.ok) throw new Error('STORE_TAX_PREVIEW_FAILED');
+          if (!response.ok)
+            throw new Error(await responseCode(response, 'STORE_TAX_PREVIEW_FAILED'));
           const body = (await response.json()) as {
             amounts: Record<string, string>;
             policyHash: string;
           };
           if (!controller.signal.aborted) setTaxPreview({ key: taxPreviewKey, ...body });
         })
-        .catch(() => {
-          if (!controller.signal.aborted) setTaxPreviewError('STORE_TAX_PREVIEW_FAILED');
+        .catch((failure: unknown) => {
+          if (!controller.signal.aborted)
+            setTaxPreviewError(
+              failure instanceof Error ? failure.message : 'STORE_TAX_PREVIEW_FAILED',
+            );
         });
     }, 300);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [taxPreviewKey, taxSettingsReady]);
+  }, [taxPreviewKey, taxSettingsReady, financeValid]);
   const taxPreviewReady = taxPreview?.key === taxPreviewKey;
   const totalMinor = taxPreviewReady ? (taxPreview.amounts.grandTotalMinor ?? '0') : '0';
   const taxMinor = taxPreviewReady ? (taxPreview.amounts.taxMinor ?? '0') : '';
@@ -2140,116 +2184,285 @@ function ManualOrderForm({
   const selectedCatalogItem =
     catalog.find((candidate) => candidate.id === selectedCatalogId) ?? null;
 
+  const validationText = (key: keyof (typeof import('./locales/en.json'))['manualValidation']) =>
+    tr(locale, `manualValidation.${key}`);
+  const issues = validateManualOrderForm({
+    name: customerName,
+    email: customerEmail,
+    phone: customerPhone,
+    address,
+    city,
+    postcode,
+    governorate,
+    shippingSelected: Boolean(selectedShippingRate),
+    selectedProduct: Boolean(selectedCatalogItem),
+    quantity,
+    lines: taxLines,
+    discount: discountMinor,
+    fees: feesMinor,
+    notes,
+    tags,
+    proof: paymentProof,
+    ...(config ? { proofTypes: config.proofTypes, proofMaxBytes: config.proofMaxBytes } : {}),
+    taxReady: taxPreviewReady,
+    taxSettingsReady,
+    taxError: Boolean(taxPreviewError),
+  });
+  const fieldError = (field: ManualField) =>
+    submitted || touched[field] ? issues.find((issue) => issue.field === field) : undefined;
+  const fieldProps = (field: ManualField) => ({
+    id: `manual-field-${field}`,
+    disabled: saving,
+    error: Boolean(fieldError(field)),
+    helperText: fieldError(field) ? validationText(fieldError(field)!.message) : undefined,
+    onBlur: () => setTouched((current) => ({ ...current, [field]: true })),
+  });
+  const serverErrorText = (code: string) => {
+    if (code.includes('CONFIG') || code.includes('CATALOG_FAILED'))
+      return validationText('loadFailed');
+    if (code.includes('CATALOG_PRICE') || code.includes('CATALOG_ITEM'))
+      return validationText('priceChanged');
+    if (code.includes('SHIPPING')) return validationText('shippingChanged');
+    if (code.includes('TAX')) return validationText('taxFailed');
+    if (code.includes('PROOF')) return validationText('proofUploadFailed');
+    if (code.includes('CONFIRM') || code.includes('VERSION'))
+      return validationText('confirmFailed');
+    if (
+      code.includes('FORBIDDEN') ||
+      code.includes('PERMISSION') ||
+      code.includes('CSRF') ||
+      code.includes('AUTH')
+    )
+      return validationText('permission');
+    return validationText('saveFailed');
+  };
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitLock.current) return;
+    setSubmitted(true);
     const pendingLine = currentManualLine();
     const lines = [...manualLines, ...(pendingLine ? [pendingLine] : [])];
-    if (
-      lines.length === 0 ||
-      !governorate ||
-      !paymentProof ||
-      !config ||
-      !taxSettingsReady ||
-      !taxPreviewReady
-    ) {
-      setError(true);
+    if (!createdOrder && (issues.length || !config || !taxPreview)) {
+      window.requestAnimationFrame(() => {
+        validationSummary.current?.focus({ preventScroll: true });
+        validationSummary.current?.scrollIntoView({ block: 'start' });
+      });
       return;
     }
+    if (
+      createdOrder &&
+      !proofUploaded &&
+      validateManualProof(paymentProof, config?.proofTypes, config?.proofMaxBytes)
+    ) {
+      setError('PAYMENT_PROOF_INVALID');
+      return;
+    }
+    submitLock.current = true;
     setSaving(true);
-    setError(false);
+    setError('');
+    let failureStage = 'MANUAL_ORDER_CREATE_FAILED';
     try {
-      const response = await fetch('/api/v1/manual-orders', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() },
-        credentials: 'include',
-        body: JSON.stringify({
-          currency: currency.trim().toUpperCase(),
-          taxMode: 'store',
-          taxPolicyHash: taxPreview.policyHash,
-          customer: { name: customerName, email: customerEmail, phone: customerPhone },
-          billing: {
-            first_name: customerName,
-            email: customerEmail,
-            phone: customerPhone,
-            country: 'EG',
-            state: governorate,
-            city,
-            postcode,
-            address_1: address,
-          },
-          shipping: {
-            first_name: customerName,
-            address_1: address,
-            state: governorate,
-            country: 'EG',
-            city,
-            postcode,
-          },
-          payment: { method: 'bank-transfer', title: 'Bank transfer' },
-          shippingMethod: {
-            methodId: selectedShippingRate?.methodId ?? 'configured-rate',
-            title: selectedShippingRate?.title ?? governorate,
-          },
-          lines: lines.map((line) => ({
-            name: line.name,
-            ...(line.sku ? { sku: line.sku } : {}),
-            productId: line.productId,
-            ...(line.variationId ? { variationId: line.variationId } : {}),
-            quantity: line.quantity,
-            unitPriceMinor: line.unitPriceMinor,
-          })),
-          shippingCollectedMinor: shippingMinor,
-          discountMinor,
-          feesMinor,
-          localStatus,
-          tags: tags
-            .split(',')
-            .map((tag) => tag.trim())
-            .filter(Boolean),
-          notes,
-        }),
-      });
-      if (!response.ok) throw new Error('MANUAL_ORDER_CREATE_FAILED');
-      const body = (await response.json()) as OrderResponse;
-      let savedOrder = body.order;
-      if (paymentProof) {
+      let savedOrder = createdOrder;
+      if (!savedOrder) {
+        const response = await fetch('/api/v1/manual-orders', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() },
+          credentials: 'include',
+          body: JSON.stringify({
+            currency: currency.trim().toUpperCase(),
+            taxMode: 'store',
+            taxPolicyHash: taxPreview!.policyHash,
+            customer: {
+              name: customerName.trim(),
+              email: customerEmail.trim(),
+              phone: normalizeManualPhone(customerPhone),
+            },
+            billing: {
+              first_name: customerName.trim(),
+              email: customerEmail.trim(),
+              phone: normalizeManualPhone(customerPhone),
+              country: 'EG',
+              state: governorate,
+              city,
+              postcode,
+              address_1: address.trim(),
+            },
+            shipping: {
+              first_name: customerName.trim(),
+              address_1: address.trim(),
+              state: governorate,
+              country: 'EG',
+              city,
+              postcode,
+            },
+            payment: { method: 'bank-transfer', title: 'Bank transfer' },
+            shippingMethod: {
+              methodId: selectedShippingRate?.methodId ?? 'configured-rate',
+              title: selectedShippingRate?.title ?? governorate,
+            },
+            lines: lines.map((line) => ({
+              name: line.name,
+              ...(line.sku ? { sku: line.sku } : {}),
+              productId: line.productId,
+              ...(line.variationId ? { variationId: line.variationId } : {}),
+              quantity: line.quantity,
+              unitPriceMinor: line.unitPriceMinor,
+            })),
+            shippingCollectedMinor: shippingMinor,
+            discountMinor: discountMinor || '0',
+            feesMinor: feesMinor || '0',
+            localStatus,
+            tags: tags
+              .split(',')
+              .map((tag) => tag.trim())
+              .filter(Boolean),
+            ...(notes.trim() ? { notes: notes.trim() } : {}),
+          }),
+        });
+        if (!response.ok)
+          throw new Error(await responseCode(response, 'MANUAL_ORDER_CREATE_FAILED'));
+        const body = (await response.json()) as OrderResponse;
+        savedOrder = body.order;
+        setCreatedOrder(savedOrder);
+      } else {
+        failureStage = 'MANUAL_ORDER_CONFIRM_FAILED';
+        const current = await fetch(`/api/v1/orders/${encodeURIComponent(savedOrder.id)}`, {
+          credentials: 'include',
+        });
+        if (!current.ok)
+          throw new Error(await responseCode(current, 'MANUAL_ORDER_CONFIRM_FAILED'));
+        savedOrder = ((await current.json()) as OrderResponse).order;
+      }
+      if (savedOrder.localStatus === 'confirmed') {
+        setSaved(true);
+        onSaved(savedOrder);
+        return;
+      }
+      if (paymentProof && !proofUploaded) {
+        failureStage = 'PAYMENT_PROOF_UPLOAD_FAILED';
         const proofResponse = await fetch(
-          `/api/v1/manual-orders/${encodeURIComponent(body.order.id)}/payment-proof`,
+          `/api/v1/manual-orders/${encodeURIComponent(savedOrder.id)}/payment-proof`,
           {
             method: 'POST',
             credentials: 'include',
             headers: {
               'content-type': paymentProof.type,
-              'x-file-name': paymentProof.name,
+              'x-file-name': encodeURIComponent(paymentProof.name),
+              'x-file-name-encoding': 'uri-component',
               'x-csrf-token': csrfToken(),
             },
             body: paymentProof,
           },
         );
-        if (!proofResponse.ok) throw new Error('PAYMENT_PROOF_UPLOAD_FAILED');
-        const confirmResponse = await fetch(
-          `/api/v1/manual-orders/${encodeURIComponent(body.order.id)}`,
-          {
-            method: 'PATCH',
-            credentials: 'include',
-            headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() },
-            body: JSON.stringify({ version: 1, localStatus: 'confirmed' }),
-          },
-        );
-        if (!confirmResponse.ok) throw new Error('MANUAL_ORDER_CONFIRM_FAILED');
-        savedOrder = ((await confirmResponse.json()) as OrderResponse).order;
+        if (!proofResponse.ok) {
+          const code = await responseCode(proofResponse, 'PAYMENT_PROOF_UPLOAD_FAILED');
+          if (code !== 'PAYMENT_PROOF_CONFLICT') throw new Error(code);
+        }
+        setProofUploaded(true);
       }
+      failureStage = 'MANUAL_ORDER_CONFIRM_FAILED';
+      const confirmResponse = await fetch(
+        `/api/v1/manual-orders/${encodeURIComponent(savedOrder.id)}`,
+        {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() },
+          body: JSON.stringify({
+            version: typeof savedOrder.version === 'number' ? savedOrder.version : 1,
+            localStatus: 'confirmed',
+          }),
+        },
+      );
+      if (!confirmResponse.ok)
+        throw new Error(await responseCode(confirmResponse, 'MANUAL_ORDER_CONFIRM_FAILED'));
+      savedOrder = ((await confirmResponse.json()) as OrderResponse).order;
       setSaved(true);
       onSaved(savedOrder);
-    } catch {
-      setError(true);
+    } catch (failure: unknown) {
+      setError(
+        failure instanceof Error && !(failure instanceof TypeError)
+          ? failure.message
+          : failureStage,
+      );
     } finally {
+      submitLock.current = false;
       setSaving(false);
     }
   };
 
+  const proofPicker = (
+    <Box>
+      <Button
+        type="button"
+        onClick={() => proofInput.current?.click()}
+        variant="outlined"
+        color={fieldError('proof') ? 'error' : 'primary'}
+        className="app-l2408c11"
+        disabled={saving || proofUploaded}
+      >
+        {paymentProof ? paymentProof.name : tr(locale, 'inline.app.uploadTransferProof')}
+      </Button>
+      <input
+        ref={proofInput}
+        hidden
+        type="file"
+        accept="image/jpeg,image/png,application/pdf"
+        aria-label={tr(locale, 'inline.app.uploadTransferProof')}
+        aria-describedby="manual-proof-help"
+        onChange={(event) => {
+          setPaymentProof(event.target.files?.[0] ?? null);
+          setTouched((current) => ({ ...current, proof: true }));
+          setError('');
+        }}
+      />
+      <FormHelperText id="manual-proof-help" error={Boolean(fieldError('proof'))}>
+        {fieldError('proof')
+          ? validationText(fieldError('proof')!.message)
+          : tr(locale, 'inline.app.jpgPngOrPdfUpTo5Mb')}
+      </FormHelperText>
+      {paymentProof && !fieldError('proof') && (
+        <Alert severity="success" data-testid="payment-proof-selected" className="app-l2418c13">
+          {tr(locale, 'inline.app.transferProofSelected')} <bdi>{paymentProof.name}</bdi>
+        </Alert>
+      )}
+    </Box>
+  );
+
+  if (createdOrder)
+    return (
+      <Paper
+        component="form"
+        noValidate
+        onSubmit={submit}
+        variant="outlined"
+        className="app-l2142c5"
+      >
+        <Stack className="app-l2143c7">
+          <Typography variant="h4" component="h1">
+            {validationText('finishTitle')}
+          </Typography>
+          <Alert severity="info">
+            {tr(locale, 'manualValidation.savedPending', {
+              number: createdOrder.orderNumber ?? createdOrder.id,
+            })}
+          </Alert>
+          {error && <Alert severity="error">{serverErrorText(error)}</Alert>}
+          {proofPicker}
+          <Stack className="app-l2452c9">
+            <Button disabled={saving} onClick={() => onSaved(createdOrder)}>
+              {validationText('viewSaved')}
+            </Button>
+            <Button type="submit" variant="contained" disabled={saving}>
+              {saving ? t.loading : validationText('retryFinish')}
+            </Button>
+          </Stack>
+        </Stack>
+      </Paper>
+    );
+
   return (
-    <Paper component="form" onSubmit={submit} variant="outlined" className="app-l2142c5">
+    <Paper component="form" noValidate onSubmit={submit} variant="outlined" className="app-l2142c5">
       <Stack className="app-l2143c7">
         <Box>
           <Typography variant="h4" component="h1" className="app-l2145c11">
@@ -2258,21 +2471,49 @@ function ManualOrderForm({
           <Typography className="app-l2148c11">{t.localOnly}</Typography>
         </Box>
         <Alert severity="info">{t.localOnly}</Alert>
-        {error && <Alert severity="error">{t.invalidManual}</Alert>}
+        {error && <Alert severity="error">{serverErrorText(error)}</Alert>}
+        {submitted && issues.length > 0 && (
+          <Alert
+            severity="error"
+            ref={validationSummary}
+            className="manual-order-validation-summary"
+            tabIndex={-1}
+            data-testid="manual-validation-summary"
+          >
+            {validationText('summary')}
+            <ul>
+              {issues.map((issue) => (
+                <li key={issue.field}>{validationText(issue.message)}</li>
+              ))}
+            </ul>
+          </Alert>
+        )}
+        {issues.length === 0 && !saving && (
+          <Alert
+            severity="success"
+            className="manual-order-validation-summary"
+            data-testid="manual-validation-ready"
+          >
+            {validationText('ready')}
+          </Alert>
+        )}
         {saved && <Alert severity="success">{t.createdManual}</Alert>}
-        <Section title={t.customer}>
+        <Section title={t.customer} heading="h2">
           <Box className="app-l2154c11">
             <TextField
               required
               fullWidth
               label={t.customerName}
+              {...fieldProps('name')}
               value={customerName}
               onChange={(event) => setCustomerName(event.target.value)}
             />
             <TextField
               fullWidth
               label={t.customerEmail}
+              {...fieldProps('email')}
               type="email"
+              inputProps={{ dir: 'ltr' }}
               value={customerEmail}
               onChange={(event) => setCustomerEmail(event.target.value)}
             />
@@ -2280,8 +2521,12 @@ function ManualOrderForm({
               required
               fullWidth
               label={t.customerPhone}
+              {...fieldProps('phone')}
+              type="tel"
+              autoComplete="tel"
+              inputProps={{ dir: 'ltr' }}
               value={customerPhone}
-              onChange={(event) => setCustomerPhone(event.target.value)}
+              onChange={(event) => setCustomerPhone(normalizeManualPhone(event.target.value))}
             />
           </Box>
           <Box className="app-l2183c11">
@@ -2289,10 +2534,16 @@ function ManualOrderForm({
               required
               fullWidth
               label={t.address}
+              {...fieldProps('address')}
               value={address}
               onChange={(event) => setAddress(event.target.value)}
             />
-            <FormControl required fullWidth disabled={!shippingRatesConfigured}>
+            <FormControl
+              required
+              fullWidth
+              disabled={saving || !shippingRatesConfigured}
+              error={Boolean(fieldError('governorate'))}
+            >
               <InputLabel id="manual-governorate-label">
                 {tr(locale, 'inline.app.governorate')}
               </InputLabel>
@@ -2300,6 +2551,8 @@ function ManualOrderForm({
                 labelId="manual-governorate-label"
                 label={tr(locale, 'inline.app.governorate')}
                 value={governorate}
+                onBlur={() => setTouched((current) => ({ ...current, governorate: true }))}
+                inputProps={{ 'aria-describedby': 'manual-governorate-help' }}
                 onChange={(event) => selectGovernorate(event.target.value)}
               >
                 {governorateRates.map(({ code, rate }) => (
@@ -2315,6 +2568,11 @@ function ManualOrderForm({
                   </MenuItem>
                 ))}
               </Select>
+              {fieldError('governorate') && (
+                <FormHelperText id="manual-governorate-help">
+                  {validationText(fieldError('governorate')!.message)}
+                </FormHelperText>
+              )}
             </FormControl>
           </Box>
           {config && !shippingRatesConfigured && (
@@ -2329,6 +2587,7 @@ function ManualOrderForm({
             <TextField
               fullWidth
               label={tr(locale, 'inline.app.manualCity')}
+              {...fieldProps('city')}
               value={city}
               onChange={(event) => setCity(event.target.value)}
               inputProps={{ maxLength: 120 }}
@@ -2336,13 +2595,14 @@ function ManualOrderForm({
             <TextField
               fullWidth
               label={tr(locale, 'inline.app.manualPostcode')}
+              {...fieldProps('postcode')}
               value={postcode}
               onChange={(event) => setPostcode(event.target.value)}
               inputProps={{ maxLength: 40 }}
             />
           </Box>
         </Section>
-        <Section title={t.items}>
+        <Section title={t.items} heading="h2">
           {catalog.length === 0 && config && (
             <Alert severity="warning" data-testid="manual-catalog-empty" className="app-l2241c13">
               {tr(
@@ -2354,6 +2614,7 @@ function ManualOrderForm({
           <Autocomplete
             fullWidth
             options={catalog}
+            disabled={saving}
             value={selectedCatalogItem}
             getOptionLabel={(item) => item.name}
             isOptionEqualToValue={(option, value) => option.id === value.id}
@@ -2376,15 +2637,23 @@ function ManualOrderForm({
               </Box>
             )}
             renderInput={(params) => (
-              <TextField {...params} required={manualLines.length === 0} label={t.productName} />
+              <TextField
+                {...params}
+                required={manualLines.length === 0}
+                label={t.productName}
+                error={Boolean(fieldError('product'))}
+                helperText={fieldProps('product').helperText}
+                onBlur={fieldProps('product').onBlur}
+              />
             )}
           />
           <Box className="app-l2276c11">
             <TextField
               required
               label={t.quantity}
+              {...fieldProps('quantity')}
               type="number"
-              inputProps={{ min: 1, step: 1 }}
+              inputProps={{ min: 1, max: 100000, step: 1 }}
               value={quantity}
               onChange={(event) => setQuantity(event.target.value)}
             />
@@ -2401,7 +2670,7 @@ function ManualOrderForm({
             <Button
               type="button"
               variant="outlined"
-              disabled={!selectedCatalogId}
+              disabled={saving || !selectedCatalogId}
               onClick={addCurrentLine}
             >
               {tr(locale, 'inline.app.addAnotherProduct')}
@@ -2434,6 +2703,7 @@ function ManualOrderForm({
                         <Button
                           type="button"
                           color="error"
+                          disabled={saving}
                           onClick={() =>
                             setManualLines((current) =>
                               current.filter((_item, itemIndex) => itemIndex !== index),
@@ -2450,7 +2720,7 @@ function ManualOrderForm({
             </TableContainer>
           )}
         </Section>
-        <Section title={t.finance}>
+        <Section title={t.finance} heading="h2">
           <Box className="app-l2355c11">
             <TextField label={t.currency} value={currency} InputProps={{ readOnly: true }} />
             <TextField
@@ -2462,6 +2732,7 @@ function ManualOrderForm({
             />
             <TextField
               label={t.discountMinor}
+              {...fieldProps('discount')}
               type="number"
               inputProps={{ min: 0, step: 1 }}
               value={discountMinor}
@@ -2477,6 +2748,7 @@ function ManualOrderForm({
             />
             <TextField
               label={t.feesMinor}
+              {...fieldProps('fees')}
               type="number"
               inputProps={{ min: 0, step: 1 }}
               value={feesMinor}
@@ -2520,41 +2792,24 @@ function ManualOrderForm({
           )}
           {taxPreviewError && (
             <Alert severity="error" data-testid="manual-tax-preview-error">
-              {tr(locale, 'inline.app.storeTaxPreviewFailed')}
+              {serverErrorText(taxPreviewError)}
             </Alert>
           )}
-          <Button component="label" variant="outlined" className="app-l2408c11">
-            {paymentProof ? paymentProof.name : tr(locale, 'inline.app.uploadTransferProof')}
-            <input
-              hidden
-              type="file"
-              accept="image/jpeg,image/png,application/pdf"
-              onChange={(event) => setPaymentProof(event.target.files?.[0] ?? null)}
-            />
-          </Button>
-          {paymentProof && (
-            <Alert severity="success" data-testid="payment-proof-selected" className="app-l2418c13">
-              {tr(locale, 'inline.app.transferProofSelected')}{' '}
-              <Box component="span" dir="ltr" className="app-l2420c15">
-                {paymentProof.name}
-              </Box>
-            </Alert>
-          )}
-          <Typography variant="caption" className="app-l2425c11">
-            {tr(locale, 'inline.app.jpgPngOrPdfUpTo5Mb')}
-          </Typography>
+          {proofPicker}
         </Section>
-        <Section title={t.workflow}>
+        <Section title={t.workflow} heading="h2">
           <Box className="app-l2430c11">
             <TextField
               fullWidth
               label={t.tagsInput}
+              {...fieldProps('tags')}
               value={tags}
               onChange={(event) => setTags(event.target.value)}
             />
             <TextField
               fullWidth
               label={t.notesInput}
+              {...fieldProps('notes')}
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
             />
@@ -2572,7 +2827,11 @@ function ManualOrderForm({
               !shippingRatesConfigured ||
               catalog.length === 0 ||
               !taxSettingsReady ||
-              !taxPreviewReady
+              (taxLines.length > 0 &&
+                Boolean(governorate) &&
+                financeValid &&
+                !taxPreviewReady &&
+                !taxPreviewError)
             }
           >
             {saving ? <CircularProgress size={18} aria-label={t.loading} /> : t.saveManual}

@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 test('catalog shows only products shared by every selected category and clears back to all', async ({
   page,
@@ -363,6 +364,170 @@ test('does not silently save zero tax when store settings are unavailable', asyn
   await expect(page.getByText('Tax settings are unavailable.', { exact: false })).toBeVisible();
   await expect(page.locator('button[type="submit"]')).toBeDisabled();
 });
+
+const fillValidManualFields = async (page: Page) => {
+  await page.getByRole('textbox', { name: 'Customer name', exact: true }).fill('Manual Customer');
+  await page.getByRole('textbox', { name: 'Customer phone', exact: true }).fill('01000000000');
+  await page.getByRole('textbox', { name: 'Address', exact: true }).fill('1 Test street');
+  await page.getByRole('combobox', { name: 'Governorate', exact: true }).click();
+  await page.getByRole('option', { name: /Cairo/u }).click();
+  await page.getByRole('combobox', { name: 'Product name', exact: true }).click();
+  await page.getByRole('option', { name: /Woo product/u }).click();
+};
+const chooseProof = async (page: Page, type = 'image/png') => {
+  const choosing = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Upload transfer proof', exact: true }).click();
+  await (
+    await choosing
+  ).setFiles({
+    name: type === 'image/png' ? 'إثبات التحويل.png' : 'bad.txt',
+    mimeType: type,
+    buffer: Buffer.from('proof'),
+  });
+};
+
+test('lists every missing field, validates edits and keeps incomplete orders off the API', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  let creates = 0;
+  await page.route('**/api/v1/manual-orders', (route) => {
+    creates += 1;
+    return route.fulfill({ status: 500 });
+  });
+  await openManualForm(page, [{ governorate: 'EGC', amountMinor: '1500' }]);
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await page.getByRole('button', { name: 'Save manual order', exact: true }).click();
+  const summary = page.getByTestId('manual-validation-summary');
+  for (const message of [
+    'Enter the customer name.',
+    'Enter the shipping address.',
+    'Attach the transfer proof before saving.',
+    'Select at least one product from the list.',
+  ])
+    await expect(summary).toContainText(message);
+  await expect(page.getByRole('textbox', { name: 'Customer name', exact: true })).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
+  await fillValidManualFields(page);
+  await page.getByLabel('Customer email', { exact: true }).fill('wrong@');
+  await page.getByRole('textbox', { name: 'Customer phone', exact: true }).fill('123');
+  await page.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill('1.5');
+  await page.getByLabel('Discount in minor units', { exact: true }).fill('-1');
+  await chooseProof(page, 'text/plain');
+  await expect(summary).toContainText('Enter a valid email address');
+  await expect(summary).toContainText('8–15 digits');
+  await expect(summary).toContainText('Quantity must be a whole number');
+  await expect(summary).toContainText('Discount must be a non-negative whole number');
+  await expect(summary).toContainText('Transfer proof must be a supported');
+  expect(creates).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'العربية', exact: true }).click();
+  await expect(summary).toContainText('راجع الحقول دي');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await summary.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+  expect((await summary.boundingBox())!.y).toBeGreaterThanOrEqual(72);
+  const accessibility = await new AxeBuilder({ page }).include('form').analyze();
+  expect(accessibility.violations).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath('manual-validation-mobile-ar.png') });
+});
+
+test('marks corrected fields ready, permits blank optional fields and explains a server price change', async ({
+  page,
+}, testInfo) => {
+  let payload: Record<string, unknown> | undefined;
+  await page.route('**/api/v1/manual-orders', (route) => {
+    payload = route.request().postDataJSON();
+    return route.fulfill({
+      status: 400,
+      json: { error: { code: 'MANUAL_ORDER_CATALOG_PRICE_CHANGED' } },
+    });
+  });
+  await openManualForm(page, [{ governorate: 'EGC', amountMinor: '1500' }]);
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await fillValidManualFields(page);
+  await page.getByRole('button', { name: 'Save manual order', exact: true }).click();
+  await expect(page.getByTestId('manual-validation-summary')).toContainText(
+    'Attach the transfer proof',
+  );
+  await page.getByRole('textbox', { name: 'Customer phone', exact: true }).fill('٠١٠ ٠٠٠٠٠٠٠٠');
+  await page.getByLabel('Discount in minor units', { exact: true }).clear();
+  await page.getByLabel('Fees in minor units', { exact: true }).clear();
+  await chooseProof(page);
+  await expect(page.getByTestId('manual-validation-ready')).toBeVisible();
+  await page
+    .getByTestId('manual-validation-ready')
+    .evaluate((element) => element.scrollIntoView({ block: 'start' }));
+  await page.screenshot({ path: testInfo.outputPath('manual-validation-ready-en.png') });
+  await expect(page.getByTestId('manual-validation-summary')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save manual order', exact: true }).click();
+  await expect(page.getByText('The product or its price changed.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Customer name', exact: true })).toHaveValue(
+    'Manual Customer',
+  );
+  expect(payload).not.toHaveProperty('notes');
+  expect(payload?.discountMinor).toBe('0');
+  expect(payload?.feesMinor).toBe('0');
+  expect(payload?.customer).toMatchObject({ phone: '01000000000', email: '' });
+});
+
+for (const failure of ['proof', 'confirmation-response'] as const) {
+  test(`retrying ${failure} completes the saved order without creating a duplicate`, async ({
+    page,
+  }) => {
+    let creates = 0;
+    let uploads = 0;
+    let confirms = 0;
+    const savedOrder = {
+      id: 'saved-manual',
+      orderNumber: 'MAN-000009',
+      origin: 'manual',
+      localStatus: 'awaiting-payment-proof',
+      version: 1,
+    };
+    await page.route('**/api/v1/manual-orders', (route) => {
+      creates += 1;
+      return route.fulfill({ status: 201, json: { order: savedOrder } });
+    });
+    await page.route('**/api/v1/orders/saved-manual', (route) =>
+      route.fulfill({
+        json: {
+          order: { ...savedOrder, localStatus: confirms ? 'confirmed' : 'awaiting-payment-proof' },
+        },
+      }),
+    );
+    await page.route('**/api/v1/manual-orders/saved-manual/payment-proof', (route) => {
+      uploads += 1;
+      return failure === 'proof' && uploads === 1
+        ? route.fulfill({ status: 500, json: { error: { code: 'PAYMENT_PROOF_UPLOAD_FAILED' } } })
+        : route.fulfill({ status: 201, json: { proof: { id: 'proof' } } });
+    });
+    await page.route('**/api/v1/manual-orders/saved-manual', (route) => {
+      confirms += 1;
+      return failure === 'confirmation-response'
+        ? route.abort('failed')
+        : route.fulfill({
+            json: { order: { ...savedOrder, localStatus: 'confirmed', version: 2 } },
+          });
+    });
+    await openManualForm(page, [{ governorate: 'EGC', amountMinor: '1500' }]);
+    await page.getByRole('button', { name: 'English', exact: true }).click();
+    await fillValidManualFields(page);
+    await chooseProof(page);
+    await expect(page.getByTestId('manual-validation-ready')).toBeVisible();
+    await page.getByRole('button', { name: 'Save manual order', exact: true }).click();
+    await expect(
+      page.getByText('Order MAN-000009 has already been saved.', { exact: false }),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Retry proof and confirmation' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Retry proof and confirmation' }).click();
+    await expect(page.getByTestId('manual-orders-workspace')).toBeVisible();
+    expect(creates).toBe(1);
+    expect(uploads).toBe(failure === 'proof' ? 2 : 1);
+    expect(confirms).toBe(1);
+  });
+}
 
 test('shows all Egyptian governorates by name while disabling those without Woo rates', async ({
   page,

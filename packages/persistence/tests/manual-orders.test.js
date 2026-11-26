@@ -198,6 +198,36 @@ test('a synchronized catalog pins manual order identity and source price', () =>
   );
 });
 
+test('optional blank notes create successfully and can be cleared without erasing note history', () => {
+  for (const notes of ['', '   ']) {
+    const order = store.createManualOrder(context, {
+      ...input,
+      notes,
+      lines: [{ ...input.lines[0], productId: '50' }],
+    });
+    assert.equal(order.notes, '');
+    assert.equal(order.notesHistory.length, 0);
+    const updated = store.updateManualOrder(context, order.id, { version: 1, notes: '' });
+    assert.equal(updated.notes, '');
+  }
+  const existing = store.createManualOrder(context, {
+    ...input,
+    lines: [{ ...input.lines[0], productId: '50' }],
+  });
+  const cleared = store.updateManualOrder(context, existing.id, { version: 1, notes: '' });
+  assert.equal(cleared.notes, '');
+  assert.equal(cleared.notesHistory.length, 1);
+  assert.throws(
+    () =>
+      store.createManualOrder(context, {
+        ...input,
+        notes: ' '.repeat(5001),
+        lines: [{ ...input.lines[0], productId: '50' }],
+      }),
+    /NOTES_INVALID/,
+  );
+});
+
 test.after(() => {
   store.db.close();
   rmSync(directory, { recursive: true, force: true });

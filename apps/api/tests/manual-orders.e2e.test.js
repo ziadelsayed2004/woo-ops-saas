@@ -138,17 +138,34 @@ try {
   assert.equal(config.body.ratesSource, 'environment');
 
   const proofBytes = Buffer.from('private transfer proof');
+  const invalidFilename = await request(
+    `/api/v1/manual-orders/${created.body.order.id}/payment-proof`,
+    {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'content-type': 'image/png',
+        'x-file-name': '%ZZ',
+        'x-file-name-encoding': 'uri-component',
+      },
+      body: proofBytes,
+    },
+  );
+  assert.equal(invalidFilename.response.status, 400);
+  assert.equal(invalidFilename.body.error.code, 'PAYMENT_PROOF_FILENAME_INVALID');
   const proof = await request(`/api/v1/manual-orders/${created.body.order.id}/payment-proof`, {
     method: 'POST',
     headers: {
       ...headers,
       'content-type': 'image/png',
-      'x-file-name': 'transfer.png',
+      'x-file-name': encodeURIComponent('إثبات التحويل.png'),
+      'x-file-name-encoding': 'uri-component',
     },
     body: proofBytes,
   });
   assert.equal(proof.response.status, 201);
   assert.equal(proof.body.proof.mimeType, 'image/png');
+  assert.equal(proof.body.proof.filename, 'إثبات التحويل.png');
   const proofDownload = await fetch(
     `${baseUrl}/api/v1/manual-orders/${created.body.order.id}/payment-proof`,
     { headers: { cookie: headers.cookie } },
@@ -275,11 +292,22 @@ try {
   const automaticOrder = await request('/api/v1/manual-orders', {
     method: 'POST',
     headers,
-    body: JSON.stringify({ ...automatic, taxPolicyHash: preview.body.policyHash }),
+    body: JSON.stringify({ ...automatic, notes: '', taxPolicyHash: preview.body.policyHash }),
   });
   assert.equal(automaticOrder.response.status, 201);
   assert.equal(automaticOrder.body.order.amounts.taxMinor, '1400');
   assert.equal(automaticOrder.body.order.taxMode, 'store');
+  assert.equal(automaticOrder.body.order.notes, '');
+  const legacyProof = await request(
+    `/api/v1/manual-orders/${automaticOrder.body.order.id}/payment-proof`,
+    {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'image/png', 'x-file-name': 'legacy-transfer.png' },
+      body: proofBytes,
+    },
+  );
+  assert.equal(legacyProof.response.status, 201);
+  assert.equal(legacyProof.body.proof.filename, 'legacy-transfer.png');
   const templateResponse = await fetch(`${baseUrl}/api/v1/manual-orders/imports/template`, {
     headers,
   });

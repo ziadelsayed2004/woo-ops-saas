@@ -556,6 +556,10 @@
   gap: 24px;
 }
 
+#root .manual-order-validation-summary {
+  scroll-margin-block-start: 88px;
+}
+
 #root .app-l2145c11 {
   font-weight: 800;
 }

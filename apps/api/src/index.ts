@@ -1287,6 +1287,16 @@ app.post(
       if (!order || order.origin !== 'manual') throw new Error('MANUAL_ORDER_NOT_FOUND');
       if (store.getManualPaymentProof(context, request.params.orderId))
         throw new Error('PAYMENT_PROOF_CONFLICT');
+      let requestedFilename = String(request.header('x-file-name') ?? 'payment-proof');
+      if (request.header('x-file-name-encoding') === 'uri-component') {
+        try {
+          requestedFilename = decodeURIComponent(requestedFilename);
+        } catch {
+          throw new Error('PAYMENT_PROOF_FILENAME_INVALID');
+        }
+      }
+      requestedFilename = requestedFilename.slice(0, 180);
+      const filename = requestedFilename.replace(/[^\p{L}\p{N}._ -]/gu, '_');
       const mimeType = String(request.headers['content-type'] ?? '').toLowerCase();
       const proofId = randomUUID();
       const stored = writePaymentProof(
@@ -1297,11 +1307,6 @@ app.post(
         mimeType,
         bytes,
       );
-      const requestedFilename = String(request.header('x-file-name') ?? 'payment-proof').slice(
-        0,
-        180,
-      );
-      const filename = requestedFilename.replace(/[^\p{L}\p{N}._ -]/gu, '_');
       const proof = store.createManualPaymentProof(context, {
         id: proofId,
         orderId: request.params.orderId,

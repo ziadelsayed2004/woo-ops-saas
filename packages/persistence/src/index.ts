@@ -877,7 +877,10 @@ const normalizeManualOrder = (input: ManualOrderInput): NormalizedManualOrder =>
     ? manualText(input.localStatus, 'MANUAL_ORDER_STATUS_INVALID', 80)
     : 'new';
   const notes =
-    input.notes === undefined ? '' : manualText(input.notes, 'MANUAL_ORDER_NOTES_INVALID', 5000);
+    input.notes === undefined ||
+    (typeof input.notes === 'string' && input.notes.length <= 5000 && !input.notes.trim())
+      ? ''
+      : manualText(input.notes, 'MANUAL_ORDER_NOTES_INVALID', 5000);
   const assigneeId =
     input.assigneeId === undefined || input.assigneeId === null
       ? null
