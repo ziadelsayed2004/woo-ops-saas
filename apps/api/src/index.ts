@@ -3530,6 +3530,18 @@ if (webDistDirectory) {
     express.static(webDistDirectory, {
       dotfiles: 'deny',
       index: 'index.html',
+      setHeaders(response, filePath) {
+        // Vite hashes files in assets/, so repeat visits can reuse them across deployments.
+        if (
+          /[\\/]assets[\\/][^\\/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|ttf|svg|png|webp)$/u.test(
+            filePath,
+          )
+        ) {
+          response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          response.setHeader('Cache-Control', 'no-cache');
+        }
+      },
       redirect: false,
     }),
   );
@@ -3538,6 +3550,7 @@ if (webDistDirectory) {
       next();
       return;
     }
+    response.setHeader('Cache-Control', 'no-cache');
     response.sendFile(resolve(webDistDirectory, 'index.html'), (error) => {
       if (error) next(error);
     });

@@ -133,6 +133,20 @@ try {
   const contentSecurityPolicy = homepage.headers.get('content-security-policy') ?? '';
   if (!contentSecurityPolicy.includes("style-src 'self' 'unsafe-inline'"))
     throw new Error('HOSTINGER_MATERIAL_UI_STYLES_BLOCKED');
+  if (homepage.headers.get('cache-control') !== 'no-cache')
+    throw new Error('HOSTINGER_SMOKE_HTML_CACHE_INVALID');
+  const homepageHtml = await homepage.text();
+  const entryPath = /src="(\/assets\/[^"]+\.js)"/u.exec(homepageHtml)?.[1];
+  if (!entryPath) throw new Error('HOSTINGER_SMOKE_WEB_ENTRY_MISSING');
+  const entry = await fetch(baseUrl + entryPath);
+  if (!entry.ok || entry.headers.get('cache-control') !== 'public, max-age=31536000, immutable') {
+    throw new Error('HOSTINGER_SMOKE_ASSET_CACHE_INVALID');
+  }
+  await entry.body?.cancel();
+  const apiMeta = await fetch(baseUrl + '/api/v1/meta');
+  if (!apiMeta.ok || apiMeta.headers.get('cache-control') !== 'no-store')
+    throw new Error('HOSTINGER_SMOKE_API_CACHE_INVALID');
+  await apiMeta.body?.cancel();
   await stop(child);
 
   const commandEnv = {

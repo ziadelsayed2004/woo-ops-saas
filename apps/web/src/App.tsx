@@ -46,17 +46,11 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import {
-  AdminWorkspace,
-  adminLabel,
-  LoginScreen,
-  sessionExpiredLabel,
-  type AdminSection,
-  type AuthenticatedUser,
-} from './AdminWorkspaces';
+import type { AdminSection, AuthenticatedUser } from './AdminWorkspaces';
+import { adminLabel, sessionExpiredLabel } from './adminLabels';
+import { LoginScreen } from './LoginScreen';
 import { WorkspaceShell } from './WorkspaceShell';
-import { OrderOutputDialog } from './OrderOutputDialog';
-import { ManualOrderImport } from './ManualOrderImport';
+import { CodzHubBoot } from './CodzHubBrand';
 import {
   normalizeManualPhone,
   validManualQuantity,
@@ -75,6 +69,16 @@ import {
   egyptianGovernorateName,
 } from '@woo-ops/domain';
 
+const AdminWorkspace = lazy(() =>
+  import('./AdminWorkspaces').then(({ AdminWorkspace }) => ({ default: AdminWorkspace })),
+);
+const OrderOutputDialog = lazy(() =>
+  import('./OrderOutputDialog').then(({ OrderOutputDialog }) => ({ default: OrderOutputDialog })),
+);
+const ManualOrderImport = lazy(() =>
+  import('./ManualOrderImport').then(({ ManualOrderImport }) => ({ default: ManualOrderImport })),
+);
+
 const FinanceWorkspace = lazy(() =>
   import('./FinanceWorkspace').then(({ FinanceWorkspace }) => ({ default: FinanceWorkspace })),
 );
@@ -84,23 +88,44 @@ type Direction = 'rtl' | 'ltr';
 type JsonRecord = Record<string, unknown>;
 type CachedJson = { expiresAt: number; value: unknown };
 const readCache = new Map<string, CachedJson>();
-const inflightReads = new Map<string, Promise<unknown>>();
+const inflightReads = new Map<string, { request: Promise<unknown>; controller: AbortController }>();
+const activeReadControllers = new Set<AbortController>();
+const maximumCachedReads = 64;
+
+function clearReadCache() {
+  readCache.clear();
+  for (const controller of activeReadControllers) controller.abort();
+  activeReadControllers.clear();
+  inflightReads.clear();
+}
 
 async function cachedGetJson<T>(url: string, ttlMs = 30_000, force = false): Promise<T> {
-  const now = Date.now();
   const cached = readCache.get(url);
-  if (!force && cached && cached.expiresAt > now) return cached.value as T;
+  if (!force && cached && cached.expiresAt > Date.now()) return cached.value as T;
   const inflight = inflightReads.get(url);
-  if (!force && inflight) return inflight as Promise<T>;
-  const request = fetch(url, { credentials: 'include' })
+  if (!force && inflight) return inflight.request as Promise<T>;
+
+  const controller = new AbortController();
+  activeReadControllers.add(controller);
+  const request = fetch(url, { credentials: 'include', signal: controller.signal })
     .then(async (response) => {
-      if (!response.ok) throw new Error(`READ_FAILED:${response.status}`);
+      if (!response.ok) throw new Error('READ_FAILED:' + response.status);
       const value = (await response.json()) as T;
-      readCache.set(url, { value, expiresAt: Date.now() + ttlMs });
+      if (inflightReads.get(url)?.controller === controller && !controller.signal.aborted) {
+        readCache.delete(url);
+        readCache.set(url, { value, expiresAt: Date.now() + ttlMs });
+        if (readCache.size > maximumCachedReads) {
+          const oldest = readCache.keys().next().value;
+          if (oldest !== undefined) readCache.delete(oldest);
+        }
+      }
       return value;
     })
-    .finally(() => inflightReads.delete(url));
-  inflightReads.set(url, request);
+    .finally(() => {
+      activeReadControllers.delete(controller);
+      if (inflightReads.get(url)?.controller === controller) inflightReads.delete(url);
+    });
+  inflightReads.set(url, { request, controller });
   return request;
 }
 type Order = JsonRecord & {
@@ -4083,8 +4108,7 @@ export function App({
   }, [authStatus, locale]);
 
   const expireSession = () => {
-    readCache.clear();
-    inflightReads.clear();
+    clearReadCache();
     setAuthUser(null);
     setAuthStatus('unauthenticated');
     setSessionMessage(sessionExpiredLabel(locale));
@@ -4099,8 +4123,7 @@ export function App({
         body: '{}',
       });
     } finally {
-      readCache.clear();
-      inflightReads.clear();
+      clearReadCache();
       setAuthUser(null);
       setAuthStatus('unauthenticated');
     }
@@ -4799,12 +4822,7 @@ export function App({
                                       : valueText(order.exportState)
                                 : valueText(order[column]);
 
-  if (authStatus === 'checking')
-    return (
-      <Box className="app-l4387c7">
-        <CircularProgress aria-label={t.loading} />
-      </Box>
-    );
+  if (authStatus === 'checking') return <CodzHubBoot label={t.loading} />;
   if (!authUser || authStatus === 'unauthenticated')
     return (
       <LoginScreen
@@ -4939,17 +4957,20 @@ export function App({
         {!canView(view) ? (
           <Alert severity="warning">{tr(locale, 'userManagement.denied')}</Alert>
         ) : isAdminView ? (
-          <AdminWorkspace
-            section={view as AdminSection}
-            canExport={
-              authUser.role !== 'viewer' && hasAdminPermission(authUser, 'customers:write')
-            }
-            locale={locale}
-            onLocaleChange={onLocaleChange}
-            onSessionExpired={expireSession}
-            onOpenOrder={openCustomerOrder}
-            orderPreviewOpen={selected !== null}
-          />
+          <Suspense fallback={<LinearProgress aria-label={t.loading} />}>
+            {' '}
+            <AdminWorkspace
+              section={view as AdminSection}
+              canExport={
+                authUser.role !== 'viewer' && hasAdminPermission(authUser, 'customers:write')
+              }
+              locale={locale}
+              onLocaleChange={onLocaleChange}
+              onSessionExpired={expireSession}
+              onOpenOrder={openCustomerOrder}
+              orderPreviewOpen={selected !== null}
+            />
+          </Suspense>
         ) : view === 'exports' ? (
           <ExportsWorkspace
             key={exportHistoryRevision}
@@ -5329,36 +5350,48 @@ export function App({
                 </Stack>
               </Paper>
             )}
-            <OrderOutputDialog
-              open={outputDialogOpen}
-              canExport={
-                authUser.role !== 'viewer' && hasAdminPermission(authUser, 'exports:write')
-              }
-              canPrint={
-                authUser.role !== 'viewer' && hasAdminPermission(authUser, 'documents:write')
-              }
-              canReadHistory={hasAdminPermission(authUser, 'exports:read')}
-              locale={locale}
-              count={selectAllMatching ? totalCount : selectedIds.size}
-              onClose={() => setOutputDialogOpen(false)}
-              onExcel={(shipping) =>
-                void createSelectionExport('xlsx', shipping ? 'shipping' : 'orders')
-              }
-              onDocument={(action, print) => void createSelectionDocuments(action, print)}
-              onHistory={() => {
-                setOutputDialogOpen(false);
-                setSpreadsheetHistoryOpen(true);
-              }}
-            />
-            <ManualOrderImport
-              open={manualImportOpen}
-              onClose={() => setManualImportOpen(false)}
-              locale={locale}
-              accountId={authUser.accountId}
-              onImported={() => {
-                void loadOrders();
-              }}
-            />
+
+            {outputDialogOpen && (
+              <Suspense fallback={null}>
+                {' '}
+                <OrderOutputDialog
+                  open={outputDialogOpen}
+                  canExport={
+                    authUser.role !== 'viewer' && hasAdminPermission(authUser, 'exports:write')
+                  }
+                  canPrint={
+                    authUser.role !== 'viewer' && hasAdminPermission(authUser, 'documents:write')
+                  }
+                  canReadHistory={hasAdminPermission(authUser, 'exports:read')}
+                  locale={locale}
+                  count={selectAllMatching ? totalCount : selectedIds.size}
+                  onClose={() => setOutputDialogOpen(false)}
+                  onExcel={(shipping) =>
+                    void createSelectionExport('xlsx', shipping ? 'shipping' : 'orders')
+                  }
+                  onDocument={(action, print) => void createSelectionDocuments(action, print)}
+                  onHistory={() => {
+                    setOutputDialogOpen(false);
+                    setSpreadsheetHistoryOpen(true);
+                  }}
+                />
+              </Suspense>
+            )}
+
+            {manualImportOpen && (
+              <Suspense fallback={null}>
+                {' '}
+                <ManualOrderImport
+                  open={manualImportOpen}
+                  onClose={() => setManualImportOpen(false)}
+                  locale={locale}
+                  accountId={authUser.accountId}
+                  onImported={() => {
+                    void loadOrders();
+                  }}
+                />
+              </Suspense>
+            )}
             <SpreadsheetHistoryDialog
               open={spreadsheetHistoryOpen}
               locale={locale}

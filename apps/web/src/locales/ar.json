@@ -1,4 +1,5 @@
 {
+  "theme": { "light": "المظهر الفاتح", "dark": "المظهر الداكن" },
   "finance": {
     "contributions": "الحركات المكوّنة للإجمالي",
     "contributionAmount": "الأثر على الإجمالي",

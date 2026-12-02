@@ -1,0 +1,71 @@
+html .MuiButton-containedPrimary:hover {
+  background-color: var(--primary-hover);
+}
+
+html .MuiPaper-outlined,
+html .MuiDivider-root,
+html .MuiTableCell-root {
+  border-color: var(--border);
+}
+
+html .MuiPaper-outlined,
+html .MuiCard-root {
+  background-color: var(--surface-card);
+}
+
+html .MuiCard-root {
+  border: 1px solid var(--border);
+}
+
+html .MuiOutlinedInput-root {
+  background-color: var(--surface-soft);
+}
+
+html
+  .MuiOutlinedInput-root:not(.Mui-focused, .Mui-error, .Mui-disabled)
+  .MuiOutlinedInput-notchedOutline {
+  border-color: var(--control-border);
+}
+
+html .MuiTableCell-head {
+  background-color: var(--surface-table-head);
+  color: var(--text);
+  font-weight: 700;
+}
+
+html .MuiTableRow-hover:hover {
+  background-color: var(--surface-hover);
+}
+
+html .MuiDialog-paper {
+  background-color: var(--ops-surface-dialog);
+  background-image: var(--material-sheen);
+  border: 1px solid var(--rim);
+  box-shadow: var(--ops-shadow);
+  backdrop-filter: blur(var(--glass-blur));
+}
+
+html .MuiBackdrop-root:not(.MuiBackdrop-invisible) {
+  background-color: var(--overlay);
+}
+
+html .MuiMenu-paper {
+  background-color: var(--surface-raised);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+html .MuiTabs-indicator {
+  height: 2px;
+  border-radius: 2px;
+}
+
+html .MuiTab-root {
+  text-transform: none;
+}
+
+html .ops-theme-toggle {
+  color: var(--text);
+  min-inline-size: 36px;
+  min-block-size: 36px;
+}

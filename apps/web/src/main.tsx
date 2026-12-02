@@ -1,7 +1,8 @@
+import './codzhub-theme.css';
 import './main.css';
 import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CssBaseline, ThemeProvider, createTheme } from '@mui/material';
+import { OpsTheme } from './opsTheme';
 import { App } from './App';
 
 function AppShell() {
@@ -17,28 +18,15 @@ function AppShell() {
   const toggleLocale = () => changeLocale(locale === 'ar' ? 'en' : 'ar');
   document.documentElement.lang = locale;
   document.documentElement.dir = direction;
-  const theme = createTheme({
-    direction,
-    shape: { borderRadius: 12 },
-    typography: { fontFamily: 'Cairo, Inter, Tahoma, Arial, sans-serif' },
-    palette: {
-      mode: 'light',
-      primary: { main: '#720eec', light: '#f1e8ff', dark: '#4d0a9e' },
-      background: { default: '#f8fafc', paper: '#ffffff' },
-      text: { primary: '#111827', secondary: '#64748b' },
-      divider: '#e5e7eb',
-    },
-  });
   return (
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
+    <OpsTheme direction={direction}>
       <App
         locale={locale}
         direction={direction}
         onToggleLocale={toggleLocale}
         onLocaleChange={changeLocale}
       />
-    </ThemeProvider>
+    </OpsTheme>
   );
 }
 
