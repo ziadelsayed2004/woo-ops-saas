@@ -117,6 +117,8 @@ import { readPaymentProof, writePaymentProof } from './payment-proof-files.js';
 import { resolveRuntimePaths } from './runtime-paths.js';
 import { migrateLegacyHostingerDatabase } from './legacy-hostinger-migration.js';
 import { purgeAccountPrivateFiles } from './account-reset-files.js';
+import { FinanceRepository } from '@woo-ops/persistence';
+import { readFinancePin, registerFinanceRoutes } from './finance.js';
 
 const port = Number(process.env.PORT ?? 3000);
 const runtimePaths = resolveRuntimePaths();
@@ -454,7 +456,8 @@ app.use((request, response, next) => {
       .toLowerCase()
       .includes('application/json') &&
     !(
-      request.path.endsWith('/payment-proof') &&
+      (request.path.endsWith('/payment-proof') ||
+        /^\/api\/v1\/finance\/entries\/[^/]+\/attachment$/iu.test(request.path)) &&
       ['image/jpeg', 'image/png', 'application/pdf'].includes(
         String(request.headers['content-type'] ?? '').toLowerCase(),
       )
@@ -520,6 +523,16 @@ app.use((request, response, next) => {
     return;
   }
   next();
+});
+const financeAccess = registerFinanceRoutes(app, {
+  repo: new FinanceRepository(store.db),
+  verifyPin: readFinancePin(),
+  user: authenticatedUser,
+  context: operationContext,
+  binding: (request) => auth.sessionBinding(request),
+  active: (request) => auth.current(request)?.role === 'owner',
+  csrf: (request) => auth.csrfValid(request),
+  error: sendApiError,
 });
 const healthBody = (): {
   body: ReturnType<typeof healthResponseSchema.parse>;
@@ -2022,6 +2035,7 @@ app.post('/api/v1/account/reset', (request, response) => {
   if (!verifySensitiveActionPassword(user, parsed.data.currentPassword, response)) return;
   try {
     const result = store.resetAccountOperationalData(operationContext(user, response));
+    financeAccess.lockAccount(user.accountId);
     purgeAccountPrivateFiles(
       [documentStorageRoot, exportStorageRoot, paymentProofStorageRoot],
       user.accountId,

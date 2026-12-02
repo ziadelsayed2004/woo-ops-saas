@@ -186,6 +186,11 @@ export class AuthService {
     return this.createSession(row);
   }
 
+  sessionBinding(request: Request): string | undefined {
+    const token = cookieValue(request, SESSION_COOKIE);
+    return token ? hashToken(token).toString('hex') : undefined;
+  }
+
   current(request: Request): AuthUser | null {
     const token = cookieValue(request, SESSION_COOKIE);
     if (!token) return null;

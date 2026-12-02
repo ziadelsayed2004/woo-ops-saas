@@ -12,7 +12,7 @@ export const requiredAdminPermissions = (
     /\/(query|filter-catalog|tax-preview|preview)$/u.test(path) ||
     (resource === 'analytics' && !path.endsWith('/rebuilds'));
   const mode = read ? 'read' : 'write';
-  if (resource === 'members') return 'owner';
+  if (resource === 'members' || resource === 'finance') return 'owner';
   if (resource === 'orders') {
     if (/\/(documents)$/u.test(path)) return ['orders:read', 'documents:read'];
     if (path.includes('/export-')) return ['orders:read', `exports:${mode}`];

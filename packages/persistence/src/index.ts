@@ -1,4 +1,6 @@
 import { SqliteDatabase } from './sqlite.js';
+import { financeMigration } from './finance-schema.js';
+export { FinanceRepository } from './finance.js';
 import {
   listRecovery,
   recoveryFilter,
@@ -1857,7 +1859,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = 28;
+export const schemaVersion = 29;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2562,6 +2564,7 @@ const migrations: readonly Migration[] = [
     CREATE INDEX manual_import_orders_batch ON manual_import_orders(account_id, import_id);
     CREATE INDEX catalog_items_account_sku ON catalog_items(account_id, sku) WHERE remote_deleted_at IS NULL;`,
   },
+  financeMigration,
 ];
 
 const MAX_SELECTION_IDS = 5_000;

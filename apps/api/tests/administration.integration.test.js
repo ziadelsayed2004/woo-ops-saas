@@ -116,7 +116,7 @@ test('schema 26 upgrade preserves the Super Admin login and existing orders', ()
     assert.equal(login.user.role, 'owner');
     assert.equal(login.user.permissions, null);
     assert.equal(upgraded.getOrder(contextFor(owner), order.id).id, order.id);
-    assert.equal(upgraded.healthSnapshot().schemaVersion, 28);
+    assert.equal(upgraded.healthSnapshot().schemaVersion, 29);
   } finally {
     if (store.db.open) store.db.close();
     if (upgraded?.db.open) upgraded.db.close();
@@ -297,7 +297,7 @@ test('account settings validate timezone and health exposes migration and queue 
     );
     const health = store.healthSnapshot();
     assert.equal(health.database, 'connected');
-    assert.equal(health.schemaVersion, 28);
+    assert.equal(health.schemaVersion, 29);
     assert.deepEqual(health.queue, { queued: 0, running: 0, deadLettered: 0 });
   } finally {
     if (store.db.open) store.db.close();
