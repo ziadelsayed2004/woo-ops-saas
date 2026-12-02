@@ -524,7 +524,7 @@ app.use((request, response, next) => {
   }
   next();
 });
-registerFinanceRoutes(app, {
+const financeAccess = registerFinanceRoutes(app, {
   repo: new FinanceRepository(store.db),
   pin: readFinancePin(),
   user: authenticatedUser,
@@ -2035,6 +2035,7 @@ app.post('/api/v1/account/reset', (request, response) => {
   if (!verifySensitiveActionPassword(user, parsed.data.currentPassword, response)) return;
   try {
     const result = store.resetAccountOperationalData(operationContext(user, response));
+    financeAccess.lockAccount(user.accountId);
     purgeAccountPrivateFiles(
       [documentStorageRoot, exportStorageRoot, paymentProofStorageRoot],
       user.accountId,

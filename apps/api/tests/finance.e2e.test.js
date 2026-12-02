@@ -37,6 +37,7 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
   };
   const main = cookies(owner.email);
   const secondary = cookies(owner.email);
+  const alternate = cookies(owner.email);
   const otherHeaders = cookies(other.email);
   const adminHeaders = cookies(admin.email);
   const now = new Date().toISOString();
@@ -260,10 +261,6 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
   await ok('lock', {}, main, 204);
   assert.equal((await call('orders.xlsx')).status, 403);
   const wrong = pin === '111111' ? '222222' : '111111';
-  for (let i = 0; i < 4; i++)
-    assert.equal((await call('unlock', { pin: wrong }, i % 2 ? secondary : main)).status, 400);
-  assert.equal((await call('unlock', { pin: wrong }, secondary)).status, 429);
-  assert.equal((await call('unlock', { pin }, main)).status, 429);
   const reopened = new SqliteStore(databasePath);
   try {
     assert.equal(
@@ -282,4 +279,36 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
   } finally {
     reopened.db.close();
   }
+
+  const apiPost = (path, body, headers) =>
+    fetch(baseUrl + path, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  await ok('unlock', { pin }, main, 200);
+  await ok('unlock', { pin }, secondary, 200);
+  const reset = await apiPost(
+    'account/reset',
+    { confirmation: 'RESET', preserveConnections: true, currentPassword: password },
+    main,
+  );
+  assert.equal(reset.status, 200, await reset.text());
+  assert.equal((await call('summary')).status, 403);
+  assert.equal((await call('report.xlsx', undefined, secondary)).status, 403);
+  assert.equal((await call('summary', undefined, otherHeaders)).status, 200);
+  await ok('unlock', { pin }, main, 200);
+  assert.equal((await data('setup')).accounts.length, 2);
+  await ok('unlock', { pin }, secondary, 200);
+  assert.equal((await apiPost('auth/logout', {}, secondary)).status, 204);
+  assert.equal((await call('summary', undefined, secondary)).status, 401);
+  await ok('unlock', { pin }, otherHeaders, 200);
+  const revoked = await apiPost('sessions/revoke-all', { targetUserId: other.id }, otherHeaders);
+  assert.equal(revoked.status, 200, await revoked.text());
+  assert.equal((await call('report.xlsx', undefined, otherHeaders)).status, 401);
+  await ok('lock', {}, main, 204);
+  for (let i = 0; i < 4; i++)
+    assert.equal((await call('unlock', { pin: wrong }, i % 2 ? alternate : main)).status, 400);
+  assert.equal((await call('unlock', { pin: wrong }, alternate)).status, 429);
+  assert.equal((await call('unlock', { pin }, main)).status, 429);
 });

@@ -56,7 +56,7 @@ export function registerFinanceRoutes(
     error: ErrorSender;
   },
 ) {
-  const grants = new Map<string, number>();
+  const grants = new Map<string, { accountId: string; expiresAt: number }>();
   const prefix = '/api/v1/finance';
   const pin = deps.pin;
   const sendError = (response: Response, status: number, code: string) =>
@@ -71,12 +71,12 @@ export function registerFinanceRoutes(
     }
     const key = JSON.stringify([user.accountId, user.id, session]);
     const now = Date.now();
-    for (const [binding, expires] of grants) if (expires <= now) grants.delete(binding);
+    for (const [binding, grant] of grants) if (grant.expiresAt <= now) grants.delete(binding);
     if (unlocked && !grants.has(key)) {
       sendError(response, 403, 'FINANCE_LOCKED');
       return null;
     }
-    if (unlocked) grants.set(key, now + IDLE_MS);
+    if (unlocked) grants.set(key, { accountId: user.accountId, expiresAt: now + IDLE_MS });
     return { key, now, context: { ...deps.context(user, response), actorId: user.id } };
   };
   const fail = (response: Response, error: unknown) => {
@@ -129,7 +129,10 @@ export function registerFinanceRoutes(
         const first = grants.keys().next().value;
         if (first) grants.delete(first);
       }
-      grants.set(principal.key, principal.now + IDLE_MS);
+      grants.set(principal.key, {
+        accountId: principal.context.accountId,
+        expiresAt: principal.now + IDLE_MS,
+      });
       response.json({ unlocked: true, idleMs: IDLE_MS });
     } catch (error) {
       fail(response, error);
@@ -371,4 +374,10 @@ export function registerFinanceRoutes(
         }
       },
     );
+
+  return {
+    lockAccount(accountId: string) {
+      for (const [key, grant] of grants) if (grant.accountId === accountId) grants.delete(key);
+    },
+  };
 }
