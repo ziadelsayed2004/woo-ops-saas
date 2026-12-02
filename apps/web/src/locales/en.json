@@ -1,4 +1,5 @@
 {
+  "theme": { "light": "Switch to light theme", "dark": "Switch to dark theme" },
   "finance": {
     "contributions": "Contributing movements",
     "contributionAmount": "Contribution",

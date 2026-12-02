@@ -816,7 +816,7 @@ test('expired sessions return to login and can authenticate again @admin', async
   await expect(page.getByRole('button', { name: 'تسجيل الخروج' })).toBeVisible();
 });
 
-test('Arabic login fields, labels and notches align right while headings stay centered @admin', async ({
+test('Arabic login fields align right within the branded two-panel layout @admin', async ({
   page,
 }) => {
   await page.route('**/api/v1/auth/session', (route) =>
@@ -835,7 +835,8 @@ test('Arabic login fields, labels and notches align right while headings stay ce
     const legend = field.querySelector('legend')!;
     const heading = document.querySelector('h1')!;
     const subtitle = document.querySelector('h2')!;
-    const paper = document.querySelector('main')!;
+    const intro = document.querySelector('.ops-auth__intro')!;
+    const card = document.querySelector('.ops-auth__card')!;
     const center = (element: Element) => {
       const rect = element.getBoundingClientRect();
       return rect.left + rect.width / 2;
@@ -847,14 +848,15 @@ test('Arabic login fields, labels and notches align right while headings stay ce
       legendRight: legend.getBoundingClientRect().right,
       headingCenter: center(heading),
       subtitleCenter: center(subtitle),
-      paperCenter: center(paper),
+      introCenter: center(intro),
+      cardCenter: center(card),
     };
   });
   expect(positions.inputAlign).toBe('right');
   expect(positions.fieldRight - positions.labelRight).toBeLessThan(40);
   expect(positions.fieldRight - positions.legendRight).toBeLessThan(40);
-  expect(Math.abs(positions.headingCenter - positions.paperCenter)).toBeLessThan(5);
-  expect(Math.abs(positions.subtitleCenter - positions.paperCenter)).toBeLessThan(5);
+  expect(Math.abs(positions.headingCenter - positions.introCenter)).toBeLessThan(5);
+  expect(Math.abs(positions.subtitleCenter - positions.cardCenter)).toBeLessThan(5);
 });
 
 test('Arabic outlined selects keep arrows opposite right-hand labels @admin', async ({ page }) => {
@@ -929,7 +931,7 @@ test('owner can deliberately clear local test data from the settings danger zone
   await expect(page.getByTestId('connected-store-management')).toBeVisible();
   await expect(page.getByTestId('connected-store-identity')).toHaveCSS(
     'justify-items',
-    'flex-start',
+    /^(?:flex|flow)-start$/u,
   );
   const desktopUrlBox = await connectedStoreUrl.boundingBox();
   const desktopButtonBox = await disconnectStoreButton.boundingBox();
@@ -990,6 +992,7 @@ test('admin workspaces have no automated accessibility violations @a11y @admin',
 }) => {
   await mockAdminApi(page);
   await page.goto('/overview');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   const results = await new AxeBuilder({ page }).analyze();
   expect(results.violations).toEqual([]);
 });

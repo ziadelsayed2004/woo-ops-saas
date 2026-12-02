@@ -4,9 +4,9 @@
   gap: 24px;
   margin-block: 12px 16px;
   padding: 16px;
-  border: 1px solid rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--border);
   border-radius: 16px;
-  background: #fff;
+  background: var(--surface-raised);
 }
 
 #root .admin-connected-store__identity {
@@ -48,108 +48,6 @@
   #root .admin-connected-store.MuiStack-root {
     padding: 12px;
   }
-}
-
-#root .admin-workspaces-l222c7 {
-  padding-top: 48px;
-  padding-bottom: 48px;
-}
-
-#root .admin-workspaces-l222c7 {
-  text-align: center;
-}
-
-#root .admin-workspaces-l238c11 {
-  color: inherit;
-}
-
-#root .admin-workspaces-l309c5 {
-  min-height: 100vh;
-}
-
-#root .admin-workspaces-l309c5 {
-  background-color: #f8fafc;
-}
-
-#root .admin-workspaces-l309c5 {
-  display: grid;
-}
-
-#root .admin-workspaces-l309c5 {
-  place-items: center;
-  padding: 16px;
-  background-image: radial-gradient(circle at 12% 12%, #e8f0fe, transparent 35%);
-}
-
-#root .admin-workspaces-l320c7 {
-  width: min(100%, 480px);
-  border: 1px solid #e5e7eb;
-  border-color: #e5e7eb;
-  border-radius: 48px;
-  box-shadow: 0 18px 55px rgba(15, 23, 42, 0.08);
-}
-
-#root .admin-workspaces-l320c7 {
-  padding: 24px;
-}
-
-@media (min-width: 600px) {
-  #root .admin-workspaces-l320c7 {
-    padding: 40px;
-  }
-}
-
-#root .admin-workspaces-l332c9 {
-  gap: 20px;
-}
-
-#root .admin-workspaces-l333c11 {
-  margin-bottom: 8px;
-}
-
-#root .admin-workspaces-l333c11 {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-}
-
-#root .admin-workspaces-l343c13 {
-  width: 52px;
-  height: 52px;
-  margin-bottom: 16px;
-  border-radius: 36px;
-  background-color: #720eec;
-  color: white;
-  display: grid;
-  place-items: center;
-  font-weight: 900;
-  font-size: 26;
-}
-
-#root .admin-workspaces-l359c13 {
-  font-weight: 900;
-}
-
-#root .admin-workspaces-l359c13 {
-  color: #720eec;
-}
-
-#root .admin-workspaces-l362c13 {
-  font-weight: 700;
-}
-
-#root .admin-workspaces-l362c13 {
-  margin-top: 8px;
-}
-
-#root .admin-workspaces-l365c13 {
-  color: #64748b;
-}
-
-#root .admin-workspaces-l365c13 {
-  margin-top: 4px;
 }
 
 #root .admin-overview {
@@ -224,7 +122,7 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border);
   padding-bottom: 8px;
 }
 
@@ -247,6 +145,19 @@
   margin-top: 8px;
 }
 
+#root .admin-workspaces-l222c7 {
+  padding-top: 48px;
+  padding-bottom: 48px;
+}
+
+#root .admin-workspaces-l222c7 {
+  text-align: center;
+}
+
+#root .admin-workspaces-l238c11 {
+  color: inherit;
+}
+
 #root .admin-workspaces-l616c5 {
   gap: 24px;
 }
@@ -256,7 +167,7 @@
 }
 
 #root .admin-workspaces-l621c9 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l622c9 {
@@ -282,7 +193,7 @@
 }
 
 #root .admin-workspaces-l657c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l657c11 {
@@ -326,7 +237,7 @@
 }
 
 #root .admin-workspaces-l679c23 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l684c19 {
@@ -346,7 +257,7 @@
 }
 
 #root .admin-workspaces-l756c19 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l866c5 {
@@ -358,7 +269,7 @@
 }
 
 #root .admin-workspaces-l871c9 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l894c11 {
@@ -461,11 +372,11 @@
 
 #root .admin-workspaces-l1262c9 {
   padding: 16px;
-  border-color: #d32f2f;
+  border-color: var(--danger);
 }
 
 #root .admin-workspaces-l1267c11 {
-  color: #d32f2f;
+  color: var(--danger);
 }
 
 #root .admin-workspaces-l1270c11 {
@@ -477,7 +388,7 @@
 }
 
 #root .admin-workspaces-l1273c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l1273c11 {
@@ -486,7 +397,7 @@
 }
 
 #root .admin-workspaces-l1282c17 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l1285c17 {
@@ -499,7 +410,7 @@
 }
 
 #root .admin-workspaces-l1306c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l1306c11 {
@@ -532,7 +443,7 @@
 }
 
 #root .admin-workspaces-l1448c9 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l1456c7 {
@@ -540,7 +451,7 @@
 }
 
 #root .admin-workspaces-l1501c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l1501c11 {
@@ -556,7 +467,7 @@
 }
 
 #root .admin-workspaces-l1592c9 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 .customer-directory__filters {
@@ -585,7 +496,7 @@
 }
 
 #root .admin-workspaces-l1664c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l1664c11 {
@@ -636,7 +547,7 @@
   display: grid;
   gap: 8px;
   padding-top: 16px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border);
 }
 
 .customer-detail-dialog__section > .MuiTypography-root:first-child {
@@ -704,7 +615,7 @@
 }
 
 #root .admin-workspaces-l1895c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l1895c11 {
@@ -721,7 +632,7 @@
 }
 
 #root .admin-workspaces-l1905c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l1908c13 {
@@ -768,7 +679,7 @@
 }
 
 #root .admin-workspaces-l2000c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l2002c9 {
@@ -798,7 +709,7 @@
 }
 
 #root .admin-workspaces-l2020c13 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l2025c9 {
@@ -806,7 +717,7 @@
 }
 
 #root .admin-workspaces-l2031c13 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l2040c9 {
@@ -818,7 +729,7 @@
 }
 
 #root .admin-workspaces-l2088c19 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l2092c17 {
@@ -830,7 +741,7 @@
 }
 
 #root .admin-workspaces-l2126c9 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .admin-workspaces-l2126c9 {

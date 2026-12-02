@@ -2,7 +2,6 @@ import './WorkspaceShell.css';
 import { type ReactNode, useState } from 'react';
 import {
   AppBar,
-  Avatar,
   Box,
   Button,
   Divider,
@@ -18,26 +17,26 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import {
-  AddShoppingCartOutlined,
-  AnalyticsOutlined,
-  ChevronLeft,
-  ChevronRight,
-  DashboardOutlined,
-  DescriptionOutlined,
-  HubOutlined,
-  LanguageOutlined,
-  LogoutOutlined,
-  LockOutlined,
-  ManageAccountsOutlined,
-  MapOutlined,
-  Menu as MenuIcon,
-  ReceiptLongOutlined,
-  SettingsOutlined,
-  ShoppingBagOutlined,
-  SyncOutlined,
-} from '@mui/icons-material';
+import AddShoppingCartOutlined from '@mui/icons-material/AddShoppingCartOutlined';
+import AnalyticsOutlined from '@mui/icons-material/AnalyticsOutlined';
+import ChevronLeft from '@mui/icons-material/ChevronLeft';
+import ChevronRight from '@mui/icons-material/ChevronRight';
+import DashboardOutlined from '@mui/icons-material/DashboardOutlined';
+import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
+import HubOutlined from '@mui/icons-material/HubOutlined';
+import LanguageOutlined from '@mui/icons-material/LanguageOutlined';
+import LogoutOutlined from '@mui/icons-material/LogoutOutlined';
+import LockOutlined from '@mui/icons-material/LockOutlined';
+import ManageAccountsOutlined from '@mui/icons-material/ManageAccountsOutlined';
+import MapOutlined from '@mui/icons-material/MapOutlined';
+import MenuIcon from '@mui/icons-material/Menu';
+import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
+import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
+import ShoppingBagOutlined from '@mui/icons-material/ShoppingBagOutlined';
+import SyncOutlined from '@mui/icons-material/SyncOutlined';
 import { getShellCopy } from './i18n';
+import { CodzHubBrand } from './CodzHubBrand';
+import { ThemeToggle } from './opsTheme';
 
 export type ShellNavigationItem = {
   id: string;
@@ -93,28 +92,22 @@ export function WorkspaceShell({
   const copy = getShellCopy(locale);
 
   const drawer = (mobile = false) => (
-    <Stack component="nav" aria-label={copy.primaryNavigation} className="workspace-shell-l94c5">
+    <Stack
+      component="nav"
+      aria-label={copy.primaryNavigation}
+      className="workspace-shell__navigation"
+    >
       <Toolbar
         className={`workspace-shell__brand ${collapsed && !mobile ? 'workspace-shell__brand--collapsed' : ''}`}
       >
-        <Avatar variant="rounded" className="workspace-shell-l103c9">
-          W
-        </Avatar>
-        {(!collapsed || mobile) && (
-          <Box className="workspace-shell-l110c11">
-            <Typography className="workspace-shell-l111c13">Woo Ops</Typography>
-            <Typography variant="caption" className="workspace-shell-l114c13">
-              {copy.storeOperations}
-            </Typography>
-          </Box>
-        )}
+        <CodzHubBrand compact={collapsed && !mobile} />
       </Toolbar>
       <Divider />
-      <Box className="workspace-shell-l121c7">
+      <Box className="workspace-shell__navigation-scroll">
         {(['workspace', 'management'] as const).map((group) => (
-          <Box key={group} className="workspace-shell-l123c11">
+          <Box key={group} className="workspace-shell__group">
             {(!collapsed || mobile) && (
-              <Typography variant="overline" className="workspace-shell-l125c15">
+              <Typography variant="overline" className="workspace-shell__group-label">
                 {copy[group]}
               </Typography>
             )}
@@ -128,6 +121,7 @@ export function WorkspaceShell({
                         data-testid={`navigation-${item.id}`}
                         aria-label={collapsed && !mobile ? item.label : undefined}
                         selected={active === item.id}
+                        aria-current={active === item.id ? 'page' : undefined}
                         onClick={() => {
                           onNavigate(item.id);
                           if (mobile) setMobileOpen(false);
@@ -136,7 +130,7 @@ export function WorkspaceShell({
                       >
                         <ListItemIcon
                           data-testid={`navigation-${item.id}-icon`}
-                          className="workspace-shell-l166c25"
+                          className="workspace-shell__item-icon"
                         >
                           {iconFor(item.id)}
                         </ListItemIcon>
@@ -155,7 +149,7 @@ export function WorkspaceShell({
         ))}
       </Box>
       <Divider />
-      <Stack className="workspace-shell-l191c7">
+      <Stack className="workspace-shell__footer">
         {!mobile && (
           <Tooltip title={collapsed ? copy.expandSidebar : copy.collapseSidebar} placement="left">
             <Button
@@ -172,12 +166,12 @@ export function WorkspaceShell({
                   variant="caption"
                   dir="ltr"
                   title={userEmail}
-                  className="workspace-shell-l213c17"
+                  className="workspace-shell__account-email"
                 >
                   {userEmail}
                 </Typography>
               )}
-              <Box component="span" aria-hidden="true" className="workspace-shell-l225c15">
+              <Box component="span" aria-hidden="true" className="workspace-shell__account-chevron">
                 {collapsed ? (
                   direction === 'rtl' ? (
                     <ChevronLeft />
@@ -198,7 +192,7 @@ export function WorkspaceShell({
             variant="caption"
             dir="ltr"
             title={userEmail}
-            className="workspace-shell-l242c11"
+            className="workspace-shell__mobile-email"
           >
             {userEmail}
           </Typography>
@@ -208,28 +202,31 @@ export function WorkspaceShell({
   );
 
   return (
-    <Box dir={direction} className="workspace-shell-l266c5">
+    <Box dir={direction} className="workspace-shell__frame">
       <AppBar
         position="fixed"
         color="inherit"
         elevation={0}
         className={`workspace-shell__app-bar workspace-shell__offset--${collapsed ? 'collapsed' : 'expanded'}`}
       >
-        <Toolbar className="workspace-shell-l279c9">
+        <Toolbar className="workspace-shell__toolbar">
           <IconButton
             onClick={() => setMobileOpen(true)}
             aria-label={copy.openMenu}
-            className="workspace-shell-l280c11"
+            className="workspace-shell__mobile-menu"
           >
             <MenuIcon />
           </IconButton>
-          <Box className="workspace-shell-l287c11" />
+          <div className="workspace-shell__mobile-brand">
+            <CodzHubBrand compact />
+          </div>
+          <Box className="workspace-shell__toolbar-spacer" />
           <Button
             variant="contained"
             size="small"
             onClick={onCreateManual}
             disabled={!canCreateManual}
-            className="workspace-shell-l288c11"
+            className="workspace-shell__create-order"
           >
             {copy.createManualOrder}
           </Button>
@@ -237,12 +234,17 @@ export function WorkspaceShell({
             onClick={onToggleLocale}
             startIcon={<LanguageOutlined />}
             size="small"
-            className="workspace-shell-l296c11"
+            className="workspace-shell__language"
           >
             {copy.switchLanguage}
           </Button>
+          <ThemeToggle locale={locale} />
           <Tooltip title={copy.signOut}>
-            <IconButton onClick={onLogout} className="workspace-shell-l305c13">
+            <IconButton
+              aria-label={copy.signOut}
+              onClick={onLogout}
+              className="workspace-shell__logout"
+            >
               <LogoutOutlined />
             </IconButton>
           </Tooltip>
@@ -253,7 +255,7 @@ export function WorkspaceShell({
         open={mobileOpen}
         onClose={() => setMobileOpen(false)}
         anchor={direction === 'rtl' ? 'right' : 'left'}
-        ModalProps={{ keepMounted: true }}
+        ModalProps={{ keepMounted: false }}
         className="workspace-shell__mobile-drawer"
       >
         {drawer(true)}
@@ -270,8 +272,8 @@ export function WorkspaceShell({
         component="main"
         className={`workspace-shell__main workspace-shell__offset--${collapsed ? 'collapsed' : 'expanded'}`}
       >
-        <Toolbar className="workspace-shell-l347c9" />
-        <Box className="workspace-shell-l348c9">{children}</Box>
+        <Toolbar className="workspace-shell__toolbar-height" />
+        <Box className="workspace-shell__content">{children}</Box>
       </Box>
     </Box>
   );

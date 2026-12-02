@@ -1,0 +1,78 @@
+.codzhub-brand {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.codzhub-brand__mark {
+  display: block;
+  inline-size: 42px;
+  block-size: 42px;
+}
+
+.codzhub-brand__text {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.codzhub-brand__name {
+  font: 700 18px/1.55 var(--ops-font-brand, Lemonada, Cairo, sans-serif);
+  letter-spacing: -0.06em;
+}
+
+.codzhub-brand__name > span {
+  color: var(--ops-brand-blue, #2f7bff);
+}
+
+.codzhub-brand__edition {
+  border: 1px solid var(--ops-border, currentColor);
+  border-radius: 6px;
+  padding: 2px 6px;
+  background-color: var(--ops-primary-soft, transparent);
+  color: var(--ops-primary, inherit);
+  font: 700 9px/1.45 var(--ops-font-ui, Cairo, system-ui, sans-serif);
+  letter-spacing: 0.08em;
+}
+
+.codzhub-boot {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+  padding: 24px;
+  gap: 14px;
+}
+
+.codzhub-boot__mark {
+  display: block;
+}
+
+.codzhub-boot .codzhub-brand__name {
+  font-size: 28px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .codzhub-boot__mark path {
+    stroke-dasharray: 1;
+    animation: codzhub-mark-draw 650ms var(--ops-ease, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+  }
+
+  .codzhub-boot__mark path:nth-child(2) {
+    animation-delay: 80ms;
+  }
+
+  .codzhub-boot__mark path:nth-child(3) {
+    animation-delay: 190ms;
+  }
+}
+
+@keyframes codzhub-mark-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}

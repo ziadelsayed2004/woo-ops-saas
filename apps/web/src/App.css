@@ -26,7 +26,7 @@
 }
 
 #root .app-l683c13 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l709c7 {
@@ -54,7 +54,7 @@
 }
 
 #root .app-l722c13 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l726c11 .MuiFormControl-root {
@@ -162,7 +162,7 @@
 }
 
 #root .app-l830c25 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l833c25 {
@@ -170,7 +170,7 @@
 }
 
 #root .app-l842c25 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l845c25 {
@@ -178,7 +178,7 @@
 }
 
 #root .app-l857c25 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l860c25 {
@@ -186,7 +186,7 @@
 }
 
 #root .app-l874c25 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l877c25 {
@@ -194,7 +194,7 @@
 }
 
 #root .app-l882c25 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l885c25 {
@@ -202,7 +202,7 @@
 }
 
 #root .app-l917c27 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l920c27 {
@@ -210,7 +210,7 @@
 }
 
 #root .app-l936c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l943c11 {
@@ -326,8 +326,8 @@
 
 #root .app-l1049c13 {
   margin-bottom: 16px;
-  border-bottom: 1px solid #e5e7eb;
-  border-color: #e5e7eb;
+  border-bottom: 1px solid var(--border);
+  border-color: var(--border);
 }
 
 #root .app-l1122c11 summary {
@@ -343,7 +343,7 @@
 }
 
 #root .app-l1130c13 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l1134c13 {
@@ -388,7 +388,7 @@
 }
 
 .order-detail__tabs {
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border);
 }
 
 .order-detail__panel {
@@ -411,7 +411,7 @@
 
 .order-detail .app-section__title {
   padding-bottom: 6px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border);
 }
 
 .MuiStack-root.order-detail__fact {
@@ -420,11 +420,11 @@
   align-items: start;
   gap: 12px;
   padding: 8px 0;
-  border-bottom: 1px solid #f1f3f5;
+  border-bottom: 1px solid var(--border);
 }
 
 .order-detail__fact-label {
-  color: #64748b;
+  color: var(--muted);
 }
 
 .order-detail__fact-value {
@@ -436,7 +436,7 @@
 
 .order-detail__empty,
 .order-detail__history-date {
-  color: #64748b;
+  color: var(--muted);
 }
 
 .order-detail__history-entry {
@@ -473,7 +473,7 @@
 }
 
 #root .app-l1626c9 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l1630c7 {
@@ -539,7 +539,7 @@
 }
 
 #root .app-l1771c13 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l2142c5 {
@@ -565,7 +565,7 @@
 }
 
 #root .app-l2148c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l2154c11 {
@@ -666,11 +666,11 @@
 }
 
 #root .app-l2262c21 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l2265c21 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l2276c11 {
@@ -760,7 +760,7 @@
 }
 
 #root .app-l2425c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l2430c11 {
@@ -800,11 +800,11 @@
 }
 
 #root .app-l2666c9 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l2667c9 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l2675c9 {
@@ -878,7 +878,7 @@
 }
 
 #root .app-l2770c17 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l2776c7 {
@@ -900,7 +900,7 @@
 }
 
 #root .app-l2785c13 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l2801c25 {
@@ -948,7 +948,7 @@
 }
 
 #root .app-l3220c9 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l3230c7 {
@@ -1028,7 +1028,7 @@
 }
 
 #root .app-l3329c23 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l3338c21 {
@@ -1048,7 +1048,7 @@
 }
 
 #root .app-l3368c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l3368c11 {
@@ -1077,7 +1077,7 @@
 }
 
 #root .app-l3383c13 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l3411c21 {
@@ -1101,7 +1101,7 @@
 }
 
 #root .app-l3478c11 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l3478c11 {
@@ -1163,7 +1163,7 @@
 }
 
 .document-files-dialog__empty.MuiTypography-root {
-  color: #64748b;
+  color: var(--muted);
   padding: 24px 0;
   text-align: center;
 }
@@ -1192,18 +1192,6 @@
   .document-files-dialog__actions.MuiDialogActions-root {
     padding: 8px 16px 12px;
   }
-}
-
-#root .app-l4387c7 {
-  min-height: 100vh;
-}
-
-#root .app-l4387c7 {
-  display: grid;
-}
-
-#root .app-l4387c7 {
-  place-items: center;
 }
 
 #root .app-l4451c11 {
@@ -1249,11 +1237,11 @@
 }
 
 #root .app-l4531c17 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l4532c17 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l4536c15 {
@@ -1329,7 +1317,7 @@
 #root .app-l4686c17 {
   margin-top: 16px;
   padding: 12px;
-  background-color: #f8fafc;
+  background-color: var(--surface-soft);
 }
 
 #root .app-l4692c19 {
@@ -1456,7 +1444,7 @@
   position: sticky;
   inset-inline-start: 0;
   z-index: 4;
-  background-color: #fff;
+  background-color: var(--surface-raised);
 }
 
 #root .app-l4933c25 {
@@ -1472,7 +1460,7 @@
   position: sticky;
   inset-inline-start: 0;
   z-index: 2;
-  background-color: #fff;
+  background-color: var(--surface-raised);
 }
 
 #root .app-l5041c17 {
@@ -1485,7 +1473,7 @@
 }
 
 #root .app-l5042c19 {
-  color: #64748b;
+  color: var(--muted);
 }
 
 #root .app-l5048c17 {
@@ -1529,18 +1517,18 @@
 }
 
 #root .app-orders-table-scroll:focus-visible {
-  outline: 3px solid #720eec;
+  outline: 3px solid var(--primary);
   outline-offset: -3px;
 }
 
 #root .app-status-badge--completed {
-  color: #1b5e20;
-  border-color: #1b5e20;
+  color: var(--success);
+  border-color: var(--success);
 }
 
 #root .app-status-badge--pending {
-  color: #8a4b00;
-  border-color: #8a4b00;
+  color: var(--warning);
+  border-color: var(--warning);
 }
 
 #root .app-woo-export-badge {
@@ -1548,9 +1536,9 @@
 }
 
 #root .app-woo-export-badge--warning {
-  border-color: #8a4b00;
+  border-color: var(--warning);
 }
 
 #root .app-woo-export-badge--warning .MuiChip-label {
-  color: #8a4b00;
+  color: var(--warning);
 }

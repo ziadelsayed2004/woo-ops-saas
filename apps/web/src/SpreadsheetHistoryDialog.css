@@ -26,7 +26,7 @@
 }
 
 .spreadsheet-history .spreadsheet-history__list {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border);
   border-radius: 12px;
 }
 
@@ -35,7 +35,7 @@
 }
 
 .spreadsheet-history .spreadsheet-history__item + .spreadsheet-history__item {
-  border-block-start: 1px solid #e2e8f0;
+  border-block-start: 1px solid var(--border);
 }
 
 .spreadsheet-history .spreadsheet-history__details {
@@ -63,7 +63,7 @@
 }
 
 .spreadsheet-history .spreadsheet-history__metadata {
-  color: #64748b;
+  color: var(--muted);
 }
 
 .spreadsheet-history .spreadsheet-history__empty {

@@ -1,0 +1,106 @@
+#root .ops-auth {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+  align-items: center;
+  gap: clamp(40px, 7vw, 104px);
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+  max-inline-size: 1240px;
+  margin-inline: auto;
+  padding: 72px clamp(24px, 6vw, 88px);
+}
+
+#root .ops-auth__actions {
+  position: absolute;
+  inset-block-start: 24px;
+  inset-inline-end: clamp(24px, 6vw, 88px);
+}
+
+#root .ops-auth__intro {
+  min-inline-size: 0;
+}
+
+#root .ops-auth__intro .codzhub-brand__mark {
+  inline-size: 56px;
+  block-size: 56px;
+}
+
+#root .ops-auth__intro .codzhub-brand__name {
+  font-size: 26px;
+}
+
+#root .ops-auth__title {
+  margin-block-start: 18px;
+  font-family: var(--ops-font-brand, Lemonada, Cairo, sans-serif);
+  font-size: clamp(28px, 3.2vw, 44px);
+  font-weight: 600;
+  line-height: 1.75;
+  text-wrap: balance;
+}
+
+#root .ops-auth__card {
+  min-inline-size: 0;
+  padding: clamp(24px, 3.5vw, 38px);
+  border: 1px solid var(--ops-border, var(--scrollbar-thumb));
+  border-radius: var(--ops-radius-lg, 22px);
+  background-color: var(--ops-surface-dialog, inherit);
+  box-shadow: var(--ops-shadow, 0 18px 65px -25px var(--overlay));
+}
+
+#root .ops-auth__form {
+  gap: 20px;
+}
+
+@media (max-width: 760px) {
+  #root .ops-auth {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: 24px;
+    max-inline-size: 500px;
+    padding: 68px 20px 24px;
+  }
+
+  #root .ops-auth__actions {
+    inset-block-start: 14px;
+    inset-inline-end: 20px;
+  }
+
+  #root .ops-auth__intro .codzhub-brand__mark {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+
+  #root .ops-auth__intro .codzhub-brand__name {
+    font-size: 20px;
+  }
+
+  #root .ops-auth__title {
+    margin-block-start: 8px;
+    font-size: clamp(21px, 6vw, 30px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #root .ops-auth__intro,
+  #root .ops-auth__card {
+    animation: ops-auth-enter var(--ops-motion-panel, 125ms)
+      var(--ops-ease, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+  }
+}
+
+@keyframes ops-auth-enter {
+  from {
+    opacity: 0.7;
+    transform: translateY(3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+#root .ops-auth__form h2 {
+  text-align: center;
+}

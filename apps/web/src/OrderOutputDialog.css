@@ -15,12 +15,12 @@
 }
 
 .order-output-dialog__summary {
-  color: #64748b;
+  color: var(--muted);
   margin-bottom: 16px;
 }
 
 .order-output-dialog__tabs {
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border);
   margin-bottom: 20px;
 }
 
@@ -31,7 +31,7 @@
 .order-output-dialog__option {
   padding: 16px 18px;
   border-radius: 12px;
-  background: #fff;
+  background: var(--surface-raised);
 }
 
 .order-output-dialog__option-title {
@@ -63,7 +63,7 @@
 }
 
 .order-output-dialog__description {
-  color: #64748b;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
@@ -73,7 +73,7 @@
 }
 
 .order-output-dialog__hint {
-  color: #64748b;
+  color: var(--muted);
   margin-top: 4px;
 }
 
