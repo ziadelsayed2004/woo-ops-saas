@@ -310,7 +310,7 @@
     "exportError": "File preparation failed. Narrow the filters if there are more than 10,000 customers, then try a new export."
   },
   "app": {
-    "app": "Woo Ops",
+    "app": "CodzHub OPS",
     "orders": "Orders workspace",
     "subtitle": "Search and operate orders from every source in one place",
     "search": "Search order number, customer or phone",
@@ -634,7 +634,7 @@
     "connectedStore": "Connected store",
     "disconnectStore": "Disconnect store",
     "disconnectDialogTitle": "Confirm WooCommerce disconnection",
-    "disconnectDialogBody": "Woo Ops will stop synchronizing this store and erase its stored API and webhook credentials. Nothing in WooCommerce will be changed.",
+    "disconnectDialogBody": "CodzHub OPS will stop synchronizing this store and erase its stored API and webhook credentials. Nothing in WooCommerce will be changed.",
     "disconnectConfirmation": "Type DISCONNECT to confirm",
     "disconnectAction": "Disconnect permanently",
     "disconnectComplete": "The WooCommerce store was disconnected. You can now connect another store.",
@@ -643,7 +643,7 @@
     "resetConfirmation": "Type RESET to confirm",
     "resetAction": "Reset account data",
     "resetDialogTitle": "Confirm local account-data reset",
-    "resetDialogBody": "This permanently removes local Woo Ops operational data. Your login and WooCommerce connection remain ready for a clean synchronization. Enter your current account password to continue.",
+    "resetDialogBody": "This permanently removes local CodzHub OPS operational data. Your login and WooCommerce connection remain ready for a clean synchronization. Enter your current account password to continue.",
     "resetComplete": "Account data was cleared. You can now start a fresh WooCommerce sync.",
     "membersTitle": "Account members",
     "membersHelper": "This page manages operator access. Store customer spend and order counts are available in Analytics under Customer breakdown.",
