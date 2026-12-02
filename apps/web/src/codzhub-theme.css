@@ -60,7 +60,7 @@
 
 @font-face {
   font-family: Lemonada;
-  src: url('/brand/Lemonada.ttf') format('truetype');
+  src: url('/brand/Lemonada.woff2') format('woff2');
   font-weight: 300 700;
   font-display: swap;
 }

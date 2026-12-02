@@ -310,7 +310,7 @@
     "exportError": "تعذر تجهيز الملف. ضيّق الفلاتر إذا كانت النتائج تتجاوز 10,000 عميل، ثم أنشئ تصديرًا جديدًا."
   },
   "app": {
-    "app": "Woo Ops",
+    "app": "CodzHub OPS",
     "orders": "إدارة الطلبات",
     "subtitle": "بحث وتشغيل الطلبات من كل المصادر في مكان واحد",
     "search": "ابحث برقم الطلب أو اسم العميل أو الهاتف",
@@ -634,7 +634,7 @@
     "connectedStore": "المتجر المتصل",
     "disconnectStore": "إلغاء ربط المتجر",
     "disconnectDialogTitle": "تأكيد إلغاء ربط WooCommerce",
-    "disconnectDialogBody": "سيوقف Woo Ops مزامنة هذا المتجر ويمسح بيانات API وسر Webhook المحفوظين. لن يتم تعديل أي شيء داخل WooCommerce.",
+    "disconnectDialogBody": "سيوقف CodzHub OPS مزامنة هذا المتجر ويمسح بيانات API وسر Webhook المحفوظين. لن يتم تعديل أي شيء داخل WooCommerce.",
     "disconnectConfirmation": "اكتب DISCONNECT للتأكيد",
     "disconnectAction": "إلغاء الربط نهائيًا",
     "disconnectComplete": "تم إلغاء ربط متجر WooCommerce. يمكنك الآن ربط متجر آخر.",
@@ -643,7 +643,7 @@
     "resetConfirmation": "اكتب RESET للتأكيد",
     "resetAction": "إعادة تهيئة الحساب",
     "resetDialogTitle": "تأكيد مسح بيانات الحساب المحلية",
-    "resetDialogBody": "هذا الإجراء نهائي لبيانات Woo Ops المحلية. سيظل تسجيل الدخول وربط WooCommerce متاحين لبدء مزامنة نظيفة. أدخل كلمة مرور الحساب الحالية للمتابعة.",
+    "resetDialogBody": "هذا الإجراء نهائي لبيانات CodzHub OPS المحلية. سيظل تسجيل الدخول وربط WooCommerce متاحين لبدء مزامنة نظيفة. أدخل كلمة مرور الحساب الحالية للمتابعة.",
     "resetComplete": "تم تنظيف الحساب. يمكنك الآن بدء مزامنة جديدة من صفحة ربط WooCommerce.",
     "membersTitle": "أعضاء الحساب",
     "membersHelper": "هذه الصفحة لفريق تشغيل النظام وصلاحياته. إنفاق عملاء المتجر وعدد طلباتهم يظهر في التحليلات ضمن التوزيع حسب العميل.",
