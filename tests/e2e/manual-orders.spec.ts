@@ -40,7 +40,10 @@ test('catalog shows only products shared by every selected category and clears b
     if (query.get('kind') === 'category') {
       return route.fulfill({
         json: {
-          items: ['4', '5'].map((id) => product(id, `Category ${id}`, [])),
+          items: ['4', '5'].map((id) => ({
+            ...product(id, `Category ${id}`, []),
+            kind: 'category',
+          })),
           hasMore: false,
           nextCursor: null,
         },
@@ -49,6 +52,16 @@ test('catalog shows only products shared by every selected category and clears b
     if (query.get('kind') === 'variation')
       return route.fulfill({ json: { items: [], hasMore: false, nextCursor: null } });
     requestedCategories.push(selected);
+    if (!selected.length && !query.get('search')) {
+      const next = query.get('cursor') === 'replayed-item';
+      return route.fulfill({
+        json: {
+          items: next ? [products[0], products[2]] : [products[0], products[1]],
+          hasMore: !next,
+          nextCursor: next ? null : 'replayed-item',
+        },
+      });
+    }
     return route.fulfill({
       json: {
         items: products.filter(
@@ -65,6 +78,7 @@ test('catalog shows only products shared by every selected category and clears b
   await page.getByRole('button', { name: 'English' }).click();
   await page.getByRole('button', { name: 'Products & stock' }).click();
   const catalog = page.getByRole('table', { name: 'Product catalog' });
+  await expect(catalog.getByRole('cell', { name: 'Shared product', exact: true })).toHaveCount(1);
   await expect(catalog.getByRole('columnheader', { name: 'SKU', exact: true })).toBeVisible();
   await expect(
     catalog

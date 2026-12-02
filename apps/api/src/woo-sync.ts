@@ -24,6 +24,9 @@ type SyncCursor = Readonly<{
   lastModifiedAt?: string | null;
   reconcileToken?: string;
   startedAt?: string;
+  catalogSweepStartedAt?: string;
+  catalogLastProductId?: number;
+  catalogTotalPages?: number;
 }>;
 type SyncCatalogKind = NonNullable<SyncCursor['kind']>;
 
@@ -89,7 +92,13 @@ const parseCursor = (value: string): SyncCursor => {
     const lastPage = parsed.lastPage;
     if (lastPage !== undefined && typeof lastPage !== 'boolean')
       throw new Error('SYNC_CURSOR_INVALID');
-    for (const key of ['modifiedAfter', 'lastModifiedAt', 'reconcileToken', 'startedAt']) {
+    for (const key of [
+      'modifiedAfter',
+      'lastModifiedAt',
+      'reconcileToken',
+      'startedAt',
+      'catalogSweepStartedAt',
+    ]) {
       const item = parsed[key];
       if (item !== undefined && item !== null && (typeof item !== 'string' || item.length > 256))
         throw new Error('SYNC_CURSOR_INVALID');
@@ -109,6 +118,17 @@ const parseCursor = (value: string): SyncCursor => {
         ? {}
         : { reconcileToken: parsed.reconcileToken as string }),
       ...(parsed.startedAt === undefined ? {} : { startedAt: parsed.startedAt as string }),
+      ...(typeof parsed.catalogSweepStartedAt === 'string'
+        ? { catalogSweepStartedAt: parsed.catalogSweepStartedAt }
+        : {}),
+      ...(typeof parsed.catalogLastProductId === 'number' &&
+      Number.isSafeInteger(parsed.catalogLastProductId)
+        ? { catalogLastProductId: parsed.catalogLastProductId }
+        : {}),
+      ...(typeof parsed.catalogTotalPages === 'number' &&
+      Number.isSafeInteger(parsed.catalogTotalPages)
+        ? { catalogTotalPages: parsed.catalogTotalPages }
+        : {}),
     };
   } catch (error) {
     if (error instanceof Error && error.message === 'SYNC_CURSOR_INVALID') throw error;
@@ -203,16 +223,44 @@ const syncCatalog = async (context: SyncContext, cursor: SyncCursor): Promise<Sy
   for (let kindIndex = startKindIndex; kindIndex < CATALOG_KINDS.length; kindIndex += 1) {
     const kind = CATALOG_KINDS[kindIndex];
     if (!kind) continue;
-    let pageNumber = current.kind === kind ? (current.page ?? 1) : 1;
+    const pageNumber = current.kind === kind ? (current.page ?? 1) : 1;
+    let sweepStartedAt =
+      kind === 'products'
+        ? (current.catalogSweepStartedAt ??
+          (pageNumber === 1 ? new Date().toISOString() : undefined))
+        : undefined;
     for await (const page of context.connector.pullCatalog(kind, 100, pageNumber)) {
+      if (await context.execution.isCancellationRequested()) throw new Error('JOB_CANCELLED');
+      if (!page.snapshotComplete) sweepStartedAt = undefined;
       const items = toCatalogItems(page);
-      const isLastPage = page.page >= page.totalPages || page.items.length < 100;
+      let lastProductId = current.catalogLastProductId ?? 0;
+      if (sweepStartedAt !== undefined) {
+        if (
+          current.catalogTotalPages !== undefined &&
+          current.catalogTotalPages !== page.totalPages
+        )
+          sweepStartedAt = undefined;
+        for (const item of items) {
+          if (item.kind !== 'product') continue;
+          const id = Number(item.externalId);
+          if (id <= lastProductId) sweepStartedAt = undefined;
+          lastProductId = id;
+        }
+      }
+      const isLastPage = page.page >= page.totalPages;
       const nextKind = isLastPage ? CATALOG_KINDS[kindIndex + 1] : kind;
       const nextCursor: SyncCursor = nextKind
         ? {
             phase: 'catalog',
             kind: nextKind,
             page: isLastPage ? 1 : page.page + 1,
+            ...(sweepStartedAt === undefined
+              ? {}
+              : {
+                  catalogSweepStartedAt: sweepStartedAt,
+                  catalogLastProductId: lastProductId,
+                  catalogTotalPages: page.totalPages,
+                }),
             ...(current.lastModifiedAt === undefined
               ? {}
               : { lastModifiedAt: current.lastModifiedAt }),
@@ -224,23 +272,17 @@ const syncCatalog = async (context: SyncContext, cursor: SyncCursor): Promise<Sy
               ? {}
               : { lastModifiedAt: current.lastModifiedAt }),
           };
-      context.store.upsertCatalogPage(context.account, {
+      context.store.checkpointCatalogPage(context.account, context.job.id, {
         connectionId: context.connectionId,
         cursor: encodeCursor(nextCursor),
         items,
         pages: page.totalPages,
-      });
-      context.store.updateSyncRun(context.account, context.job.id, {
-        cursor: encodeCursor(nextCursor),
-        pages: 1,
-        catalogItems: items.length,
+        ...(isLastPage && sweepStartedAt !== undefined ? { sweepStartedAt } : {}),
+        complete: nextKind === undefined,
       });
       current = nextCursor;
       await updateProgress(context.execution, ((kindIndex * 100 + page.page) / 500) * 40);
-      pageNumber = page.page + 1;
     }
-    context.store.completeCatalogSync(context.account, context.connectionId, true);
-    current = current.phase === 'orders' ? current : { phase: 'orders', page: 1 };
   }
   return current;
 };

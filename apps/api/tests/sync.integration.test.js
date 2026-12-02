@@ -407,6 +407,98 @@ test('invalid retry cursors are recorded as sync failures instead of leaving a r
   assert.equal(run.errorCode, 'SYNC_CURSOR_INVALID');
 });
 
+test('catalog cleanup waits for a complete authoritative product sweep and keeps distinct SKUs', async () => {
+  const seed = (externalId, sku, kind = 'product', parentExternalId = null) => ({
+    identity: `${kind}:${externalId}`,
+    kind,
+    externalId,
+    parentExternalId,
+    name: 'Shared name',
+    sku,
+    sourceJson: JSON.stringify({ price: '300.00' }),
+  });
+  store.upsertCatalogPage(worker, {
+    connectionId,
+    cursor: 'legacy-catalog',
+    pages: 1,
+    items: [
+      seed('20001', null),
+      seed('20002', 'B-1'),
+      seed('20003', 'B-2'),
+      seed('20004', null, 'variation', '20001'),
+    ],
+  });
+  store.db
+    .prepare('UPDATE catalog_items SET updated_at = ? WHERE connection_id = ?')
+    .run(now, connectionId);
+  let mode = 'repeated';
+  const productPages = [];
+  const effect = createWooSyncEffect(store, {
+    encryptionKey,
+    resolveHost: async () => [{ address: '93.184.216.34' }],
+    request: async (url, init) => {
+      assert.equal(init.method, 'GET');
+      const { pathname, searchParams } = new URL(String(url));
+      if (!pathname.endsWith('/products')) return response([], 0);
+      const page = Number(searchParams.get('page'));
+      productPages.push(page);
+      if (page === 2 && mode === 'interrupted') throw new Error('fetch failed');
+      const id = page === 1 || mode === 'repeated' ? 20002 : 20003;
+      return response(
+        [
+          {
+            id,
+            name: 'Shared name',
+            sku: id === 20002 ? 'B-1' : 'B-2',
+            type: 'simple',
+            price: '300.00',
+          },
+        ],
+        2,
+      );
+    },
+  });
+  const execution = {
+    accountId,
+    correlationId: randomUUID(),
+    signal: new AbortController().signal,
+    isCancellationRequested: () => false,
+    reportProgress: () => undefined,
+  };
+  const newJob = () =>
+    store.enqueueJob(worker, {
+      id: randomUUID(),
+      type: 'sync.initial',
+      idempotencyKey: randomUUID(),
+      payload: { connectionId },
+    });
+  const visible = () =>
+    store
+      .listCatalog(worker, { search: 'Shared name' })
+      .items.map((item) => item.externalId)
+      .sort();
+  await effect(newJob(), execution);
+  assert.deepEqual(visible(), ['20001', '20002', '20003', '20004']);
+  mode = 'interrupted';
+  const job = newJob();
+  await assert.rejects(effect(job, execution), /fetch failed/u);
+  assert.deepEqual(visible(), ['20001', '20002', '20003', '20004']);
+  mode = 'complete';
+  await effect(job, execution);
+  assert.deepEqual(visible(), ['20002', '20003']);
+  assert.deepEqual(productPages, [1, 2, 1, 2, 2]);
+  assert.deepEqual(
+    store.listCatalog(worker, { search: 'Shared name' }).items.map((item) => item.sku),
+    ['B-1', 'B-2'],
+  );
+  assert.equal(
+    store.db
+      .prepare('SELECT COUNT(*) AS count FROM catalog_items WHERE connection_id = ? AND name = ?')
+      .get(connectionId, 'Shared name').count,
+    4,
+  );
+});
+
 test.after(() => {
   if (store.db.open) store.db.close();
   rmSync(directory, { recursive: true, force: true });

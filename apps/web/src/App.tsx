@@ -1727,6 +1727,35 @@ function csrfToken(): string {
   );
 }
 
+const uniqueById = <Item extends { id: string }>(items: readonly Item[]): Item[] => [
+  ...new Map(items.map((item) => [item.id, item])).values(),
+];
+
+async function fetchCatalogPages(
+  initial: URLSearchParams,
+  signal: AbortSignal,
+): Promise<CatalogItemView[]> {
+  const items = new Map<string, CatalogItemView>();
+  const seenCursors = new Set<string>();
+  const query = new URLSearchParams(initial);
+  for (let page = 0; page < 100; page += 1) {
+    const response = await fetch(`/api/v1/catalog?${query}`, { credentials: 'include', signal });
+    if (!response.ok) throw new Error('CATALOG_FAILED');
+    const body = (await response.json()) as {
+      items: CatalogItemView[];
+      nextCursor: string | null;
+      hasMore: boolean;
+    };
+    const kind = initial.get('kind');
+    for (const item of body.items) if (item.kind === kind) items.set(item.id, item);
+    if (!body.hasMore || !body.nextCursor) break;
+    if (seenCursors.has(body.nextCursor)) throw new Error('CATALOG_CURSOR_REPEATED');
+    seenCursors.add(body.nextCursor);
+    query.set('cursor', body.nextCursor);
+  }
+  return [...items.values()];
+}
+
 function CatalogWorkspace({ locale, onSync }: { locale: Locale; onSync: () => void }) {
   const [items, setItems] = useState<CatalogItemView[]>([]);
   const [categories, setCategories] = useState<CatalogItemView[]>([]);
@@ -1738,26 +1767,12 @@ function CatalogWorkspace({ locale, onSync }: { locale: Locale; onSync: () => vo
   const [hasAppliedFilters, setHasAppliedFilters] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const fetchCatalogPages = async (initial: URLSearchParams): Promise<CatalogItemView[]> => {
-    const result: CatalogItemView[] = [];
-    let cursor: string | null = null;
-    for (let page = 0; page < 100; page += 1) {
-      const query = new URLSearchParams(initial);
-      if (cursor) query.set('cursor', cursor);
-      const response = await fetch(`/api/v1/catalog?${query}`, { credentials: 'include' });
-      if (!response.ok) throw new Error('CATALOG_FAILED');
-      const body = (await response.json()) as {
-        items: CatalogItemView[];
-        nextCursor: string | null;
-        hasMore: boolean;
-      };
-      result.push(...body.items);
-      if (!body.hasMore || !body.nextCursor) break;
-      cursor = body.nextCursor;
-    }
-    return result;
-  };
+  const activeCatalogRequest = useRef<AbortController | null>(null);
   const load = async () => {
+    activeCatalogRequest.current?.abort();
+    const controller = new AbortController();
+    activeCatalogRequest.current = controller;
+    const { signal } = controller;
     setLoading(true);
     setError(false);
     try {
@@ -1770,26 +1785,25 @@ function CatalogWorkspace({ locale, onSync }: { locale: Locale; onSync: () => vo
       const variationQuery = new URLSearchParams(query);
       variationQuery.set('kind', 'variation');
       const [products, variations, categoryItems] = await Promise.all([
-        fetchCatalogPages(query),
-        fetchCatalogPages(variationQuery),
-        fetchCatalogPages(new URLSearchParams({ limit: '100', kind: 'category' })),
+        fetchCatalogPages(query, signal),
+        fetchCatalogPages(variationQuery, signal),
+        fetchCatalogPages(new URLSearchParams({ limit: '100', kind: 'category' }), signal),
       ]);
-      setItems([
-        ...products.filter((item) => item.kind === 'product'),
-        ...variations.filter((item) => item.kind === 'variation'),
-      ]);
+      if (signal.aborted) return;
+      setItems(uniqueById([...products, ...variations]));
       setCategories(categoryItems);
       setHasAppliedFilters(
         Boolean(categoryIds.length || search.trim() || stockStatus || backorders || visibility),
       );
     } catch {
-      setError(true);
+      if (!signal.aborted) setError(true);
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
   useEffect(() => {
     void load();
+    return () => activeCatalogRequest.current?.abort();
   }, []);
   return (
     <Stack data-testid="catalog-workspace" className="app-l1621c5">
@@ -2023,47 +2037,32 @@ function ManualOrderForm({
   const proofInput = useRef<HTMLInputElement>(null);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
-    const loadAllProducts = async (): Promise<{ items: CatalogItemView[] }> => {
-      const items: CatalogItemView[] = [];
-      let cursor: string | null = null;
-      for (const kind of ['product', 'variation']) {
-        cursor = null;
-        for (let page = 0; page < 100; page += 1) {
-          const query = new URLSearchParams({ limit: '100', kind });
-          if (cursor) query.set('cursor', cursor);
-          const response = await fetch(`/api/v1/catalog?${query}`, { credentials: 'include' });
-          if (!response.ok) throw new Error('CATALOG_FAILED');
-          const body = (await response.json()) as {
-            items: CatalogItemView[];
-            nextCursor: string | null;
-            hasMore: boolean;
-          };
-          items.push(...body.items.filter((item) => item.kind === kind));
-          if (!body.hasMore || !body.nextCursor) break;
-          cursor = body.nextCursor;
-        }
-      }
-      return { items };
-    };
+    const controller = new AbortController();
+    const { signal } = controller;
     void Promise.all([
-      loadAllProducts(),
-      fetch('/api/v1/manual-orders/config', { credentials: 'include' }).then(async (response) => {
-        if (!response.ok) throw new Error('CONFIG_FAILED');
-        return (await response.json()) as ManualOrderConfig;
-      }),
+      fetchCatalogPages(new URLSearchParams({ limit: '100', kind: 'product' }), signal),
+      fetchCatalogPages(new URLSearchParams({ limit: '100', kind: 'variation' }), signal),
+      fetch('/api/v1/manual-orders/config', { credentials: 'include', signal }).then(
+        async (response) => {
+          if (!response.ok) throw new Error('CONFIG_FAILED');
+          return (await response.json()) as ManualOrderConfig;
+        },
+      ),
     ])
-      .then(([catalogResponse, configResponse]) => {
+      .then(([products, variations, configResponse]) => {
+        if (signal.aborted) return;
         setCatalog(
-          catalogResponse.items.filter(
-            (item) =>
-              (item.kind === 'product' || item.kind === 'variation') &&
-              /^\d+(?:\.\d{1,2})?$/u.test(item.price ?? ''),
+          uniqueById([...products, ...variations]).filter((item) =>
+            /^\d+(?:\.\d{1,2})?$/u.test(item.price ?? ''),
           ),
         );
         setConfig(configResponse);
         setCurrency(configResponse.currency);
       })
-      .catch(() => setError('CONFIG_FAILED'));
+      .catch(() => {
+        if (!signal.aborted) setError('CONFIG_FAILED');
+      });
+    return () => controller.abort();
   }, []);
   const selectCatalogProduct = (id: string) => {
     setSelectedCatalogId(id);
@@ -4169,9 +4168,11 @@ export function App({
       }
       const body = (await response.json()) as QueryResponse;
       if (requestSequence !== orderRequestSequence.current) return;
-      setOrders((previous) => (append ? [...previous, ...body.items] : body.items));
+      setOrders((previous) => uniqueById(append ? [...previous, ...body.items] : body.items));
       setCursor(body.nextCursor);
-      setHasMore(body.hasMore);
+      setHasMore(
+        body.hasMore && Boolean(body.nextCursor) && (!append || cursor !== body.nextCursor),
+      );
       setTotalCount(body.totalCount ?? body.items.length);
       if (!append) {
         setOrderFacets(body.facets ?? []);
@@ -4961,7 +4962,7 @@ export function App({
             t={t}
             onCancel={() => setView('manual')}
             onSaved={(order) => {
-              setOrders((previous) => [order, ...previous]);
+              setOrders((previous) => [order, ...previous.filter((item) => item.id !== order.id)]);
               setView('manual');
             }}
           />

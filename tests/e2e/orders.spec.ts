@@ -226,13 +226,11 @@ test('manual grid filters local status, paginates and opens the shared detail dr
     queries.push(query);
     return route.fulfill({
       json: {
-        items: [
-          query.cursor
-            ? { ...manualOrder, id: 'manual-order-2', orderNumber: 'MAN-000002' }
-            : manualOrder,
-        ],
-        hasMore: !query.cursor,
-        nextCursor: query.cursor ? null : 'manual-page-2',
+        items: query.cursor
+          ? [manualOrder, { ...manualOrder, id: 'manual-order-2', orderNumber: 'MAN-000002' }]
+          : [manualOrder],
+        hasMore: true,
+        nextCursor: 'manual-page-2',
         totalCount: 2,
         facets: [{ field: 'localStatus', values: [{ value: 'confirmed', count: 2 }] }],
       },
@@ -260,6 +258,8 @@ test('manual grid filters local status, paginates and opens the shared detail dr
   await expect.poll(() => queries.at(-1)?.search).toBe('Manual');
   await page.getByRole('button', { name: 'Load more' }).click();
   await expect(page.getByTestId('order-row-manual-order-2')).toBeVisible();
+  await expect(page.getByTestId('order-row-manual-order-1')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0);
   expect(queries.at(-1)?.cursor).toBe('manual-page-2');
   expect(JSON.stringify(queries.at(-1)?.filter)).toContain('"value":"manual"');
   await page.getByTestId('order-row-manual-order-1').focus();
