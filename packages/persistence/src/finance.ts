@@ -323,6 +323,17 @@ export class FinanceRepository {
     });
   }
 
+  private requireUniqueSettlementReference(context: Owner, reference: string, entryId = '') {
+    const existing = this.db
+      .prepare(
+        `SELECT 1 FROM finance_entries
+        WHERE account_id=? AND kind='settlement' AND status IN ('draft','posted')
+          AND trim(reference)=? COLLATE NOCASE AND id<>? LIMIT 1`,
+      )
+      .get(context.accountId, reference.trim(), entryId);
+    if (existing) throw new Error('FINANCE_CONFLICT');
+  }
+
   createEntry(context: Owner, input: Draft): { id: string } {
     this.owner(context);
     return this.db.transaction(() => {
@@ -350,6 +361,7 @@ export class FinanceRepository {
           new Set(allocations.map((item) => item.orderId)).size !== allocations.length
         )
           throw new Error('FINANCE_SETTLEMENT_INVALID');
+        this.requireUniqueSettlementReference(context, input.reference);
         amount = allocations.reduce((sum, item) => sum + positive(item.amount), 0n);
       } else if (input.kind === 'payroll') {
         if (!input.employeeId || !input.period || !lines.length)
@@ -490,7 +502,7 @@ export class FinanceRepository {
     this.db.transaction(() => {
       const entry = this.db
         .prepare(
-          'SELECT kind,status,currency,event_date FROM finance_entries WHERE account_id=? AND id=?',
+          'SELECT kind,status,currency,event_date,reference FROM finance_entries WHERE account_id=? AND id=?',
         )
         .get(context.accountId, id);
       if (!entry) throw new Error('FINANCE_ENTRY_NOT_FOUND');
@@ -502,8 +514,10 @@ export class FinanceRepository {
         throw new Error('FINANCE_CONFLICT');
       if (input.action === 'post') {
         if (field(entry, 'event_date') > now.slice(0, 10)) throw new Error('FINANCE_DATE_INVALID');
-        if (entry.kind === 'settlement')
+        if (entry.kind === 'settlement') {
+          this.requireUniqueSettlementReference(context, field(entry, 'reference'), id);
           this.allocations(context, field(entry, 'currency'), this.allocationsFor(context, id));
+        }
       }
       this.db
         .prepare(
