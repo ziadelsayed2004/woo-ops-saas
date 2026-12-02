@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import ExcelJS from 'exceljs';
 import { SqliteStore } from '@woo-ops/persistence';
 import { AuthService } from '../dist/auth.js';
 
@@ -267,6 +268,97 @@ test('T0964 preserves approved receipts when synced Woo orders are refunded and 
     [{ orderId, amount: '3000' }],
   );
   assert.equal(await balance(bank), '3000');
+});
+
+test('T0964 shows every manual order without treating pending or cancelled orders as receivables', async () => {
+  const ledgerId = await makeLedger('Manual orders bank', 'bank');
+  const create = await fetch(baseUrl + '/api/v1/manual-orders', {
+    method: 'POST',
+    headers: { ...ownerHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      currency: 'EGP',
+      lines: [{ name: 'Pending item', quantity: 1, unitPriceMinor: '10000' }],
+    }),
+  });
+  const payload = await create.json();
+  assert.equal(create.status, 201, JSON.stringify(payload));
+  const pending = payload.order;
+  assert.equal(pending.localStatus, 'awaiting-payment-proof');
+
+  const store = new SqliteStore(databasePath);
+  let confirmed;
+  let cancelled;
+  try {
+    const context = {
+      accountId: owner.accountId,
+      actorId: owner.id,
+      correlationId: 'manual-sales',
+    };
+    const createManual = (localStatus, unitPriceMinor) =>
+      store.createManualOrder(context, {
+        currency: 'EGP',
+        localStatus,
+        lines: [{ name: localStatus, quantity: 1, unitPriceMinor }],
+      });
+    confirmed = createManual('confirmed', '20000');
+    cancelled = createManual('cancelled', '30000');
+  } finally {
+    store.db.close();
+  }
+
+  const rows = (await request('orders?source=manual')).rows;
+  assert.equal(rows.length, 3);
+  for (const order of [pending, cancelled]) {
+    const projected = rows.find((row) => row.id === order.id);
+    assert.equal(projected.status, order.localStatus);
+    assert.equal(projected.collectionState, 'ineligible');
+    assert.equal(projected.outstanding, null);
+  }
+  const summary = (await request('summary?source=manual'))[0];
+  assert.equal(summary.manualSales, '20000');
+  assert.equal(summary.outstanding, '20000');
+  assert.equal(await balance(ledgerId), '0');
+  for (const metric of ['sales', 'outstanding']) {
+    const filtered = (await request('orders?source=manual&orderMetric=' + metric)).rows;
+    assert.deepEqual(
+      filtered.map((row) => row.id),
+      [confirmed.id],
+    );
+  }
+  await request(
+    'entries',
+    movement(ledgerId, 'settlement', {
+      reference: 'unconfirmed-manual',
+      allocations: [{ orderId: pending.id, amount: '1000' }],
+    }),
+    404,
+  );
+  const { id: settleId } = await request(
+    'entries',
+    movement(ledgerId, 'settlement', {
+      reference: 'confirmed-manual',
+      allocations: [{ orderId: confirmed.id, amount: '7000' }],
+    }),
+  );
+  assert.equal((await request('summary?source=manual'))[0].outstanding, '20000');
+  await transition(settleId, 'post');
+  const afterPosting = (await request('summary?source=manual'))[0];
+  assert.equal(afterPosting.outstanding, '13000');
+  assert.equal(await balance(ledgerId), '7000');
+
+  const file = await fetch(baseUrl + '/api/v1/finance/orders.xlsx?source=manual', {
+    headers: ownerHeaders,
+  });
+  assert.equal(file.status, 200);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Buffer.from(await file.arrayBuffer()));
+  const sheet = workbook.worksheets[0];
+  assert.equal(sheet.rowCount, 4);
+  const pendingRow = [2, 3, 4].find(
+    (row) => sheet.getCell('B' + row).value === pending.orderNumber,
+  );
+  assert.ok(pendingRow);
+  assert.equal(sheet.getCell('M' + pendingRow).text, '');
 });
 
 test('T0965 prevents reusing one settlement reference across ledgers and closes a partial order', async () => {

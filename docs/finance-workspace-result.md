@@ -39,8 +39,13 @@ Finance HTTP routes use the `/api/v1/finance` prefix. `GET /status`, `POST /unlo
 `POST /entries/:id` posts, discards or reverses an entry.
 
 `GET /summary`, `GET /entries`, `GET /orders` and `GET /categories` provide reports.
-Order rows expose collection state and accept an optional `orderMetric` of `refunds` or
-`outstanding`, also used by the order Excel download. Movement and order lists use bounded cursors.
+The order list includes all local manual orders. Unconfirmed manual orders show their operational
+status and have an empty outstanding amount. Confirmed manual orders enter sales and are eligible
+for settlement. Outstanding equals the order total minus refunds and allocations from posted finance
+settlements, with a minimum of zero.
+
+Order rows accept `orderMetric` of `sales`, `refunds` or `outstanding` to match the overview and
+Excel report filters. Movement and order lists use bounded cursors.
 
 `GET /contributions` resolves the signed movements behind a reported balance, operating income,
 expense, settlement fee, net collection, payroll amount or variance. It requires a supported

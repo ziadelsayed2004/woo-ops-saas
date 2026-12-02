@@ -380,6 +380,7 @@ export function registerFinanceRoutes(
             partial: 'تحصيل جزئي',
             settled: 'تمت التسوية',
             refunded: 'مسترد بالكامل',
+            ineligible: 'غير مؤهل للتحصيل',
           };
           const spreadsheetRows = rows.map((row) =>
             Object.fromEntries(

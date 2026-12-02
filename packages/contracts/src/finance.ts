@@ -66,7 +66,7 @@ export const financeFilterSchema = z
     to: z.iso.date().optional(),
     currency: currency.optional(),
     source: z.enum(['woo', 'manual']).optional(),
-    orderMetric: z.enum(['refunds', 'outstanding']).optional(),
+    orderMetric: z.enum(['sales', 'refunds', 'outstanding']).optional(),
     ledgerId: id.optional(),
     category: text(100).optional(),
     kind: z

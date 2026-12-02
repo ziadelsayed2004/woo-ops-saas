@@ -34,6 +34,7 @@ import {
   type FinanceKind,
   type FinanceLine,
   type FinanceOrder,
+  type FinanceOrderMetric,
   type FinanceSummary,
 } from '@woo-ops/domain';
 import { translate, type AppLocale } from './i18n';
@@ -42,6 +43,7 @@ type Key = keyof (typeof import('./locales/en.json'))['finance'];
 type Label = (key: Key) => string;
 type TabId = 'overview' | 'entries' | 'orders' | 'settlements' | 'payroll';
 type Editor = 'account' | 'employee' | 'entry';
+type CollectibleOrder = FinanceOrder & { outstanding: string };
 type Page<T> = { rows: T[]; nextCursor: string | null };
 const emptyPage = { rows: [], nextCursor: null };
 const blankFilters = { from: '', to: '', currency: '', source: '', ledgerId: '', category: '' };
@@ -77,6 +79,24 @@ const money = (amount: string, currency: string) => (
     {decimal(amount)} {currency}
   </bdi>
 );
+const isCollectibleOrder = (order: FinanceOrder): order is CollectibleOrder =>
+  order.outstanding !== null && BigInt(order.outstanding) > 0n;
+
+const manualStatusLabel = (status: string, locale: AppLocale): string => {
+  switch (status) {
+    case 'new':
+      return translate(locale, 'inline.app.manualStatusNew');
+    case 'awaiting-payment-proof':
+      return translate(locale, 'inline.app.manualStatusAwaitingProof');
+    case 'confirmed':
+      return translate(locale, 'inline.app.manualStatusConfirmed');
+    case 'cancelled':
+    case 'canceled':
+      return translate(locale, 'finance.cancelledOrder');
+    default:
+      return status;
+  }
+};
 async function api(path: string, body?: object, signal?: AbortSignal): Promise<Response> {
   const response = await fetch('/api/v1/finance/' + path, {
     credentials: 'same-origin',
@@ -151,7 +171,7 @@ export function FinanceWorkspace({
   const [configured, setConfigured] = useState(true);
   const [pin, setPin] = useState('');
   const [tab, setTab] = useState<TabId>('overview');
-  const [orderMetric, setOrderMetric] = useState<'refunds' | 'outstanding' | null>(null);
+  const [orderMetric, setOrderMetric] = useState<FinanceOrderMetric | null>(null);
   const [filter, setFilter] = useState(blankFilters);
   const [applied, setApplied] = useState(blankFilters);
   const [revision, refresh] = useState(0);
@@ -164,7 +184,7 @@ export function FinanceWorkspace({
   const [categories, setCategories] = useState<CategoryTotal[]>([]);
   const [entries, setEntries] = useState<Page<FinanceEntry>>(emptyPage);
   const [orders, setOrders] = useState<Page<FinanceOrder>>(emptyPage);
-  const [selection, setSelection] = useState<FinanceOrder[]>([]);
+  const [selection, setSelection] = useState<CollectibleOrder[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [draftKind, setDraftKind] = useState<FinanceKind>('income');
   const [detail, setDetail] = useState<FinanceEntry | null>(null);
@@ -413,7 +433,7 @@ export function FinanceWorkspace({
       };
       setApplied(next);
       setFilter(next);
-      setOrderMetric(key === 'refunds' || key === 'outstanding' ? key : null);
+      setOrderMetric(key === 'refunds' || key === 'outstanding' ? key : 'sales');
       setTab('orders');
     } else {
       inspectContributions(key, total.currency, total[key]);
@@ -576,7 +596,7 @@ export function FinanceWorkspace({
       {tab === 'overview' && !loading && (
         <>
           <Typography variant="body2" color="text.secondary">
-            {t('summaryHint')}
+            {t('summaryHint')} {t('outstandingHint')}
           </Typography>
           {summary.length === 0 && <Alert severity="info">{t('empty')}</Alert>}
           {summary.map((total) => (
@@ -642,7 +662,8 @@ export function FinanceWorkspace({
       {tab === 'orders' && !loading && (
         <>
           <Typography variant="body2" color="text.secondary">
-            {t('ordersHint')}
+            {!orderMetric && <>{t('ordersHint')} </>}
+            {t('outstandingHint')}
           </Typography>
           {orderMetric && (
             <Box className="finance-toolbar">
@@ -672,7 +693,7 @@ export function FinanceWorkspace({
                   {order.orderNumber}
                 </Button>,
                 order.source === 'woo' ? 'WooCommerce' : t('manual'),
-                order.status,
+                order.source === 'manual' ? manualStatusLabel(order.status, locale) : order.status,
                 <bdi>{order.date}</bdi>,
                 ...[
                   order.total,
@@ -681,8 +702,8 @@ export function FinanceWorkspace({
                   order.shipping,
                   order.refund,
                   order.collected,
-                  order.outstanding,
                 ].map((amount) => money(amount, order.currency)),
+                order.outstanding === null ? '—' : money(order.outstanding, order.currency),
                 order.collectionState ? (
                   <Chip
                     size="small"
@@ -695,17 +716,14 @@ export function FinanceWorkspace({
                 <Button
                   disabled={
                     !picked &&
-                    (BigInt(order.outstanding) <= 0n ||
+                    (!isCollectibleOrder(order) ||
                       selection.length >= 100 ||
                       (selection.length > 0 && selection[0]?.currency !== order.currency))
                   }
-                  onClick={() =>
-                    setSelection(
-                      picked
-                        ? selection.filter((item) => item.id !== order.id)
-                        : [...selection, order],
-                    )
-                  }
+                  onClick={() => {
+                    if (picked) setSelection(selection.filter((item) => item.id !== order.id));
+                    else if (isCollectibleOrder(order)) setSelection([...selection, order]);
+                  }}
                 >
                   {t(picked ? 'remove' : 'select')}
                 </Button>,
@@ -1149,7 +1167,7 @@ function FinanceEditor({
   defaultKind: FinanceKind;
   accounts: FinanceAccount[];
   employees: FinanceEmployee[];
-  selection: FinanceOrder[];
+  selection: CollectibleOrder[];
   busy: boolean;
   error: Key | null;
   onClose: () => void;

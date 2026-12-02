@@ -146,9 +146,17 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
   assert.equal((await call('contributions?metric=fees', undefined, adminHeaders)).status, 403);
   await ok('unlock', { pin }, main, 200);
   assert.equal((await call('summary', undefined, secondary)).status, 403);
-  assert.deepEqual((await data('orders')).rows.map((row) => row.id).sort(), ['manual-a', 'woo-a']);
+  const listedOrders = (await data('orders')).rows;
+  assert.deepEqual(listedOrders.map((row) => row.id).sort(), [
+    'manual-a',
+    'manual-unconfirmed',
+    'woo-a',
+  ]);
+  assert.equal(listedOrders.find((row) => row.id === 'manual-unconfirmed').outstanding, null);
   assert.equal((await data('summary'))[0].balance, '0');
-  assert.ok((await data('orders')).rows.every((row) => row.collectionState === 'open'));
+  assert.ok(
+    (await data('orders?orderMetric=sales')).rows.every((row) => row.collectionState === 'open'),
+  );
   await ok('accounts', { name: 'Bank', kind: 'bank', currency: 'EGP' });
   await ok('accounts', { name: 'Cash', kind: 'cash', currency: 'EGP' });
   await ok('employees', { name: 'Operator', externalRef: 'E1' });
@@ -239,7 +247,7 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
   );
   for (const [resource, expected] of [
     ['report.xlsx', 4],
-    ['orders.xlsx', 3],
+    ['orders.xlsx', 4],
   ]) {
     const file = await ok(resource);
     const workbook = new ExcelJS.Workbook();

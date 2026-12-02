@@ -118,6 +118,45 @@ test('finance overview traces category totals and filters order reports in both 
   const orderQueries: URLSearchParams[] = [];
   const excelQueries: URLSearchParams[] = [];
   const day = '2026-12-01';
+  const wooOrder = {
+    id: 'order-1',
+    orderNumber: 'A001',
+    source: 'woo',
+    status: 'completed',
+    date: day,
+    currency: 'EGP',
+    total: '3000',
+    refund: '500',
+    shipping: '0',
+    tax: '0',
+    discount: '0',
+    collected: '1500',
+    outstanding: '1000',
+    collectionState: 'partial',
+  };
+  const confirmedOrder = {
+    ...wooOrder,
+    id: 'manual-confirmed',
+    orderNumber: 'MAN-CONFIRMED',
+    source: 'manual',
+    status: 'confirmed',
+    refund: '0',
+  };
+  const pendingOrder = {
+    ...confirmedOrder,
+    id: 'manual-pending',
+    orderNumber: 'MAN-PENDING',
+    status: 'awaiting-payment-proof',
+    collected: '0',
+    outstanding: null,
+    collectionState: 'ineligible',
+  };
+  const cancelledOrder = {
+    ...pendingOrder,
+    id: 'manual-cancelled',
+    orderNumber: 'MAN-CANCELLED',
+    status: 'cancelled',
+  };
   const original = {
     id: 'expense-1',
     date: '2026-11-25',
@@ -164,7 +203,7 @@ test('finance overview traces category totals and filters order reports in both 
               income: '2500',
               expenses: '-725',
               wooSales: '2500',
-              manualSales: '0',
+              manualSales: '3000',
               refunds: '500',
               outstanding: '1000',
               collected: '1500',
@@ -200,31 +239,20 @@ test('finance overview traces category totals and filters order reports in both 
         });
       case original.id:
         return route.fulfill({ json: original });
-      case 'orders':
+      case 'orders': {
         orderQueries.push(url.searchParams);
-        return route.fulfill({
-          json: {
-            rows: [
-              {
-                id: 'order-1',
-                orderNumber: 'A001',
-                source: 'woo',
-                status: 'completed',
-                date: day,
-                currency: 'EGP',
-                total: '3000',
-                refund: '500',
-                shipping: '0',
-                tax: '0',
-                discount: '0',
-                collected: '1500',
-                outstanding: '1000',
-                collectionState: 'partial',
-              },
-            ],
-            nextCursor: null,
-          },
-        });
+        const metric = url.searchParams.get('orderMetric');
+        const source = url.searchParams.get('source');
+        const rows = [wooOrder, confirmedOrder, pendingOrder, cancelledOrder]
+          .filter((order) => !source || order.source === source)
+          .filter((order) => {
+            if (!metric) return true;
+            if (order.outstanding === null) return false;
+            if (metric === 'refunds') return order.refund !== '0';
+            return metric === 'sales' || BigInt(order.outstanding) > 0n;
+          });
+        return route.fulfill({ json: { rows, nextCursor: null } });
+      }
       case 'orders.xlsx':
         excelQueries.push(url.searchParams);
         return route.fulfill({
@@ -278,8 +306,26 @@ test('finance overview traces category totals and filters order reports in both 
   expect((await downloadPromise).suggestedFilename()).toBe('finance-orders.xlsx');
   expect(Object.fromEntries(excelQueries[0]!)).toEqual(Object.fromEntries(orderQueries.at(-1)!));
   await page.getByRole('tab', { name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'Net manual sales' }).click();
+  await expect(page.getByText('Orders included in sales')).toBeVisible();
+  await expect(page.getByRole('button', { name: confirmedOrder.orderNumber })).toBeVisible();
+  await expect(page.getByRole('button', { name: pendingOrder.orderNumber })).toHaveCount(0);
+  expect(orderQueries.at(-1)?.get('source')).toBe('manual');
+  expect(orderQueries.at(-1)?.get('orderMetric')).toBe('sales');
+
+  await page.getByRole('tab', { name: 'Overview' }).click();
   await page.getByRole('tab', { name: 'Order sales' }).click();
   await expect.poll(() => orderQueries.at(-1)?.get('orderMetric')).toBeNull();
+  const pending = page.getByRole('row').filter({ hasText: pendingOrder.orderNumber });
+  await expect(pending.getByText('Awaiting transfer proof')).toBeVisible();
+  await expect(pending.getByText('Not eligible for collection')).toBeVisible();
+  await expect(pending.getByRole('cell', { name: '—', exact: true })).toBeVisible();
+  await expect(pending.getByRole('button', { name: 'Select' })).toBeDisabled();
+  const cancelled = page.getByRole('row').filter({ hasText: cancelledOrder.orderNumber });
+  await expect(cancelled.getByText('Cancelled', { exact: true })).toBeVisible();
+  await expect(cancelled.getByRole('button', { name: 'Select' })).toBeDisabled();
+  await expect(page.getByText(/total after refunds.+posted finance settlements/u)).toBeVisible();
   await page.getByRole('button', { name: 'العربية', exact: true }).click();
   await expect(page.getByText('تحصيل جزئي', { exact: true })).toBeVisible();
+  await expect(pending.getByText('غير مؤهل للتحصيل')).toBeVisible();
 });

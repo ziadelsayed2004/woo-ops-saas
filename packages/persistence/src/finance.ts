@@ -9,6 +9,7 @@ import type {
   FinanceKind,
   FinanceLine,
   FinanceOrder,
+  FinanceOrderMetric,
   FinanceSummary,
 } from '@woo-ops/domain';
 import type { AccountContext } from './index.js';
@@ -20,7 +21,7 @@ type Filter = {
   to?: string | undefined;
   currency?: string | undefined;
   source?: 'woo' | 'manual' | undefined;
-  orderMetric?: 'refunds' | 'outstanding' | undefined;
+  orderMetric?: FinanceOrderMetric | undefined;
   ledgerId?: string | undefined;
   kind?: FinanceKind | undefined;
   cursor?: string | undefined;
@@ -50,8 +51,11 @@ type Row = Record<string, unknown>;
 type Query = { conditions: string[]; params: string[] };
 const MAX_AMOUNT = 1_000_000_000_000n;
 const SALE_DATE = 'substr(COALESCE(o.remote_created_at,o.created_at),1,10)';
-const SALES =
-  "o.remote_deleted_at IS NULL AND ((o.origin='woo' AND o.remote_status IN ('processing','completed','on-hold','refunded')) OR (o.origin='manual' AND o.local_status='confirmed'))";
+const SALE_ELIGIBILITY =
+  "((o.origin='woo' AND o.remote_status IN ('processing','completed','on-hold','refunded')) OR (o.origin='manual' AND o.local_status='confirmed'))";
+const VISIBLE_ORDERS =
+  "o.remote_deleted_at IS NULL AND (o.origin='manual' OR " + SALE_ELIGIBILITY + ')';
+const SALES = 'o.remote_deleted_at IS NULL AND ' + SALE_ELIGIBILITY;
 const ORDER_NET =
   'MAX(0, CAST(o.grand_total_minor AS INTEGER)-ABS(CAST(o.refund_minor AS INTEGER)))';
 const ALLOCATED =
@@ -62,9 +66,11 @@ const ORDER_SELECT =
   SALE_DATE +
   ' AS date,o.currency,o.grand_total_minor,o.refund_minor,o.shipping_collected_minor,o.tax_minor,o.discount_minor,CAST(' +
   ALLOCATED +
-  ' AS TEXT) AS collected,CAST(' +
+  ' AS TEXT) AS collected,CAST(CASE WHEN ' +
+  SALE_ELIGIBILITY +
+  ' THEN ' +
   OUTSTANDING +
-  ' AS TEXT) AS outstanding';
+  ' END AS TEXT) AS outstanding';
 const ENTRY_SELECT =
   'id,kind,status,event_date,ledger_id,target_ledger_id,currency,CAST(amount AS TEXT) amount,CAST(fee AS TEXT) fee,CAST(received AS TEXT) received,direction,category,reference,notes,payment_method,employee_id,period,lines_json,reversed_at,reversal_reason,EXISTS (SELECT 1 FROM finance_attachments a WHERE a.account_id=finance_entries.account_id AND a.entry_id=finance_entries.id) AS attached';
 const INCOMING =
@@ -163,7 +169,7 @@ const pageResult = <T extends { date: string; id: string }>(items: T[], limit: n
 const field = (row: Row, key: string) => String(row[key] ?? '');
 const order = (row: Row): FinanceOrder => {
   const collected = field(row, 'collected');
-  const outstanding = field(row, 'outstanding');
+  const outstanding = typeof row.outstanding === 'string' ? row.outstanding : null;
   const refund = BigInt(field(row, 'refund_minor') || '0');
   const refundAmount = refund < 0n ? -refund : refund;
   const fullyRefunded =
@@ -182,13 +188,16 @@ const order = (row: Row): FinanceOrder => {
     discount: field(row, 'discount_minor'),
     collected,
     outstanding,
-    collectionState: fullyRefunded
-      ? 'refunded'
-      : outstanding === '0'
-        ? 'settled'
-        : collected === '0'
-          ? 'open'
-          : 'partial',
+    collectionState:
+      outstanding === null
+        ? 'ineligible'
+        : fullyRefunded
+          ? 'refunded'
+          : outstanding === '0'
+            ? 'settled'
+            : collected === '0'
+              ? 'open'
+              : 'partial',
   };
 };
 
@@ -342,6 +351,7 @@ export class FinanceRepository {
       const selected = order(row);
       if (
         selected.currency !== ledgerCurrency ||
+        selected.outstanding === null ||
         positive(item.amount) > BigInt(selected.outstanding)
       )
         throw new Error('FINANCE_ALLOCATION_CONFLICT');
@@ -633,9 +643,9 @@ export class FinanceRepository {
     };
   }
 
-  private salesQuery(context: Owner, filter: Filter): Query {
+  private orderQuery(context: Owner, filter: Filter, eligibleOnly: boolean): Query {
     const query = dateFilter(context.accountId, filter, 'o.account_id', SALE_DATE, 'o.currency');
-    query.conditions.push(SALES);
+    query.conditions.push(eligibleOnly ? SALES : VISIBLE_ORDERS);
     if (filter.source) {
       query.conditions.push('o.origin=?');
       query.params.push(filter.source);
@@ -645,7 +655,7 @@ export class FinanceRepository {
 
   orders(context: Owner, filter: Filter, limit = 50) {
     this.owner(context);
-    const query = this.salesQuery(context, filter);
+    const query = this.orderQuery(context, filter, filter.orderMetric !== undefined);
     if (filter.orderMetric === 'refunds')
       query.conditions.push('CAST(o.refund_minor AS INTEGER)<>0');
     if (filter.orderMetric === 'outstanding') query.conditions.push(OUTSTANDING + '>0');
@@ -718,7 +728,7 @@ export class FinanceRepository {
 
   summary(context: Owner, filter: Filter): FinanceSummary[] {
     this.owner(context);
-    const sales = this.salesQuery(context, filter);
+    const sales = this.orderQuery(context, filter, true);
     const filters = dateFilter(
       context.accountId,
       filter,
