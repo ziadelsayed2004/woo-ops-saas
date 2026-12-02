@@ -6,6 +6,7 @@ import type { Express, Request, Response } from 'express';
 import {
   financeAccountSchema,
   financeActionSchema,
+  financeContributionFilterSchema,
   financeEmployeeSchema,
   financeEntrySchema,
   financeFilterSchema,
@@ -253,6 +254,34 @@ export function registerFinanceRoutes(
         .attachment('finance-attachment.' + attachmentTypes[mime]?.extension)
         .type(mime)
         .send(bytes);
+    } catch (error) {
+      fail(response, error);
+    }
+  });
+  app.get(prefix + '/entries/:id', (request, response) => {
+    const principal = guard(request, response);
+    if (!principal) return;
+    const id = request.params.id;
+    if (typeof id !== 'string' || !id || id.length > 500) {
+      sendError(response, 400, 'FINANCE_INPUT_INVALID');
+      return;
+    }
+    try {
+      response.json(deps.repo.entry(principal.context, id));
+    } catch (error) {
+      fail(response, error);
+    }
+  });
+  app.get(prefix + '/contributions', (request, response) => {
+    const principal = guard(request, response);
+    if (!principal) return;
+    const filter = financeContributionFilterSchema.safeParse(request.query);
+    if (!filter.success) {
+      sendError(response, 400, 'FINANCE_INPUT_INVALID');
+      return;
+    }
+    try {
+      response.json(deps.repo.contributions(principal.context, filter.data));
     } catch (error) {
       fail(response, error);
     }

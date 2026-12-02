@@ -66,6 +66,7 @@ export const financeFilterSchema = z
     to: z.iso.date().optional(),
     currency: currency.optional(),
     source: z.enum(['woo', 'manual']).optional(),
+    orderMetric: z.enum(['refunds', 'outstanding']).optional(),
     ledgerId: id.optional(),
     category: text(100).optional(),
     kind: z
@@ -75,3 +76,6 @@ export const financeFilterSchema = z
   })
   .strict()
   .refine((filter) => !filter.from || !filter.to || filter.from <= filter.to);
+export const financeContributionFilterSchema = financeFilterSchema.safeExtend({
+  metric: z.enum(['balance', 'income', 'expenses', 'fees', 'collected', 'payroll', 'variance']),
+});

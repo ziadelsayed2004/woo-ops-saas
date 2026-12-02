@@ -44,6 +44,14 @@
 .finance-dialog.MuiDialogContent-root {
   padding-block-start: 12px;
 }
+.finance-contribution-dialog .MuiDialog-paper {
+  max-width: 900px;
+}
+.finance-contribution-kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .finance-editor .MuiDialog-paper {
   max-width: 600px;
 }

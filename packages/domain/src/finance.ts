@@ -65,6 +65,20 @@ export type FinanceOrder = {
   outstanding: string;
   collectionState: FinanceCollectionState;
 };
+export type FinanceContributionMetric =
+  'balance' | 'income' | 'expenses' | 'fees' | 'collected' | 'payroll' | 'variance';
+export type FinanceContribution = {
+  id: string;
+  entryId: string;
+  date: string;
+  kind: FinanceKind;
+  accountId: string;
+  currency: string;
+  category: string;
+  reference: string;
+  amount: string;
+  reversal: boolean;
+};
 export type FinanceSummary = {
   currency: string;
   balance: string;

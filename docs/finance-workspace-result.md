@@ -39,16 +39,25 @@ Finance HTTP routes use the `/api/v1/finance` prefix. `GET /status`, `POST /unlo
 `POST /entries/:id` posts, discards or reverses an entry.
 
 `GET /summary`, `GET /entries`, `GET /orders` and `GET /categories` provide reports.
-Movement and order lists use bounded cursors. `GET /report.xlsx` downloads a
-filtered movement report. `GET /orders.xlsx` downloads a filtered sales report. `POST /entries/:id/attachment` uploads a PDF, PNG or
-JPEG to a draft using its binary content type. `GET /entries/:id/attachment` downloads it.
+Order rows expose collection state and accept an optional `orderMetric` of `refunds` or
+`outstanding`, also used by the order Excel download. Movement and order lists use bounded cursors.
+
+`GET /contributions` resolves the signed movements behind a reported balance, operating income,
+expense, settlement fee, net collection, payroll amount or variance. It requires a supported
+`metric` and accepts date, currency, ledger, category and cursor filters. It uses the effective
+reversal date for reversing movements and all dates for current balances. `GET /entries/:id`
+returns the original movement under the same owner unlock.
+
+`GET /report.xlsx` downloads a filtered movement report. `GET /orders.xlsx` downloads a filtered
+sales report. `POST /entries/:id/attachment` uploads a PDF, PNG or JPEG to a draft using its
+binary content type. `GET /entries/:id/attachment` downloads it.
 
 ## Database indexes, migrations, environment or deployment changes
 
 - Migration 29 adds owner-account-scoped finance tables, settlement and payroll uniqueness,
   a movement date index and an index for order allocations. The migration adds finance records
-  alongside existing order and inventory records. A store disconnect or operational test-data
-  reset leaves the financial ledger intact.
+  alongside existing order and inventory records. Store disconnect and operational reset retain the ledger. An operational reset also locks Finance
+  in every session for the affected account.
 - Set `WOO_OPS_FINANCE_PIN` in the application's server `.env` and restart the application after a
   change. The server also accepts the same variable from the hosting environment. A missing or
   invalid value keeps Finance locked. The real PIN belongs in the server environment.

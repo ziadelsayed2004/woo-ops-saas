@@ -1,5 +1,13 @@
 {
   "finance": {
+    "contributions": "Contributing movements",
+    "contributionAmount": "Contribution",
+    "reversal": "Reversal",
+    "collectionStatus": "Collection status",
+    "open": "Open",
+    "partial": "Partially collected",
+    "settled": "Settled",
+    "refunded": "Refunded",
     "allocated": "Allocated collection",
     "attachment": "Supporting file",
     "downloadAttachment": "Download supporting file",

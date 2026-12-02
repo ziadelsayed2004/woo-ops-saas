@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   FinanceAccount,
+  FinanceContribution,
+  FinanceContributionMetric,
   FinanceAllocation,
   FinanceEmployee,
   FinanceEntry,
@@ -18,6 +20,7 @@ type Filter = {
   to?: string | undefined;
   currency?: string | undefined;
   source?: 'woo' | 'manual' | undefined;
+  orderMetric?: 'refunds' | 'outstanding' | undefined;
   ledgerId?: string | undefined;
   kind?: FinanceKind | undefined;
   cursor?: string | undefined;
@@ -53,16 +56,15 @@ const ORDER_NET =
   'MAX(0, CAST(o.grand_total_minor AS INTEGER)-ABS(CAST(o.refund_minor AS INTEGER)))';
 const ALLOCATED =
   "(SELECT COALESCE(SUM(a.amount),0) FROM finance_allocations a JOIN finance_entries e ON e.account_id=a.account_id AND e.id=a.entry_id WHERE a.account_id=o.account_id AND a.order_id=o.id AND e.status='posted')";
+const OUTSTANDING = 'MAX(0,' + ORDER_NET + '-' + ALLOCATED + ')';
 const ORDER_SELECT =
   "o.id,o.order_number,o.origin,COALESCE(NULLIF(o.remote_status,''),o.local_status) AS status, " +
   SALE_DATE +
   ' AS date,o.currency,o.grand_total_minor,o.refund_minor,o.shipping_collected_minor,o.tax_minor,o.discount_minor,CAST(' +
   ALLOCATED +
-  ' AS TEXT) AS collected,CAST(MAX(0,' +
-  ORDER_NET +
-  '-' +
-  ALLOCATED +
-  ') AS TEXT) AS outstanding';
+  ' AS TEXT) AS collected,CAST(' +
+  OUTSTANDING +
+  ' AS TEXT) AS outstanding';
 const ENTRY_SELECT =
   'id,kind,status,event_date,ledger_id,target_ledger_id,currency,CAST(amount AS TEXT) amount,CAST(fee AS TEXT) fee,CAST(received AS TEXT) received,direction,category,reference,notes,payment_method,employee_id,period,lines_json,reversed_at,reversal_reason,EXISTS (SELECT 1 FROM finance_attachments a WHERE a.account_id=finance_entries.account_id AND a.entry_id=finance_entries.id) AS attached';
 const INCOMING =
@@ -75,6 +77,30 @@ const MOVEMENTS =
   " UNION ALL SELECT base.*,target_ledger_id,event_date,amount,1 FROM base WHERE kind='transfer'" +
   " UNION ALL SELECT base.*,ledger_id,substr(reversed_at,1,10),-delta,-1 FROM base WHERE status='reversed'" +
   " UNION ALL SELECT base.*,target_ledger_id,substr(reversed_at,1,10),-amount,-1 FROM base WHERE kind='transfer' AND status='reversed') ";
+const contributionMetric = {
+  balance: { kind: null, amount: 'movement_amount' },
+  income: { kind: 'income', amount: 'sign*amount' },
+  expenses: { kind: 'expense', amount: 'sign*amount' },
+  fees: { kind: 'settlement', amount: 'sign*fee' },
+  collected: { kind: 'settlement', amount: 'sign*received' },
+  payroll: { kind: 'payroll', amount: 'sign*amount' },
+  variance: { kind: 'settlement', amount: 'sign*(received-amount+fee)' },
+} as const satisfies Record<
+  FinanceContributionMetric,
+  { kind: FinanceKind | null; amount: string }
+>;
+const cashTotals = Object.entries(contributionMetric)
+  .filter(([key]) => key !== 'balance')
+  .map(
+    ([key, metric]) =>
+      "CAST(SUM(CASE WHEN kind='" +
+      metric.kind +
+      "' THEN " +
+      metric.amount +
+      ' ELSE 0 END) AS TEXT) AS ' +
+      key,
+  )
+  .join(',');
 const positive = (input: string | undefined) => {
   if (input === undefined || !/^\d{1,13}$/u.test(input)) throw new Error('FINANCE_AMOUNT_INVALID');
   const value = BigInt(input);
@@ -561,38 +587,50 @@ export class FinanceRepository {
             ' ORDER BY event_date DESC,id DESC LIMIT ?',
         )
         .all(...query.params, limit + 1)
-        .map((row): FinanceEntry => ({
-          id: field(row, 'id'),
-          kind: row.kind as FinanceKind,
-          status: row.status as FinanceEntry['status'],
-          date: field(row, 'event_date'),
-          accountId: field(row, 'ledger_id'),
-          currency: field(row, 'currency'),
-          amount: field(row, 'amount'),
-          fee: field(row, 'fee'),
-          category: field(row, 'category'),
-          reference: field(row, 'reference'),
-          notes: field(row, 'notes'),
-          paymentMethod: field(row, 'payment_method'),
-          hasAttachment: row.attached === 1,
-          ...(row.received !== null ? { received: field(row, 'received') } : {}),
-          ...(row.target_ledger_id ? { targetAccountId: field(row, 'target_ledger_id') } : {}),
-          ...(row.direction ? { direction: row.direction as 'in' | 'out' } : {}),
-          ...(row.employee_id
-            ? { employeeId: field(row, 'employee_id'), period: field(row, 'period') }
-            : {}),
-          ...(row.reversed_at
-            ? {
-                reversedAt: field(row, 'reversed_at'),
-                reversalReason: field(row, 'reversal_reason'),
-              }
-            : {}),
-          allocations:
-            row.kind === 'settlement' ? this.allocationsFor(context, field(row, 'id')) : [],
-          lines: JSON.parse(field(row, 'lines_json')) as FinanceLine[],
-        })),
+        .map((row) => this.mapEntry(context, row)),
       limit,
     );
+  }
+
+  entry(context: Owner, id: string): FinanceEntry {
+    this.owner(context);
+    const row = this.db
+      .prepare('SELECT ' + ENTRY_SELECT + ' FROM finance_entries WHERE account_id=? AND id=?')
+      .get(context.accountId, id);
+    if (!row) throw new Error('FINANCE_ENTRY_NOT_FOUND');
+    return this.mapEntry(context, row);
+  }
+
+  private mapEntry(context: Owner, row: Row): FinanceEntry {
+    return {
+      id: field(row, 'id'),
+      kind: row.kind as FinanceKind,
+      status: row.status as FinanceEntry['status'],
+      date: field(row, 'event_date'),
+      accountId: field(row, 'ledger_id'),
+      currency: field(row, 'currency'),
+      amount: field(row, 'amount'),
+      fee: field(row, 'fee'),
+      category: field(row, 'category'),
+      reference: field(row, 'reference'),
+      notes: field(row, 'notes'),
+      paymentMethod: field(row, 'payment_method'),
+      hasAttachment: row.attached === 1,
+      ...(row.received !== null ? { received: field(row, 'received') } : {}),
+      ...(row.target_ledger_id ? { targetAccountId: field(row, 'target_ledger_id') } : {}),
+      ...(row.direction ? { direction: row.direction as 'in' | 'out' } : {}),
+      ...(row.employee_id
+        ? { employeeId: field(row, 'employee_id'), period: field(row, 'period') }
+        : {}),
+      ...(row.reversed_at
+        ? {
+            reversedAt: field(row, 'reversed_at'),
+            reversalReason: field(row, 'reversal_reason'),
+          }
+        : {}),
+      allocations: row.kind === 'settlement' ? this.allocationsFor(context, field(row, 'id')) : [],
+      lines: JSON.parse(field(row, 'lines_json')) as FinanceLine[],
+    };
   }
 
   private salesQuery(context: Owner, filter: Filter): Query {
@@ -608,6 +646,9 @@ export class FinanceRepository {
   orders(context: Owner, filter: Filter, limit = 50) {
     this.owner(context);
     const query = this.salesQuery(context, filter);
+    if (filter.orderMetric === 'refunds')
+      query.conditions.push('CAST(o.refund_minor AS INTEGER)<>0');
+    if (filter.orderMetric === 'outstanding') query.conditions.push(OUTSTANDING + '>0');
     pageFilter(query, filter, SALE_DATE, 'o.id');
     return pageResult(
       this.db
@@ -622,6 +663,57 @@ export class FinanceRepository {
         .map(order),
       limit,
     );
+  }
+
+  contributions(
+    context: Owner,
+    filter: Filter & { metric: FinanceContributionMetric },
+    limit = 50,
+  ) {
+    this.owner(context);
+    const metric = contributionMetric[filter.metric];
+    const scope = filter.metric === 'balance' ? { currency: filter.currency } : filter;
+    const query = dateFilter(context.accountId, scope, 'account_id', 'movement_date', 'currency');
+    if (filter.ledgerId) {
+      query.conditions.push('movement_account=?');
+      query.params.push(filter.ledgerId);
+    }
+    if (filter.category) {
+      query.conditions.push('category=?');
+      query.params.push(filter.category);
+    }
+    if (metric.kind) {
+      query.conditions.push('kind=?');
+      query.params.push(metric.kind);
+    }
+    query.conditions.push('(' + metric.amount + ')<>0');
+    const contributionId = "(id||':'||movement_account||':'||sign)";
+    pageFilter(query, filter, 'movement_date', contributionId);
+    const rows = this.db
+      .prepare(
+        MOVEMENTS +
+          'SELECT ' +
+          contributionId +
+          ' AS contribution_id,id,movement_date,kind,movement_account,currency,category,reference,sign,CAST(' +
+          metric.amount +
+          ' AS TEXT) AS contribution_amount FROM movements WHERE ' +
+          query.conditions.join(' AND ') +
+          ' ORDER BY movement_date DESC,contribution_id DESC LIMIT ?',
+      )
+      .all(context.accountId, ...query.params, limit + 1)
+      .map((row): FinanceContribution => ({
+        id: field(row, 'contribution_id'),
+        entryId: field(row, 'id'),
+        date: field(row, 'movement_date'),
+        kind: row.kind as FinanceKind,
+        accountId: field(row, 'movement_account'),
+        currency: field(row, 'currency'),
+        category: field(row, 'category'),
+        reference: field(row, 'reference'),
+        amount: field(row, 'contribution_amount'),
+        reversal: row.sign === -1,
+      }));
+    return pageResult(rows, limit);
   }
 
   summary(context: Owner, filter: Filter): FinanceSummary[] {
@@ -646,11 +738,9 @@ export class FinanceRepository {
           "CAST(SUM(CASE WHEN o.origin='manual' THEN " +
           ORDER_NET +
           ' ELSE 0 END) AS TEXT) AS manualSales,' +
-          'CAST(SUM(ABS(CAST(o.refund_minor AS INTEGER))) AS TEXT) AS refunds,CAST(SUM(MAX(0,' +
-          ORDER_NET +
-          '-' +
-          ALLOCATED +
-          ')) AS TEXT) AS outstanding ' +
+          'CAST(SUM(ABS(CAST(o.refund_minor AS INTEGER))) AS TEXT) AS refunds,CAST(SUM(' +
+          OUTSTANDING +
+          ') AS TEXT) AS outstanding ' +
           'FROM orders o WHERE ' +
           sales.conditions.join(' AND ') +
           ' GROUP BY o.currency',
@@ -659,12 +749,9 @@ export class FinanceRepository {
     const cash = this.db
       .prepare(
         MOVEMENTS +
-          "SELECT currency,CAST(SUM(CASE WHEN kind='income' THEN sign*amount ELSE 0 END) AS TEXT) AS income," +
-          "CAST(SUM(CASE WHEN kind='expense' THEN sign*amount ELSE 0 END) AS TEXT) AS expenses," +
-          "CAST(SUM(CASE WHEN kind='settlement' THEN sign*fee ELSE 0 END) AS TEXT) AS fees," +
-          "CAST(SUM(CASE WHEN kind='settlement' THEN sign*received ELSE 0 END) AS TEXT) AS collected," +
-          "CAST(SUM(CASE WHEN kind='settlement' THEN sign*(received-amount+fee) ELSE 0 END) AS TEXT) AS variance," +
-          "CAST(SUM(CASE WHEN kind='payroll' THEN sign*amount ELSE 0 END) AS TEXT) AS payroll FROM movements WHERE " +
+          'SELECT currency,' +
+          cashTotals +
+          ' FROM movements WHERE ' +
           filters.conditions.join(' AND ') +
           ' GROUP BY currency',
       )

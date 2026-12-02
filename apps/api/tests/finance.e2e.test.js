@@ -42,6 +42,7 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
   const adminHeaders = cookies(admin.email);
   const now = new Date().toISOString();
   const day = now.slice(0, 10);
+  const previousDay = new Date(Date.parse(now) - 24 * 60 * 60_000).toISOString().slice(0, 10);
   const seed = store.db.prepare(
     "INSERT INTO orders (id,account_id,origin,order_number,remote_status,local_status,currency,grand_total_minor,refund_minor,created_at,updated_at) VALUES (?,?,?,?,?,?, 'EGP',?,?,?,?)",
   );
@@ -141,6 +142,8 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
   assert.equal((await call('unlock', { pin }, { cookie: main.cookie })).status, 403);
   assert.equal((await call('summary')).status, 403);
   assert.equal((await call('report.xlsx')).status, 403);
+  assert.equal((await call('contributions?metric=fees')).status, 403);
+  assert.equal((await call('contributions?metric=fees', undefined, adminHeaders)).status, 403);
   await ok('unlock', { pin }, main, 200);
   assert.equal((await call('summary', undefined, secondary)).status, 403);
   assert.deepEqual((await data('orders')).rows.map((row) => row.id).sort(), ['manual-a', 'woo-a']);
@@ -156,6 +159,7 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
   const movement = (kind, extra) => ({ requestId: randomUUID(), kind, ...base, ...extra });
   const post = (id) => ok('entries/' + id, { action: 'post' }, main, 204);
   const settlement = movement('settlement', {
+    date: previousDay,
     reference: 'B001',
     fee: '2000',
     received: '47000',
@@ -244,10 +248,42 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
     if (resource === 'orders.xlsx')
       assert.equal(typeof workbook.worksheets[0].getCell('F2').value, 'number');
   }
+  for (const metric of ['balance', 'collected', 'fees', 'payroll', 'variance']) {
+    const response = await ok('contributions?metric=' + metric + '&currency=EGP');
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    const { rows } = await response.json();
+    assert.equal(String(rows.reduce((sum, row) => sum + BigInt(row.amount), 0n)), overview[metric]);
+  }
+  const refundFile = await ok('orders.xlsx?orderMetric=refunds');
+  const refundWorkbook = new ExcelJS.Workbook();
+  await refundWorkbook.xlsx.load(Buffer.from(await refundFile.arrayBuffer()));
+  assert.equal(refundWorkbook.worksheets[0].rowCount, 2);
+  assert.deepEqual(
+    (await data('orders?orderMetric=refunds')).rows.map((row) => row.id),
+    ['woo-a'],
+  );
+
   await ok('entries/' + settleId, { action: 'reverse', reason: 'Bank returned funds' }, main, 204);
+  const reversed = await data('entries/' + settleId);
+  const reversalDate = reversed.reversedAt.slice(0, 10);
+  const reversalOnly = 'from=' + reversalDate + '&to=' + reversalDate + '&ledgerId=' + bank;
+  const { rows: reversedFees } = await data('contributions?metric=fees&' + reversalOnly);
+  assert.deepEqual(
+    reversedFees.map(({ entryId, date, amount, reversal }) => ({
+      entryId,
+      date,
+      amount,
+      reversal,
+    })),
+    [{ entryId: settleId, date: reversalDate, amount: '-2000', reversal: true }],
+  );
+  assert.equal((await data('summary?' + reversalOnly))[0].fees, '-2000');
+  assert.equal(reversed.date, previousDay);
   assert.equal((await data('summary'))[0].balance, '-5000');
   assert.equal((await data('summary'))[0].outstanding, '130000');
   await ok('unlock', { pin }, otherHeaders, 200);
+  assert.equal((await call('entries/' + settleId, undefined, otherHeaders)).status, 404);
+  assert.deepEqual((await data('contributions?metric=fees', undefined, otherHeaders)).rows, []);
   assert.equal(
     (
       await call(

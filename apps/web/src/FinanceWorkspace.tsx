@@ -27,6 +27,8 @@ import {
 import {
   FINANCE_KINDS,
   type FinanceAccount,
+  type FinanceContribution,
+  type FinanceContributionMetric,
   type FinanceEmployee,
   type FinanceEntry,
   type FinanceKind,
@@ -43,6 +45,15 @@ type Editor = 'account' | 'employee' | 'entry';
 type Page<T> = { rows: T[]; nextCursor: string | null };
 const emptyPage = { rows: [], nextCursor: null };
 const blankFilters = { from: '', to: '', currency: '', source: '', ledgerId: '', category: '' };
+type ContributionReport = {
+  metric: FinanceContributionMetric;
+  currency: string;
+  amount: string;
+  ledgerId: string;
+  from: string;
+  to: string;
+  category?: string;
+};
 type CategoryTotal = {
   category: string;
   currency: string;
@@ -89,6 +100,9 @@ async function api(path: string, body?: object, signal?: AbortSignal): Promise<R
   }
   return response;
 }
+const needsUnlock = (failure: unknown) =>
+  failure instanceof Error &&
+  ['FINANCE_LOCKED', 'FINANCE_PERMISSION_DENIED', 'AUTH_UNAUTHENTICATED'].includes(failure.message);
 const errorKey = (error: unknown): Key => {
   switch (error instanceof Error ? error.message : '') {
     case 'FINANCE_PIN_INVALID':
@@ -137,6 +151,7 @@ export function FinanceWorkspace({
   const [configured, setConfigured] = useState(true);
   const [pin, setPin] = useState('');
   const [tab, setTab] = useState<TabId>('overview');
+  const [orderMetric, setOrderMetric] = useState<'refunds' | 'outstanding' | null>(null);
   const [filter, setFilter] = useState(blankFilters);
   const [applied, setApplied] = useState(blankFilters);
   const [revision, refresh] = useState(0);
@@ -153,6 +168,7 @@ export function FinanceWorkspace({
   const [editor, setEditor] = useState<Editor | null>(null);
   const [draftKind, setDraftKind] = useState<FinanceKind>('income');
   const [detail, setDetail] = useState<FinanceEntry | null>(null);
+  const [contribution, setContribution] = useState<ContributionReport | null>(null);
   const [reason, setReason] = useState('');
   const idle = useRef<number | undefined>(undefined);
   const idleMs = useRef(15 * 60_000);
@@ -169,6 +185,7 @@ export function FinanceWorkspace({
     setSelection([]);
     setEditor(null);
     setDetail(null);
+    setContribution(null);
     setReason('');
     setError(null);
   };
@@ -177,13 +194,7 @@ export function FinanceWorkspace({
     idle.current = window.setTimeout(lockScreen, idleMs.current);
   };
   const failed = (failure: unknown) => {
-    if (
-      failure instanceof Error &&
-      ['FINANCE_LOCKED', 'FINANCE_PERMISSION_DENIED', 'AUTH_UNAUTHENTICATED'].includes(
-        failure.message,
-      )
-    )
-      lockScreen();
+    if (needsUnlock(failure)) lockScreen();
     else setError(errorKey(failure));
   };
   useEffect(() => {
@@ -210,8 +221,18 @@ export function FinanceWorkspace({
     };
   }, []);
   const params = (cursor?: string) => {
+    const { from, to, currency, source, ledgerId, category } = applied;
     const query = new URLSearchParams();
-    for (const [key, value] of Object.entries(applied)) if (value) query.set(key, value);
+    const fields = {
+      from,
+      to,
+      currency,
+      source: tab === 'orders' || tab === 'overview' ? source : '',
+      ledgerId: tab !== 'orders' ? ledgerId : '',
+      category: tab === 'entries' ? category : '',
+    };
+    for (const [key, value] of Object.entries(fields)) if (value) query.set(key, value);
+    if (tab === 'orders' && orderMetric) query.set('orderMetric', orderMetric);
     if (tab === 'settlements') query.set('kind', 'settlement');
     if (tab === 'payroll') query.set('kind', 'payroll');
     if (cursor) query.set('cursor', cursor);
@@ -256,7 +277,7 @@ export function FinanceWorkspace({
         if (!signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [locked, tab, applied, revision]);
+  }, [locked, tab, applied, orderMetric, revision]);
   const run = async (operation: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -352,19 +373,57 @@ export function FinanceWorkspace({
       setReason('');
       refresh((value) => value + 1);
     });
-  const metrics: readonly { key: Exclude<keyof FinanceSummary, 'currency'>; tab: TabId }[] = [
-    { key: 'balance', tab: 'entries' },
-    { key: 'income', tab: 'entries' },
-    { key: 'expenses', tab: 'entries' },
-    { key: 'wooSales', tab: 'orders' },
-    { key: 'manualSales', tab: 'orders' },
-    { key: 'refunds', tab: 'orders' },
-    { key: 'outstanding', tab: 'orders' },
-    { key: 'collected', tab: 'settlements' },
-    { key: 'fees', tab: 'settlements' },
-    { key: 'variance', tab: 'settlements' },
-    { key: 'payroll', tab: 'payroll' },
-  ];
+  const inspectContributions = (
+    metric: FinanceContributionMetric,
+    currency: string,
+    amount: string,
+    ledgerId = applied.ledgerId,
+    category?: string,
+  ) => {
+    setError(null);
+    setContribution({
+      metric,
+      currency,
+      amount,
+      ledgerId,
+      from: metric === 'balance' ? '' : applied.from,
+      to: metric === 'balance' ? '' : applied.to,
+      ...(category === undefined ? {} : { category }),
+    });
+  };
+  const metrics = [
+    'balance',
+    'income',
+    'expenses',
+    'wooSales',
+    'manualSales',
+    'refunds',
+    'outstanding',
+    'collected',
+    'fees',
+    'variance',
+    'payroll',
+  ] as const;
+  const openMetric = (key: (typeof metrics)[number], total: FinanceSummary) => {
+    if (key === 'wooSales' || key === 'manualSales' || key === 'refunds' || key === 'outstanding') {
+      const next = {
+        ...applied,
+        currency: total.currency,
+        source: key === 'wooSales' ? 'woo' : key === 'manualSales' ? 'manual' : applied.source,
+      };
+      setApplied(next);
+      setFilter(next);
+      setOrderMetric(key === 'refunds' || key === 'outstanding' ? key : null);
+      setTab('orders');
+    } else {
+      inspectContributions(key, total.currency, total[key]);
+    }
+  };
+  const displayedAccounts = accounts.filter(
+    (account) =>
+      (!applied.ledgerId || account.id === applied.ledgerId) &&
+      (!applied.currency || account.currency === applied.currency),
+  );
   return (
     <Box className="finance-workspace">
       <Box className="finance-toolbar">
@@ -385,7 +444,10 @@ export function FinanceWorkspace({
       <Paper variant="outlined">
         <Tabs
           value={tab}
-          onChange={(_event, value: TabId) => setTab(value)}
+          onChange={(_event, value: TabId) => {
+            setTab(value);
+            setOrderMetric(null);
+          }}
           variant="scrollable"
           scrollButtons="auto"
           aria-label={t('title')}
@@ -523,27 +585,9 @@ export function FinanceWorkspace({
                 {total.currency}
               </Typography>
               <Box className="finance-metrics">
-                {metrics.map(({ key, tab: target }) => (
+                {metrics.map((key) => (
                   <Card className="finance-metric" variant="outlined" key={key}>
-                    <Button
-                      onClick={() => {
-                        const next = {
-                          ...applied,
-                          currency: total.currency,
-                          source:
-                            key === 'wooSales'
-                              ? 'woo'
-                              : key === 'manualSales'
-                                ? 'manual'
-                                : applied.source,
-                        };
-                        setApplied(next);
-                        setFilter(next);
-                        setTab(target);
-                      }}
-                    >
-                      {t(key)}
-                    </Button>
+                    <Button onClick={() => openMetric(key, total)}>{t(key)}</Button>
                     <Typography variant="h6">{money(total[key], total.currency)}</Typography>
                   </Card>
                 ))}
@@ -552,8 +596,14 @@ export function FinanceWorkspace({
           ))}
           <FinanceTable
             headers={[t('account'), t('type'), t('balance')]}
-            rows={accounts.map((account) => [
-              account.name,
+            rows={displayedAccounts.map((account) => [
+              <Button
+                onClick={() =>
+                  inspectContributions('balance', account.currency, account.balance, account.id)
+                }
+              >
+                {account.name}
+              </Button>,
               t(account.kind),
               money(account.balance, account.currency),
             ])}
@@ -568,12 +618,15 @@ export function FinanceWorkspace({
                 headers={[t('category'), t('type'), t('amount')]}
                 rows={categories.map((row) => [
                   <Button
-                    onClick={() => {
-                      const next = { ...applied, category: row.category, currency: row.currency };
-                      setFilter(next);
-                      setApplied(next);
-                      setTab('entries');
-                    }}
+                    onClick={() =>
+                      inspectContributions(
+                        row.kind === 'income' ? 'income' : 'expenses',
+                        row.currency,
+                        row.amount,
+                        applied.ledgerId,
+                        row.category,
+                      )
+                    }
                   >
                     {row.category}
                   </Button>,
@@ -591,6 +644,11 @@ export function FinanceWorkspace({
           <Typography variant="body2" color="text.secondary">
             {t('ordersHint')}
           </Typography>
+          {orderMetric && (
+            <Box className="finance-toolbar">
+              <Chip label={t(orderMetric)} onDelete={() => setOrderMetric(null)} />
+            </Box>
+          )}
           <FinanceTable
             headers={[
               t('reference'),
@@ -604,6 +662,7 @@ export function FinanceWorkspace({
               t('refunds'),
               t('allocated'),
               t('outstanding'),
+              t('collectionStatus'),
               t('actions'),
             ]}
             rows={orders.rows.map((order) => {
@@ -624,6 +683,15 @@ export function FinanceWorkspace({
                   order.collected,
                   order.outstanding,
                 ].map((amount) => money(amount, order.currency)),
+                order.collectionState ? (
+                  <Chip
+                    size="small"
+                    color={order.collectionState === 'settled' ? 'success' : 'default'}
+                    label={t(order.collectionState)}
+                  />
+                ) : (
+                  '—'
+                ),
                 <Button
                   disabled={
                     !picked &&
@@ -715,6 +783,22 @@ export function FinanceWorkspace({
               if (resource === 'entries' && tab === 'orders') setTab('settlements');
             })
           }
+        />
+      )}
+      {contribution && (
+        <FinanceContributionDialog
+          report={contribution}
+          accountName={accountName}
+          t={t}
+          onClose={() => setContribution(null)}
+          onRead={touch}
+          onLocked={lockScreen}
+          onEntry={(entry) => {
+            setContribution(null);
+            setDetail(entry);
+            setReason('');
+            setError(null);
+          }}
         />
       )}
       {detail && (
@@ -842,14 +926,184 @@ export function FinanceWorkspace({
   );
 }
 
+function FinanceContributionDialog({
+  report,
+  accountName,
+  t,
+  onClose,
+  onRead,
+  onLocked,
+  onEntry,
+}: {
+  report: ContributionReport;
+  accountName: (id: string) => string;
+  t: Label;
+  onClose: () => void;
+  onRead: () => void;
+  onLocked: () => void;
+  onEntry: (entry: FinanceEntry) => void;
+}) {
+  const [page, setPage] = useState<Page<FinanceContribution>>(emptyPage);
+  const [cursor, setCursor] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState<Key | null>(null);
+  const entryRequest = useRef<AbortController | null>(null);
+  const handleError = (failure: unknown) => {
+    if (needsUnlock(failure)) onLocked();
+    else setError(errorKey(failure));
+  };
+
+  useEffect(() => () => entryRequest.current?.abort(), []);
+  useEffect(() => {
+    const { metric, currency, ledgerId, from, to, category } = report;
+    const query = new URLSearchParams({ metric, currency });
+    for (const [key, value] of Object.entries({ ledgerId, from, to, category, cursor })) {
+      if (value) query.set(key, value);
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    void api('contributions?' + query, undefined, signal)
+      .then((response) => response.json() as Promise<Page<FinanceContribution>>)
+      .then((result) => {
+        if (signal.aborted) return;
+        setPage((previous) => ({
+          rows: cursor ? [...previous.rows, ...result.rows] : result.rows,
+          nextCursor: result.nextCursor,
+        }));
+        onRead();
+      })
+      .catch((failure: unknown) => {
+        if (!signal.aborted) handleError(failure);
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [report, cursor]);
+
+  const openEntry = async (entryId: string) => {
+    if (entryRequest.current) return;
+    const controller = new AbortController();
+    entryRequest.current = controller;
+    setOpening(true);
+    setError(null);
+    try {
+      const response = await api(
+        'entries/' + encodeURIComponent(entryId),
+        undefined,
+        controller.signal,
+      );
+      const original = (await response.json()) as FinanceEntry;
+      if (!controller.signal.aborted) {
+        onRead();
+        onEntry(original);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) handleError(failure);
+    } finally {
+      entryRequest.current = null;
+      if (!controller.signal.aborted) setOpening(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      fullWidth
+      className="finance-contribution-dialog"
+      onClose={onClose}
+      aria-labelledby="finance-contribution-title"
+    >
+      <DialogTitle id="finance-contribution-title">
+        {t('contributions')} · {t(report.metric)}
+      </DialogTitle>
+      <DialogContent className="finance-dialog">
+        <Box className="finance-toolbar">
+          <Typography variant="h6">{money(report.amount, report.currency)}</Typography>
+          {report.category && <Chip label={report.category} />}
+          {report.ledgerId && <Chip label={accountName(report.ledgerId)} />}
+          {report.from && (
+            <Chip
+              label={
+                <>
+                  {t('from')} <bdi>{report.from}</bdi>
+                </>
+              }
+            />
+          )}
+          {report.to && (
+            <Chip
+              label={
+                <>
+                  {t('to')} <bdi>{report.to}</bdi>
+                </>
+              }
+            />
+          )}
+        </Box>
+        {error && <Alert severity="error">{t(error)}</Alert>}
+        {(!loading || page.rows.length > 0) && (
+          <FinanceTable
+            headers={[
+              t('date'),
+              t('type'),
+              t('account'),
+              t('category'),
+              t('reference'),
+              t('contributionAmount'),
+              t('actions'),
+            ]}
+            rows={page.rows.map((row) => [
+              <bdi>{row.date}</bdi>,
+              <Box className="finance-contribution-kind">
+                {t(row.kind)}
+                {row.reversal && <Chip label={t('reversal')} size="small" />}
+              </Box>,
+              accountName(row.accountId),
+              row.category,
+              row.reference ? <bdi>{row.reference}</bdi> : '—',
+              money(row.amount, row.currency),
+              <Button disabled={opening} onClick={() => void openEntry(row.entryId)}>
+                {t('details')}
+              </Button>,
+            ])}
+            rowKeys={page.rows.map((row) => row.id)}
+            empty={t('empty')}
+          />
+        )}
+        {loading && <CircularProgress size={24} aria-label={t('loading')} />}
+      </DialogContent>
+      <DialogActions>
+        {page.nextCursor && (
+          <Button
+            disabled={loading || page.nextCursor === cursor}
+            onClick={() => {
+              if (!page.nextCursor) return;
+              setError(null);
+              setLoading(true);
+              setCursor(page.nextCursor);
+            }}
+          >
+            {t('more')}
+          </Button>
+        )}
+        <Button onClick={onClose}>{t('close')}</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 function FinanceTable({
   headers,
   rows,
   empty,
+  rowKeys,
 }: {
   headers: string[];
   rows: ReactNode[][];
   empty: string;
+  rowKeys?: string[];
 }) {
   if (!rows.length) return <Alert severity="info">{empty}</Alert>;
   return (
@@ -866,7 +1120,7 @@ function FinanceTable({
         </TableHead>
         <TableBody>
           {rows.map((row, index) => (
-            <TableRow key={index}>
+            <TableRow key={rowKeys?.[index] ?? index}>
               {row.map((cell, column) => (
                 <TableCell key={column}>{cell}</TableCell>
               ))}

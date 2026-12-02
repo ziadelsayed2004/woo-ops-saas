@@ -1,5 +1,13 @@
 {
   "finance": {
+    "contributions": "الحركات المكوّنة للإجمالي",
+    "contributionAmount": "الأثر على الإجمالي",
+    "reversal": "حركة عكسية",
+    "collectionStatus": "حالة التحصيل",
+    "open": "مفتوح",
+    "partial": "تحصيل جزئي",
+    "settled": "تمت التسوية",
+    "refunded": "مسترد",
     "allocated": "المبلغ المخصّص للتحصيل",
     "attachment": "مرفق الحركة",
     "downloadAttachment": "تنزيل مرفق الحركة",
