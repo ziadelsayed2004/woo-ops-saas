@@ -34,6 +34,7 @@ export type WooOrderPage = Readonly<{
   items: readonly unknown[];
 }>;
 export type WooCatalogPage = {
+  snapshotComplete?: boolean;
   kind: WooCatalogKind;
   page: number;
   totalPages: number;
@@ -1135,26 +1136,39 @@ export class WooCommerceConnector implements ReadOnlyCommerceConnector {
       shipping_classes: '/wp-json/wc/v3/products/shipping_classes',
     };
     const endpoint = endpointByKind[kind];
+    const seenProductIds = new Set<number>();
     for (let page = startPage; ; page += 1) {
       const url = new URL(endpoint, this.storeUrl);
       url.searchParams.set('page', String(page));
       url.searchParams.set('per_page', String(perPage));
+      if (kind === 'products') {
+        url.searchParams.set('orderby', 'id');
+        url.searchParams.set('order', 'asc');
+      }
       const response = await this.requestPage(url);
       if (response.status === 429) throw new Error('WOO_RATE_LIMITED');
       if (!response.ok) throw new Error(`WOO_HTTP_${response.status}`);
       const body: unknown = await response.json();
       if (!Array.isArray(body)) throw new Error('WOO_SCHEMA_INVALID:page');
-      const totalPages = wooTotalPages(response, page, body.length);
+      const totalPages = wooTotalPages(response, page, body.length, perPage);
+      const pageHint = response.headers.get('x-wp-totalpages');
+      let snapshotComplete =
+        pageHint !== null &&
+        (body.length > 0
+          ? Number(pageHint) > 0 && Number(pageHint) >= page
+          : page === 1 && Number(pageHint) === 0);
       const items = body.map((item) => normalizeCatalogRecord(kind, item));
       if (kind === 'products') {
         for (const [index, raw] of body.entries()) {
           const product = asRecord(raw);
           const normalized = items[index];
           if (!product || !normalized) continue;
+          const productId = requiredInteger(product, 'id');
+          if (seenProductIds.has(productId)) snapshotComplete = false;
+          seenProductIds.add(productId);
           const variationRefs = Array.isArray(product.variations) ? product.variations : [];
           if (!variationRefs.some((value) => Number.isInteger(value))) continue;
-          const productId = requiredInteger(product, 'id');
-          const variations: unknown[] = [];
+          const variations = new Map<number, Record<string, unknown>>();
           for (let variationPage = 1; ; variationPage += 1) {
             const variationUrl = new URL(
               `/wp-json/wc/v3/products/${productId}/variations`,
@@ -1162,20 +1176,31 @@ export class WooCommerceConnector implements ReadOnlyCommerceConnector {
             );
             variationUrl.searchParams.set('page', String(variationPage));
             variationUrl.searchParams.set('per_page', '100');
+            variationUrl.searchParams.set('orderby', 'id');
+            variationUrl.searchParams.set('order', 'asc');
             const variationResponse = await this.requestPage(variationUrl);
             if (variationResponse.status === 429) throw new Error('WOO_RATE_LIMITED');
             if (!variationResponse.ok) throw new Error(`WOO_HTTP_${variationResponse.status}`);
             const variationBody: unknown = await variationResponse.json();
             if (!Array.isArray(variationBody)) throw new Error('WOO_SCHEMA_INVALID:variations');
-            variations.push(...variationBody);
+            for (const value of variationBody) {
+              const variation = asRecord(value);
+              if (!variation) throw new Error('WOO_SCHEMA_INVALID:variation');
+              const id = requiredInteger(variation, 'id');
+              if (variations.has(id)) snapshotComplete = false;
+              variations.set(id, variation);
+            }
             const variationPages = wooTotalPages(
               variationResponse,
               variationPage,
               variationBody.length,
+              100,
             );
             if (variationPage >= variationPages || variationBody.length === 0) break;
           }
-          normalized.variations = variations;
+          if (variationRefs.some((id) => Number.isInteger(id) && !variations.has(Number(id))))
+            snapshotComplete = false;
+          normalized.variations = [...variations.values()];
         }
       }
       yield {
@@ -1183,6 +1208,7 @@ export class WooCommerceConnector implements ReadOnlyCommerceConnector {
         page,
         totalPages,
         items,
+        snapshotComplete,
       };
       if (page >= totalPages || body.length === 0) return;
     }

@@ -10524,6 +10524,56 @@ export class SqliteStore {
     if (result.changes !== 1) throw new Error('JOB_LEASE_LOST');
   }
 
+  checkpointCatalogPage(
+    context: AccountContext,
+    runId: string,
+    input: Parameters<SqliteStore['upsertCatalogPage']>[1] & {
+      complete: boolean;
+      sweepStartedAt?: string;
+    },
+  ): void {
+    this.db.transaction(() => {
+      const run = this.getSyncRun(context, runId);
+      if (run.connectionId !== input.connectionId) throw new Error('SYNC_RUN_ID_CONFLICT');
+      const { insertedOrUpdated } = this.upsertCatalogPage(context, input);
+      this.updateSyncRun(context, runId, {
+        cursor: input.cursor,
+        pages: 1,
+        catalogItems: insertedOrUpdated,
+      });
+      if (!input.complete) return;
+      if (input.sweepStartedAt !== undefined) {
+        const now = new Date().toISOString();
+        const sweepTime = new Date(input.sweepStartedAt);
+        if (
+          !Number.isFinite(sweepTime.getTime()) ||
+          sweepTime.toISOString() !== input.sweepStartedAt ||
+          input.sweepStartedAt < run.startedAt ||
+          input.sweepStartedAt > now
+        )
+          throw new Error('SYNC_CURSOR_INVALID');
+        const { changes } = this.db
+          .prepare(
+            `UPDATE catalog_items SET remote_deleted_at = ?, updated_at = ?
+           WHERE account_id = ? AND connection_id = ? AND kind IN ('product', 'variation')
+             AND remote_deleted_at IS NULL AND updated_at < ?`,
+          )
+          .run(now, now, context.accountId, input.connectionId, input.sweepStartedAt);
+        if (changes > 0) {
+          this.db
+            .prepare(
+              'UPDATE connections SET catalog_deleted_count = catalog_deleted_count + ? WHERE account_id = ? AND id = ?',
+            )
+            .run(changes, context.accountId, input.connectionId);
+          this.audit(context, 'catalog.reconciled', 'connection', input.connectionId, {
+            removed: changes,
+          });
+        }
+      }
+      this.completeCatalogSync(context, input.connectionId, true);
+    })();
+  }
+
   upsertCatalogPage(
     context: AccountContext,
     input: {
@@ -10543,7 +10593,11 @@ export class SqliteStore {
     );
     const run = this.db.transaction(() => {
       let count = 0;
-      for (const item of input.items) {
+      // Replayed entries in one response are one Woo record, even if their display names changed.
+      const uniqueItems = new Map(
+        input.items.map((item) => [`${item.kind}:${item.externalId}`, item]),
+      );
+      for (const item of uniqueItems.values()) {
         if (item.sourceJson.length > 256 * 1024) throw new Error('CATALOG_SOURCE_TOO_LARGE');
         statement.run(
           `${context.accountId}:${input.connectionId}:${item.identity}`,
