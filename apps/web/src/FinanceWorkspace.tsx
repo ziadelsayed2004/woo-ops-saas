@@ -1,4 +1,5 @@
 import './FinanceWorkspace.css';
+import { FinanceV2Workspace } from './FinanceV2Workspace';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Alert,
@@ -25,14 +26,11 @@ import {
   Typography,
 } from '@mui/material';
 import {
-  FINANCE_KINDS,
   type FinanceAccount,
   type FinanceContribution,
   type FinanceContributionMetric,
   type FinanceEmployee,
   type FinanceEntry,
-  type FinanceKind,
-  type FinanceLine,
   type FinanceOrder,
   type FinanceOrderMetric,
   type FinanceSummary,
@@ -42,8 +40,6 @@ import { translate, type AppLocale } from './i18n';
 type Key = keyof (typeof import('./locales/en.json'))['finance'];
 type Label = (key: Key) => string;
 type TabId = 'overview' | 'entries' | 'orders' | 'settlements' | 'payroll';
-type Editor = 'account' | 'employee' | 'entry';
-type CollectibleOrder = FinanceOrder & { outstanding: string };
 type Page<T> = { rows: T[]; nextCursor: string | null };
 const emptyPage = { rows: [], nextCursor: null };
 const blankFilters = { from: '', to: '', currency: '', source: '', ledgerId: '', category: '' };
@@ -63,12 +59,6 @@ type CategoryTotal = {
   amount: string;
 };
 const csrf = () => document.cookie.match(/(?:^|;\s*)woo_ops_csrf=([^;]+)/u)?.[1] ?? '';
-const dateNow = () => new Date().toISOString().slice(0, 10);
-const toMinor = (value: string) => {
-  const match = /^(\d{1,11})(?:\.(\d{1,2}))?$/u.exec(value.trim());
-  if (!match) throw new Error('FINANCE_AMOUNT_INVALID');
-  return String(BigInt(match[1]!) * 100n + BigInt((match[2] ?? '').padEnd(2, '0')));
-};
 const decimal = (amount: string) => {
   const minor = BigInt(amount);
   const abs = minor < 0n ? -minor : minor;
@@ -79,9 +69,6 @@ const money = (amount: string, currency: string) => (
     {decimal(amount)} {currency}
   </bdi>
 );
-const isCollectibleOrder = (order: FinanceOrder): order is CollectibleOrder =>
-  order.outstanding !== null && BigInt(order.outstanding) > 0n;
-
 const manualStatusLabel = (status: string, locale: AppLocale): string => {
   switch (status) {
     case 'new':
@@ -170,11 +157,11 @@ export function FinanceWorkspace({
   const [locked, setLocked] = useState(true);
   const [configured, setConfigured] = useState(true);
   const [pin, setPin] = useState('');
+  const [archive, setArchive] = useState(false);
   const [tab, setTab] = useState<TabId>('overview');
   const [orderMetric, setOrderMetric] = useState<FinanceOrderMetric | null>(null);
   const [filter, setFilter] = useState(blankFilters);
   const [applied, setApplied] = useState(blankFilters);
-  const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Key | null>(null);
@@ -184,17 +171,14 @@ export function FinanceWorkspace({
   const [categories, setCategories] = useState<CategoryTotal[]>([]);
   const [entries, setEntries] = useState<Page<FinanceEntry>>(emptyPage);
   const [orders, setOrders] = useState<Page<FinanceOrder>>(emptyPage);
-  const [selection, setSelection] = useState<CollectibleOrder[]>([]);
-  const [editor, setEditor] = useState<Editor | null>(null);
-  const [draftKind, setDraftKind] = useState<FinanceKind>('income');
   const [detail, setDetail] = useState<FinanceEntry | null>(null);
   const [contribution, setContribution] = useState<ContributionReport | null>(null);
-  const [reason, setReason] = useState('');
   const idle = useRef<number | undefined>(undefined);
   const idleMs = useRef(15 * 60_000);
   const lockScreen = () => {
     window.clearTimeout(idle.current);
     setLocked(true);
+    setArchive(false);
     setPin('');
     setAccounts([]);
     setEmployees([]);
@@ -202,11 +186,8 @@ export function FinanceWorkspace({
     setOrders(emptyPage);
     setSummary([]);
     setCategories([]);
-    setSelection([]);
-    setEditor(null);
     setDetail(null);
     setContribution(null);
-    setReason('');
     setError(null);
   };
   const touch = () => {
@@ -259,7 +240,7 @@ export function FinanceWorkspace({
     return query;
   };
   useEffect(() => {
-    if (locked) return;
+    if (locked || !archive) return;
     const controller = new AbortController();
     const { signal } = controller;
     const resource = tab === 'orders' ? 'orders' : tab === 'overview' ? 'summary' : 'entries';
@@ -297,7 +278,7 @@ export function FinanceWorkspace({
         if (!signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [locked, tab, applied, orderMetric, revision]);
+  }, [locked, archive, tab, applied, orderMetric]);
   const run = async (operation: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -376,23 +357,23 @@ export function FinanceWorkspace({
       </Paper>
     );
 
+  if (!archive)
+    return (
+      <FinanceV2Workspace
+        locale={locale}
+        onOpenOrder={onOpenOrder}
+        onArchive={() => setArchive(true)}
+        onLock={async () => {
+          await api('lock', {});
+          lockScreen();
+        }}
+        onExpired={lockScreen}
+        onRead={touch}
+      />
+    );
+
   const accountName = (id: string) => accounts.find((account) => account.id === id)?.name ?? id;
   const employeeName = (id: string) => employees.find((employee) => employee.id === id)?.name ?? id;
-  const openEditor = (next: Editor, kind: FinanceKind = 'income') => {
-    setError(null);
-    setDraftKind(kind);
-    setEditor(next);
-  };
-  const transition = (id: string, action: 'post' | 'discard' | 'reverse') =>
-    void run(async () => {
-      await api('entries/' + encodeURIComponent(id), {
-        action,
-        ...(action === 'reverse' ? { reason: reason.trim() } : {}),
-      });
-      setDetail(null);
-      setReason('');
-      refresh((value) => value + 1);
-    });
   const inspectContributions = (
     metric: FinanceContributionMetric,
     currency: string,
@@ -447,7 +428,10 @@ export function FinanceWorkspace({
   return (
     <Box className="finance-workspace">
       <Box className="finance-toolbar">
-        {title}
+        <Typography variant="h4" component="h1">
+          {translate(locale, 'financeV2.archive')}
+        </Typography>
+        <Button onClick={() => setArchive(false)}>{translate(locale, 'financeV2.back')}</Button>
         <Button
           variant="outlined"
           disabled={busy}
@@ -461,6 +445,7 @@ export function FinanceWorkspace({
           {t('lock')}
         </Button>
       </Box>
+      <Alert severity="info">{translate(locale, 'financeV2.archiveHint')}</Alert>
       <Paper variant="outlined">
         <Tabs
           value={tab}
@@ -477,7 +462,7 @@ export function FinanceWorkspace({
           ))}
         </Tabs>
       </Paper>
-      {error && !editor && !detail && <Alert severity="error">{t(error)}</Alert>}
+      {error && !detail && <Alert severity="error">{t(error)}</Alert>}
       <Paper
         className="finance-panel"
         variant="outlined"
@@ -549,43 +534,6 @@ export function FinanceWorkspace({
         </Box>
       </Paper>
       <Box className="finance-toolbar">
-        {(tab === 'overview' || tab === 'entries') && (
-          <Button variant="outlined" onClick={() => openEditor('account')}>
-            {t('newAccount')}
-          </Button>
-        )}
-        {tab === 'entries' && (
-          <Button
-            variant="contained"
-            disabled={!accounts.length}
-            onClick={() => openEditor('entry')}
-          >
-            {t('newEntry')}
-          </Button>
-        )}
-        {tab === 'payroll' && (
-          <>
-            <Button variant="outlined" onClick={() => openEditor('employee')}>
-              {t('newEmployee')}
-            </Button>
-            <Button
-              variant="contained"
-              disabled={!accounts.length || !employees.length}
-              onClick={() => openEditor('entry', 'payroll')}
-            >
-              {t('newPayroll')}
-            </Button>
-          </>
-        )}
-        {(tab === 'orders' || tab === 'settlements') && (
-          <Button
-            variant="contained"
-            disabled={!selection.length || !accounts.length}
-            onClick={() => openEditor('entry', 'settlement')}
-          >
-            {t('newSettlement')} ({selection.length})
-          </Button>
-        )}
         {tab !== 'overview' && (
           <Button variant="outlined" disabled={busy || loading} onClick={download}>
             {t('excel')}
@@ -684,10 +632,8 @@ export function FinanceWorkspace({
               t('allocated'),
               t('outstanding'),
               t('collectionStatus'),
-              t('actions'),
             ]}
             rows={orders.rows.map((order) => {
-              const picked = selection.some((item) => item.id === order.id);
               return [
                 <Button onClick={() => void run(() => onOpenOrder(order.id))}>
                   {order.orderNumber}
@@ -713,20 +659,6 @@ export function FinanceWorkspace({
                 ) : (
                   '—'
                 ),
-                <Button
-                  disabled={
-                    !picked &&
-                    (!isCollectibleOrder(order) ||
-                      selection.length >= 100 ||
-                      (selection.length > 0 && selection[0]?.currency !== order.currency))
-                  }
-                  onClick={() => {
-                    if (picked) setSelection(selection.filter((item) => item.id !== order.id));
-                    else if (isCollectibleOrder(order)) setSelection([...selection, order]);
-                  }}
-                >
-                  {t(picked ? 'remove' : 'select')}
-                </Button>,
               ];
             })}
             empty={t('empty')}
@@ -763,7 +695,6 @@ export function FinanceWorkspace({
               onClick={() => {
                 setError(null);
                 setDetail(entry);
-                setReason('');
               }}
             >
               {t('details')}
@@ -777,32 +708,6 @@ export function FinanceWorkspace({
           {t('more')}
         </Button>
       )}
-      {editor && (
-        <FinanceEditor
-          t={t}
-          editor={editor}
-          defaultKind={draftKind}
-          accounts={accounts}
-          employees={employees}
-          selection={selection}
-          busy={busy}
-          error={error}
-          onClose={() => setEditor(null)}
-          onSave={(resource, getBody, attachment) =>
-            void run(async () => {
-              const response = await api(resource, getBody());
-              if (resource === 'entries' && attachment) {
-                const result = (await response.json()) as { id: string };
-                await api('entries/' + encodeURIComponent(result.id) + '/attachment', attachment);
-              }
-              setEditor(null);
-              setSelection([]);
-              refresh((value) => value + 1);
-              if (resource === 'entries' && tab === 'orders') setTab('settlements');
-            })
-          }
-        />
-      )}
       {contribution && (
         <FinanceContributionDialog
           report={contribution}
@@ -814,7 +719,6 @@ export function FinanceWorkspace({
           onEntry={(entry) => {
             setContribution(null);
             setDetail(entry);
-            setReason('');
             setError(null);
           }}
         />
@@ -897,46 +801,11 @@ export function FinanceWorkspace({
                 <bdi>{detail.reversedAt.slice(0, 10)}</bdi> · {detail.reversalReason}
               </Typography>
             )}
-            {detail.status === 'posted' && (
-              <TextField
-                label={t('reason')}
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-                slotProps={{ htmlInput: { maxLength: 500 } }}
-              />
-            )}
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setDetail(null)} disabled={busy}>
               {t('close')}
             </Button>
-            {detail.status === 'draft' && (
-              <>
-                <Button
-                  color="error"
-                  disabled={busy}
-                  onClick={() => transition(detail.id, 'discard')}
-                >
-                  {t('discard')}
-                </Button>
-                <Button
-                  variant="contained"
-                  disabled={busy}
-                  onClick={() => transition(detail.id, 'post')}
-                >
-                  {t('post')}
-                </Button>
-              </>
-            )}
-            {detail.status === 'posted' && (
-              <Button
-                color="error"
-                disabled={busy || !reason.trim()}
-                onClick={() => transition(detail.id, 'reverse')}
-              >
-                {t('reverse')}
-              </Button>
-            )}
           </DialogActions>
         </Dialog>
       )}
@@ -1147,335 +1016,5 @@ function FinanceTable({
         </TableBody>
       </Table>
     </TableContainer>
-  );
-}
-
-function FinanceEditor({
-  t,
-  editor,
-  defaultKind,
-  accounts,
-  employees,
-  selection,
-  busy,
-  error,
-  onClose,
-  onSave,
-}: {
-  t: Label;
-  editor: Editor;
-  defaultKind: FinanceKind;
-  accounts: FinanceAccount[];
-  employees: FinanceEmployee[];
-  selection: CollectibleOrder[];
-  busy: boolean;
-  error: Key | null;
-  onClose: () => void;
-  onSave: (resource: string, body: () => object, attachment?: File) => void;
-}) {
-  const [kind, setKind] = useState(defaultKind);
-  const [ledger, setLedger] = useState('');
-  const requestId = useRef(crypto.randomUUID());
-  const [allocations, setAllocations] = useState(() =>
-    selection.map((item) => ({ orderId: item.id, amount: decimal(item.outstanding) })),
-  );
-  const [parts, setParts] = useState([
-    { label: '', kind: 'earning' as FinanceLine['kind'], amount: '' },
-  ]);
-  const ledgerCurrency = accounts.find((account) => account.id === ledger)?.currency;
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const file = data.get('attachment');
-    const value = (name: string) => String(data.get(name) ?? '');
-    const optionalAmount = (key: string) => (value(key) ? toMinor(value(key)) : undefined);
-    if (editor === 'account')
-      onSave('accounts', () => ({
-        name: value('name'),
-        kind: value('accountKind'),
-        currency: value('currency').toUpperCase(),
-      }));
-    else if (editor === 'employee')
-      onSave('employees', () => ({ name: value('name'), externalRef: value('reference') }));
-    else
-      onSave(
-        'entries',
-        () => ({
-          requestId: requestId.current,
-          kind,
-          date: value('date'),
-          ledgerId: ledger,
-          category: value('category'),
-          reference: value('reference'),
-          notes: value('notes'),
-          paymentMethod: value('paymentMethod'),
-          ...(kind === 'settlement'
-            ? {
-                fee: optionalAmount('fee'),
-                received: optionalAmount('received'),
-                allocations: allocations.map((item) => ({ ...item, amount: toMinor(item.amount) })),
-              }
-            : kind === 'payroll'
-              ? {
-                  employeeId: value('employee'),
-                  period: value('period'),
-                  lines: parts.map((line) => ({ ...line, amount: toMinor(line.amount) })),
-                }
-              : { amount: toMinor(value('amount')) }),
-          ...(kind === 'transfer' ? { targetLedgerId: value('target') } : {}),
-          ...(kind === 'adjustment' ? { direction: value('direction') } : {}),
-        }),
-        file instanceof File && file.name ? file : undefined,
-      );
-  };
-  return (
-    <Dialog
-      open
-      fullWidth
-      className="finance-editor"
-      onClose={() => !busy && onClose()}
-      aria-labelledby="finance-editor-title"
-    >
-      <Box component="form" onSubmit={submit}>
-        <DialogTitle id="finance-editor-title">
-          {t(
-            editor === 'account'
-              ? 'newAccount'
-              : editor === 'employee'
-                ? 'newEmployee'
-                : 'newEntry',
-          )}
-        </DialogTitle>
-        <DialogContent className="finance-dialog">
-          {error && <Alert severity="error">{t(error)}</Alert>}
-          {editor !== 'entry' && <TextField name="name" label={t('name')} required />}
-          {editor === 'account' && (
-            <>
-              <TextField select name="accountKind" label={t('type')} defaultValue="cash">
-                {(['cash', 'bank', 'wallet'] as const).map((item) => (
-                  <MenuItem value={item} key={item}>
-                    {t(item)}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                name="currency"
-                label={t('currency')}
-                defaultValue="EGP"
-                required
-                slotProps={{ htmlInput: { maxLength: 3, pattern: '[A-Za-z]{3}' } }}
-              />
-            </>
-          )}
-          {editor === 'employee' && (
-            <TextField name="reference" label={t('employeeRef')} required />
-          )}
-          {editor === 'entry' && (
-            <>
-              <TextField
-                select
-                label={t('type')}
-                value={kind}
-                onChange={(event) => setKind(event.target.value as FinanceKind)}
-              >
-                {(defaultKind === 'settlement' || defaultKind === 'payroll'
-                  ? [defaultKind]
-                  : FINANCE_KINDS.filter((item) => item !== 'settlement' && item !== 'payroll')
-                ).map((item) => (
-                  <MenuItem key={item} value={item}>
-                    {t(item)}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                name="date"
-                label={t('date')}
-                type="date"
-                defaultValue={dateNow()}
-                required
-                slotProps={{ inputLabel: { shrink: true } }}
-              />
-              <TextField
-                select
-                label={t('account')}
-                value={ledger}
-                onChange={(event) => setLedger(event.target.value)}
-                required
-              >
-                {accounts
-                  .filter(
-                    (item) => kind !== 'settlement' || item.currency === selection[0]?.currency,
-                  )
-                  .map((item) => (
-                    <MenuItem key={item.id} value={item.id}>
-                      {item.name} ({item.currency})
-                    </MenuItem>
-                  ))}
-              </TextField>
-              {kind === 'transfer' && (
-                <TextField
-                  key={ledger}
-                  select
-                  name="target"
-                  label={t('target')}
-                  defaultValue=""
-                  required
-                >
-                  {accounts
-                    .filter((item) => item.id !== ledger && item.currency === ledgerCurrency)
-                    .map((item) => (
-                      <MenuItem key={item.id} value={item.id}>
-                        {item.name}
-                      </MenuItem>
-                    ))}
-                </TextField>
-              )}
-              {kind === 'adjustment' && (
-                <TextField select name="direction" label={t('direction')} defaultValue="in">
-                  <MenuItem value="in">{t('in')}</MenuItem>
-                  <MenuItem value="out">{t('out')}</MenuItem>
-                </TextField>
-              )}
-              {kind !== 'settlement' && kind !== 'payroll' && (
-                <TextField
-                  label={t('amount')}
-                  name="amount"
-                  required
-                  slotProps={{ htmlInput: { inputMode: 'decimal' } }}
-                />
-              )}
-              {kind === 'settlement' && (
-                <>
-                  {allocations.map((allocation, index) => (
-                    <TextField
-                      key={allocation.orderId}
-                      label={t('amount') + ' · ' + selection[index]?.orderNumber}
-                      value={allocation.amount}
-                      onChange={(event) =>
-                        setAllocations(
-                          allocations.map((item, i) =>
-                            i === index ? { ...item, amount: event.target.value } : item,
-                          ),
-                        )
-                      }
-                      required
-                      slotProps={{ htmlInput: { inputMode: 'decimal' } }}
-                    />
-                  ))}
-                  <TextField
-                    label={t('fees')}
-                    name="fee"
-                    slotProps={{ htmlInput: { inputMode: 'decimal' } }}
-                  />
-                  <TextField
-                    label={t('received')}
-                    name="received"
-                    helperText={t('receivedHint')}
-                    slotProps={{ htmlInput: { inputMode: 'decimal' } }}
-                  />
-                </>
-              )}
-              {kind === 'payroll' && (
-                <>
-                  <TextField select name="employee" label={t('employee')} defaultValue="" required>
-                    {employees.map((employee) => (
-                      <MenuItem key={employee.id} value={employee.id}>
-                        {employee.name} · {employee.externalRef}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <TextField
-                    name="period"
-                    label={t('period')}
-                    type="month"
-                    defaultValue={dateNow().slice(0, 7)}
-                    required
-                    slotProps={{ inputLabel: { shrink: true } }}
-                  />
-                  {parts.map((part, index) => {
-                    const update = (patch: Partial<FinanceLine>) =>
-                      setParts(
-                        parts.map((line, i) => (i === index ? { ...line, ...patch } : line)),
-                      );
-                    return (
-                      <Box className="finance-fields" key={index}>
-                        <TextField
-                          label={t('category')}
-                          value={part.label}
-                          onChange={(event) => update({ label: event.target.value })}
-                          required
-                        />
-                        <TextField
-                          select
-                          label={t('type')}
-                          value={part.kind}
-                          onChange={(event) =>
-                            update({ kind: event.target.value as FinanceLine['kind'] })
-                          }
-                        >
-                          <MenuItem value="earning">{t('earning')}</MenuItem>
-                          <MenuItem value="deduction">{t('deduction')}</MenuItem>
-                        </TextField>
-                        <TextField
-                          label={t('amount')}
-                          value={part.amount}
-                          onChange={(event) => update({ amount: event.target.value })}
-                          required
-                          slotProps={{ htmlInput: { inputMode: 'decimal' } }}
-                        />
-                        {parts.length > 1 && (
-                          <Button onClick={() => setParts(parts.filter((_item, i) => i !== index))}>
-                            {t('remove')}
-                          </Button>
-                        )}
-                      </Box>
-                    );
-                  })}
-                  <Button
-                    disabled={parts.length >= 50}
-                    onClick={() => setParts([...parts, { label: '', amount: '', kind: 'earning' }])}
-                  >
-                    {t('addLine')}
-                  </Button>
-                </>
-              )}
-              <TextField
-                name="category"
-                label={t('category')}
-                required
-                defaultValue={
-                  defaultKind === 'payroll'
-                    ? t('payroll')
-                    : defaultKind === 'settlement'
-                      ? t('settlements')
-                      : ''
-                }
-              />
-              <TextField name="reference" label={t('reference')} required={kind === 'settlement'} />
-              <TextField name="notes" label={t('notes')} multiline minRows={2} />
-              <TextField name="paymentMethod" label={t('paymentMethod')} />
-              <TextField
-                name="attachment"
-                label={t('attachment')}
-                type="file"
-                helperText={t('attachmentHint')}
-                slotProps={{
-                  inputLabel: { shrink: true },
-                  htmlInput: { accept: 'application/pdf,image/png,image/jpeg' },
-                }}
-              />
-            </>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={onClose} disabled={busy}>
-            {t('close')}
-          </Button>
-          <Button type="submit" disabled={busy} variant="contained">
-            {t(editor === 'entry' ? 'saveDraft' : 'save')}
-          </Button>
-        </DialogActions>
-      </Box>
-    </Dialog>
   );
 }

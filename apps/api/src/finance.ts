@@ -13,7 +13,14 @@ import {
   financePinSchema,
 } from '@woo-ops/contracts';
 import { generateXlsx } from '@woo-ops/exports';
-import type { AccountContext, FinanceRepository } from '@woo-ops/persistence';
+import type {
+  AccountContext,
+  FinanceRepository,
+  FinanceV2LedgerRepository,
+  FinanceV2SalesRepository,
+} from '@woo-ops/persistence';
+import type { FinanceV2Reports } from './finance-v2-reports.js';
+import { registerFinanceV2Routes } from './finance-v2.js';
 import { verifyPassword } from './auth.js';
 
 type User = { id: string; accountId: string; role: string };
@@ -60,6 +67,10 @@ export function registerFinanceRoutes(
   app: Express,
   deps: {
     repo: FinanceRepository;
+    ledger: FinanceV2LedgerRepository;
+    sales: FinanceV2SalesRepository;
+    reports: FinanceV2Reports;
+    enqueueProjection: (accountId: string) => void;
     verifyPin: ReturnType<typeof readFinancePin>;
     user: (request: Request, response: Response) => User | null;
     context: (user: User, response: Response) => AccountContext;
@@ -94,7 +105,7 @@ export function registerFinanceRoutes(
   };
   const fail = (response: Response, error: unknown) => {
     const code =
-      error instanceof Error && /^FINANCE_[A-Z_]+$/u.test(error.message)
+      error instanceof Error && /^FINANCE_[A-Z0-9_]+$/u.test(error.message)
         ? error.message
         : 'FINANCE_UNAVAILABLE';
     const status =
@@ -110,6 +121,11 @@ export function registerFinanceRoutes(
                 ? 409
                 : 400;
     sendError(response, status, code);
+  };
+  registerFinanceV2Routes(app, { ...deps, legacy: deps.repo, guard, fail, attachmentTypes });
+  const refuseArchiveWrite = (context: AccountContext): void => {
+    if (deps.sales.setup(context).state !== 'inactive')
+      throw new Error('FINANCE_ARCHIVE_READ_ONLY_CONFLICT');
   };
   app.get(prefix + '/status', (request, response) => {
     const principal = guard(request, response, false);
@@ -205,6 +221,7 @@ export function registerFinanceRoutes(
       return;
     }
     try {
+      refuseArchiveWrite(principal.context);
       response.status(201).json(deps.repo.createEntry(principal.context, body.data));
     } catch (error) {
       fail(response, error);
@@ -219,6 +236,7 @@ export function registerFinanceRoutes(
       return;
     }
     try {
+      refuseArchiveWrite(principal.context);
       deps.repo.transition(principal.context, String(request.params.id), body.data);
       response.status(204).end();
     } catch (error) {
@@ -246,6 +264,7 @@ export function registerFinanceRoutes(
         return;
       }
       try {
+        refuseArchiveWrite(principal.context);
         deps.repo.attach(principal.context, String(request.params.id), mime, request.body);
         response.status(204).end();
       } catch (error) {

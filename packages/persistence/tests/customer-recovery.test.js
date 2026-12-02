@@ -265,7 +265,7 @@ test('report migration from schema 23 does not backfill or rewrite existing orde
     database = new SqliteStore(path);
     assert.equal(
       database.db.prepare('SELECT MAX(version) AS n FROM schema_migrations').get().n,
-      29,
+      32,
     );
     assert.deepEqual(database.db.prepare('SELECT * FROM orders').all(), before);
     assert.ok(
@@ -415,7 +415,7 @@ test('schema 25 upgrade preserves old follow-up files and order data', () => {
     );
     legacy.db.close();
     legacy = new SqliteStore(path);
-    assert.equal(legacy.db.prepare('SELECT MAX(version) AS n FROM schema_migrations').get().n, 29);
+    assert.equal(legacy.db.prepare('SELECT MAX(version) AS n FROM schema_migrations').get().n, 32);
     assert.deepEqual(legacy.db.prepare('SELECT * FROM orders').all(), rows);
     assert.deepEqual(legacy.customerRecoveryDownload(context, report.id), file);
     assert.equal(legacy.listCustomerRecoveryReports(context)[0].id, report.id);

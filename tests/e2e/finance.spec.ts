@@ -1,331 +1,256 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-test('owner unlocks Finance, records a draft movement, and can lock it again', async ({ page }) => {
-  let unlocked = false;
-  let requests = 0;
-  let draft: Record<string, unknown> | null = null;
-  await page.route('**/api/v1/auth/session', (route) =>
-    route.fulfill({
-      json: {
-        user: { id: 'owner', accountId: 'shop', email: 'owner@example.test', role: 'owner' },
-      },
-    }),
-  );
+const owner = { id: 'owner', accountId: 'shop', email: 'owner@example.test', role: 'owner' };
+const date = '2026-12-01';
+const accounts = [
+  { id: 'cash', name: 'Main cash', kind: 'cash', currency: 'EGP', balance: '2000' },
+  { id: 'pending', name: 'Paymob clearing', kind: 'wallet', currency: 'EGP', balance: '500' },
+  { id: 'bank', name: 'Bank', kind: 'bank', currency: 'EGP', balance: '0' },
+];
+const routes = [
+  {
+    currency: 'EGP',
+    companyAccountId: 'cash',
+    paymobPendingAccountId: 'pending',
+    paymobBankAccountId: 'bank',
+  },
+];
+const summary = {
+  currency: 'EGP',
+  balanceMinor: '2500',
+  availableBalanceMinor: '2000',
+  pendingPaymobMinor: '500',
+  periodMovementMinor: '2000',
+  cashInMinor: '2000',
+  cashOutMinor: '0',
+  incomeMinor: '0',
+  expensesMinor: '0',
+  wooSalesMinor: '500',
+  manualSalesMinor: '2000',
+  wooNetSalesMinor: '500',
+  manualNetSalesMinor: '2000',
+  netSalesMinor: '2500',
+  refundsMinor: '0',
+  refundPayoutsMinor: '0',
+  feesMinor: '0',
+  payrollMinor: '0',
+  settledMinor: '0',
+  settledGrossMinor: '0',
+  ownerContributionsMinor: '0',
+  ownerWithdrawalsMinor: '0',
+  adjustmentMinor: '0',
+  operatingResultMinor: '2500',
+};
+const manual = {
+  id: 'manual-order',
+  source: 'manual',
+  orderNumber: 'MAN-999',
+  currency: 'EGP',
+  date,
+  status: 'awaiting-payment-proof',
+  paymentMethod: 'cash',
+  paymentRoute: 'company',
+  ledgerId: 'cash',
+  grossMinor: '2000',
+  bookedMinor: '2000',
+  refundMinor: '0',
+  refundOutstandingMinor: '0',
+  pendingMinor: '0',
+  opening: false,
+  reviewReasons: [],
+};
+
+async function mockFinance(page: Page, initialAccess: boolean) {
+  const seen = {
+    setup: 0,
+    draft: null as Record<string, unknown> | null,
+    report: null as Record<string, unknown> | null,
+    salesQueries: [] as URLSearchParams[],
+  };
+  let unlocked = initialAccess;
   await page.route('**/api/v1/**', async (route) => {
-    const path = new URL(route.request().url()).pathname.split('/').at(-1);
-    switch (path) {
-      case 'session':
-        return route.fallback();
-      case 'status':
-        return route.fulfill({ json: { unlocked, configured: true, idleMs: 900000 } });
-      case 'unlock':
-        if (route.request().postDataJSON().pin !== '573921')
-          return route.fulfill({ status: 400, json: { error: { code: 'FINANCE_PIN_INVALID' } } });
-        unlocked = true;
-        return route.fulfill({ json: { unlocked } });
-      case 'lock':
-        unlocked = false;
-        return route.fulfill({ status: 204 });
-      case 'setup':
-        requests++;
-        return route.fulfill({
-          json: {
-            accounts: [
-              { id: 'cash', name: 'Main cash', kind: 'cash', currency: 'EGP', balance: '0' },
-            ],
-            employees: [],
-          },
-        });
-      case 'summary':
-      case 'categories':
-        return route.fulfill({ json: [] });
-      case 'entries':
-        if (route.request().method() === 'POST') {
-          draft = route.request().postDataJSON() as Record<string, unknown>;
-          return route.fulfill({ status: 201, json: { id: 'draft' } });
-        }
-        return route.fulfill({
-          json: {
-            rows: draft
-              ? [
-                  {
-                    id: 'draft',
-                    accountId: 'cash',
-                    kind: 'income',
-                    status: 'draft',
-                    date: '2026-12-01',
-                    category: 'Service',
-                    currency: 'EGP',
-                    amount: '12550',
-                    fee: '0',
-                    reference: 'REF1',
-                    notes: '',
-                    lines: [],
-                    allocations: [],
-                  },
-                ]
-              : [],
-            nextCursor: null,
-          },
-        });
-      default:
-        return route.fulfill({ json: { items: [] } });
+    const url = new URL(route.request().url());
+    const path = url.pathname.split('/api/v1/')[1]!;
+    const write = route.request().method() === 'POST';
+    if (path === 'auth/session') return route.fulfill({ json: { user: owner } });
+    if (path === 'finance/status')
+      return route.fulfill({ json: { unlocked, configured: true, idleMs: 900000 } });
+    if (path === 'finance/unlock') {
+      if (route.request().postDataJSON().pin !== '573921') {
+        return route.fulfill({ status: 400, json: { error: { code: 'FINANCE_PIN_INVALID' } } });
+      }
+      unlocked = true;
+      return route.fulfill({ json: { unlocked } });
     }
+    if (path === 'finance/lock') {
+      unlocked = false;
+      return route.fulfill({ status: 204 });
+    }
+    if (path.startsWith('finance/') && !unlocked) {
+      return route.fulfill({ status: 403, json: { error: { code: 'FINANCE_LOCKED' } } });
+    }
+    if (path === 'finance/v2/setup') {
+      seen.setup++;
+      return route.fulfill({
+        json: {
+          accounts,
+          categories: [{ id: 'service', name: 'Services', kind: 'income', active: true }],
+          employees: [],
+          routing: {
+            state: 'active',
+            cutoff: date,
+            processed: 1,
+            total: 1,
+            deferredOrders: 0,
+            routes,
+          },
+        },
+      });
+    }
+    if (path === 'finance/v2/overview') return route.fulfill({ json: [summary] });
+    if (path === 'finance/v2/overview/breakdown') return route.fulfill({ json: [] });
+    if (path === 'finance/v2/entries/preview') {
+      return route.fulfill({
+        json: {
+          negativeBalance: false,
+          balances: [
+            { ledgerId: 'cash', beforeMinor: '2000', changeMinor: '12550', afterMinor: '14550' },
+          ],
+        },
+      });
+    }
+    if (path === 'finance/v2/entries') {
+      if (write) {
+        seen.draft = route.request().postDataJSON() as Record<string, unknown>;
+        return route.fulfill({ status: 201, json: { id: 'draft' } });
+      }
+      const rows = seen.draft
+        ? [
+            {
+              ...seen.draft,
+              id: 'draft',
+              status: 'draft',
+              currency: 'EGP',
+              categoryName: 'Services',
+              legs: [],
+              hasAttachment: false,
+            },
+          ]
+        : [];
+      return route.fulfill({ json: { rows, nextCursor: null } });
+    }
+    if (path === 'finance/v2/sales') {
+      seen.salesQueries.push(url.searchParams);
+      return route.fulfill({
+        json: {
+          items: url.searchParams.get('pendingOnly') === 'true' ? [] : [manual],
+          nextCursor: null,
+        },
+      });
+    }
+    if (path === 'finance/v2/refunds')
+      return route.fulfill({ json: { items: [], nextCursor: null } });
+    if (path === 'finance/v2/reports') {
+      seen.report = route.request().postDataJSON() as Record<string, unknown>;
+      return route.fulfill({ status: 202, json: { id: 'sales-export', status: 'queued' } });
+    }
+    if (path === 'finance/v2/reports/sales-export') {
+      return route.fulfill({
+        json: {
+          id: 'sales-export',
+          status: 'completed',
+          progress: 100,
+          filename: 'finance-sales.xlsx',
+        },
+      });
+    }
+    if (path === 'finance/v2/reports/sales-export.xlsx') {
+      return route.fulfill({
+        body: 'workbook',
+        headers: { 'content-disposition': 'attachment; filename=finance-sales.xlsx' },
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+    }
+    if (path === 'finance/setup') return route.fulfill({ json: { accounts, employees: [] } });
+    if (path === 'finance/summary' || path === 'finance/categories')
+      return route.fulfill({ json: [] });
+    return route.fulfill({ json: { rows: [], items: [], nextCursor: null } });
   });
+  return seen;
+}
+
+test('owner reviews a movement, saves the draft on mobile, and locks finance', async ({ page }) => {
+  const seen = await mockFinance(page, false);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/finance');
   await expect(page.getByRole('heading', { name: 'المالية' })).toBeVisible();
   await page.getByRole('button', { name: 'English', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Finance', exact: true })).toBeVisible();
-  expect(requests).toBe(0);
+  expect(seen.setup).toBe(0);
   const pin = page.getByLabel('Finance PIN');
   await pin.fill('000000');
-  await page.getByRole('button', { name: 'Unlock' }).click();
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await expect(page.getByText('Incorrect finance PIN.')).toBeVisible();
   await pin.fill('573921');
-  await page.getByRole('button', { name: 'Unlock' }).click();
-  await expect(page.getByText('Main cash')).toBeVisible();
-  await page.getByRole('tab', { name: 'Movements' }).click();
-  await page.getByRole('button', { name: 'Add movement' }).click();
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByRole('tab', { name: 'Cash movements' }).click();
+  await page.getByRole('button', { name: 'New movement' }).click();
   const editor = page.getByRole('dialog');
-  await editor.getByRole('combobox', { name: 'Account' }).click();
-  await page.getByRole('option', { name: 'Main cash (EGP)' }).click();
-  await editor.getByRole('textbox', { name: 'Amount' }).fill('125.50');
-  await editor.getByRole('textbox', { name: 'Category or item' }).fill('Service');
-  await editor.getByRole('textbox', { name: 'Reference' }).fill('REF1');
+  await editor.getByRole('combobox', { name: 'Type' }).click();
+  await page.getByRole('option', { name: 'Other income', exact: true }).click();
+  await editor.getByRole('combobox', { name: 'Account', exact: true }).click();
+  await page.getByRole('option', { name: 'Main cash · EGP' }).click();
+  await editor.getByRole('textbox', { name: 'Amount', exact: true }).fill('125.50');
+  await editor.getByRole('combobox', { name: 'Category or item', exact: true }).click();
+  await page.getByRole('option', { name: 'Services' }).click();
+  await editor.getByRole('textbox', { name: 'Reference', exact: true }).fill('REF1');
+  await editor.getByRole('button', { name: 'Review movement' }).click();
+  await expect(editor.getByText('Balance impact', { exact: true })).toBeVisible();
   await editor.getByRole('button', { name: 'Save draft' }).click();
   await expect(page.getByRole('cell', { name: 'REF1' })).toBeVisible();
-  expect(draft).toMatchObject({
+  expect(seen.draft).toMatchObject({
     ledgerId: 'cash',
     kind: 'income',
-    amount: '12550',
-    category: 'Service',
+    amountMinor: '12550',
+    categoryId: 'service',
   });
-  await page.getByRole('button', { name: 'Details' }).click();
-  await expect(page.getByRole('button', { name: 'Post movement' })).toBeVisible();
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole('cell', { name: 'REF1' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.getByRole('button', { name: 'Lock finance' }).click();
   await expect(pin).toBeVisible();
   await expect(page.getByText('REF1')).toHaveCount(0);
 });
 
-test('finance overview traces category totals and filters order reports in both languages', async ({
+test('sales drill-down exports the same filters and opens settlements directly', async ({
   page,
 }) => {
-  const reports: URLSearchParams[] = [];
-  const orderQueries: URLSearchParams[] = [];
-  const excelQueries: URLSearchParams[] = [];
-  const day = '2026-12-01';
-  const wooOrder = {
-    id: 'order-1',
-    orderNumber: 'A001',
-    source: 'woo',
-    status: 'completed',
-    date: day,
-    currency: 'EGP',
-    total: '3000',
-    refund: '500',
-    shipping: '0',
-    tax: '0',
-    discount: '0',
-    collected: '1500',
-    outstanding: '1000',
-    collectionState: 'partial',
-  };
-  const confirmedOrder = {
-    ...wooOrder,
-    id: 'manual-confirmed',
-    orderNumber: 'MAN-CONFIRMED',
-    source: 'manual',
-    status: 'confirmed',
-    refund: '0',
-  };
-  const pendingOrder = {
-    ...confirmedOrder,
-    id: 'manual-pending',
-    orderNumber: 'MAN-PENDING',
-    status: 'awaiting-payment-proof',
-    collected: '0',
-    outstanding: null,
-    collectionState: 'ineligible',
-  };
-  const cancelledOrder = {
-    ...pendingOrder,
-    id: 'manual-cancelled',
-    orderNumber: 'MAN-CANCELLED',
-    status: 'cancelled',
-  };
-  const original = {
-    id: 'expense-1',
-    date: '2026-11-25',
-    accountId: 'cash',
-    currency: 'EGP',
-    kind: 'expense',
-    category: 'Shared category',
-    reference: 'REF-EXPENSE',
-    amount: '725',
-    fee: '0',
-    status: 'reversed',
-    reversedAt: day + 'T10:00:00Z',
-    reversalReason: 'Duplicate charge',
-    lines: [],
-    allocations: [],
-  };
-  await page.route('**/api/v1/**', async (route) => {
-    const url = new URL(route.request().url());
-    switch (url.pathname.split('/').at(-1)) {
-      case 'session':
-        return route.fulfill({
-          json: {
-            user: { id: 'owner', accountId: 'shop', email: 'owner@example.test', role: 'owner' },
-          },
-        });
-      case 'status':
-        return route.fulfill({ json: { unlocked: true, configured: true, idleMs: 900000 } });
-      case 'setup':
-        return route.fulfill({
-          json: {
-            accounts: [
-              { id: 'cash', name: 'Main cash', kind: 'cash', currency: 'EGP', balance: '2000' },
-              { id: 'bank', name: 'Other ledger', kind: 'bank', currency: 'USD', balance: '500' },
-            ],
-            employees: [],
-          },
-        });
-      case 'summary':
-        return route.fulfill({
-          json: [
-            {
-              currency: 'EGP',
-              balance: '2000',
-              income: '2500',
-              expenses: '-725',
-              wooSales: '2500',
-              manualSales: '3000',
-              refunds: '500',
-              outstanding: '1000',
-              collected: '1500',
-              fees: '0',
-              variance: '0',
-              payroll: '0',
-            },
-          ],
-        });
-      case 'categories':
-        return route.fulfill({
-          json: [
-            { category: original.category, currency: 'EGP', kind: 'income', amount: '2500' },
-            { category: original.category, currency: 'EGP', kind: 'expense', amount: '-725' },
-          ],
-        });
-      case 'contributions':
-        reports.push(url.searchParams);
-        return route.fulfill({
-          json: {
-            rows: [
-              {
-                ...original,
-                id: 'expense-1-reversal',
-                entryId: original.id,
-                date: day,
-                amount: '-725',
-                reversal: true,
-              },
-            ],
-            nextCursor: null,
-          },
-        });
-      case original.id:
-        return route.fulfill({ json: original });
-      case 'orders': {
-        orderQueries.push(url.searchParams);
-        const metric = url.searchParams.get('orderMetric');
-        const source = url.searchParams.get('source');
-        const rows = [wooOrder, confirmedOrder, pendingOrder, cancelledOrder]
-          .filter((order) => !source || order.source === source)
-          .filter((order) => {
-            if (!metric) return true;
-            if (order.outstanding === null) return false;
-            if (metric === 'refunds') return order.refund !== '0';
-            return metric === 'sales' || BigInt(order.outstanding) > 0n;
-          });
-        return route.fulfill({ json: { rows, nextCursor: null } });
-      }
-      case 'orders.xlsx':
-        excelQueries.push(url.searchParams);
-        return route.fulfill({
-          body: 'workbook',
-          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        });
-      default:
-        return route.fulfill({ json: { items: [] } });
-    }
-  });
+  const seen = await mockFinance(page, true);
   await page.goto('/finance');
-  await expect(
-    page.getByRole('button', { name: 'المصروفات التشغيلية', exact: true }),
-  ).toBeVisible();
   await page.getByRole('button', { name: 'English', exact: true }).click();
-  await page.getByLabel('From', { exact: true }).fill(day);
-  await page.getByLabel('To', { exact: true }).fill(day);
-  await page.getByRole('combobox', { name: 'Account' }).click();
-  await page.getByRole('option', { name: 'Main cash' }).click();
-  await page.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Other ledger', exact: true })).toHaveCount(0);
-
-  const expenseCategory = page.getByRole('row').filter({
-    has: page.getByRole('cell', { name: 'Expense', exact: true }),
+  await page.getByRole('button', { name: 'Net manual sales', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'MAN-999' })).toBeVisible();
+  expect(seen.salesQueries.at(-1)?.get('source')).toBe('manual');
+  await page.getByRole('button', { name: 'Prepare Excel report' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Download Excel', exact: true }).click();
+  expect((await download).suggestedFilename()).toBe('finance-sales.xlsx');
+  expect(seen.report).toMatchObject({
+    resource: 'sales',
+    filter: { source: 'manual' },
+    locale: 'en',
   });
-  await expenseCategory.getByRole('button', { name: original.category }).click();
-  const report = page.getByRole('dialog', { name: 'Contributing movements · Operating expenses' });
-  const reversal = report.getByRole('row').filter({ hasText: original.reference });
-  await expect(reversal.getByRole('cell', { name: '-7.25 EGP' })).toBeVisible();
-  await expect(reversal.getByRole('cell', { name: day })).toBeVisible();
-  await expect(reversal.getByText('Reversal', { exact: true })).toBeVisible();
-  expect(Object.fromEntries(reports[0]!)).toEqual({
-    metric: 'expenses',
-    currency: 'EGP',
-    ledgerId: 'cash',
-    category: original.category,
-    from: day,
-    to: day,
-  });
-  await reversal.getByRole('button', { name: 'Details' }).click();
-  const details = page.getByRole('dialog', { name: 'Expense · Reversed' });
-  await expect(details.getByText(original.reversalReason, { exact: false })).toBeVisible();
-  await details.getByRole('button', { name: 'Close' }).click();
-
-  await page.getByRole('button', { name: 'Refunds', exact: true }).click();
-  await expect(page.getByText('Partially collected', { exact: true })).toBeVisible();
-  expect(orderQueries.at(-1)?.get('orderMetric')).toBe('refunds');
-  expect(orderQueries.at(-1)?.get('ledgerId')).toBeNull();
-  const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download Excel' }).click();
-  expect((await downloadPromise).suggestedFilename()).toBe('finance-orders.xlsx');
-  expect(Object.fromEntries(excelQueries[0]!)).toEqual(Object.fromEntries(orderQueries.at(-1)!));
-  await page.getByRole('tab', { name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'Net manual sales' }).click();
-  await expect(page.getByText('Orders included in sales')).toBeVisible();
-  await expect(page.getByRole('button', { name: confirmedOrder.orderNumber })).toBeVisible();
-  await expect(page.getByRole('button', { name: pendingOrder.orderNumber })).toHaveCount(0);
-  expect(orderQueries.at(-1)?.get('source')).toBe('manual');
-  expect(orderQueries.at(-1)?.get('orderMetric')).toBe('sales');
-
-  await page.getByRole('tab', { name: 'Overview' }).click();
-  await page.getByRole('tab', { name: 'Order sales' }).click();
-  await expect.poll(() => orderQueries.at(-1)?.get('orderMetric')).toBeNull();
-  const pending = page.getByRole('row').filter({ hasText: pendingOrder.orderNumber });
-  await expect(pending.getByText('Awaiting transfer proof')).toBeVisible();
-  await expect(pending.getByText('Not eligible for collection')).toBeVisible();
-  await expect(pending.getByRole('cell', { name: '—', exact: true })).toBeVisible();
-  await expect(pending.getByRole('button', { name: 'Select' })).toBeDisabled();
-  const cancelled = page.getByRole('row').filter({ hasText: cancelledOrder.orderNumber });
-  await expect(cancelled.getByText('Cancelled', { exact: true })).toBeVisible();
-  await expect(cancelled.getByRole('button', { name: 'Select' })).toBeDisabled();
-  await expect(page.getByText(/total after refunds.+posted finance settlements/u)).toBeVisible();
-  await page.getByRole('button', { name: 'العربية', exact: true }).click();
-  await expect(page.getByText('تحصيل جزئي', { exact: true })).toBeVisible();
-  await expect(pending.getByText('غير مؤهل للتحصيل')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('tab', { name: 'Settlements & refunds' }).click();
+  await page.getByRole('button', { name: 'New settlement', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Close', exact: true })
+    .first()
+    .click();
+  await page.getByRole('button', { name: 'Previous finance records' }).click();
+  await expect(
+    page.getByText('These are the records saved before the new ledger was started.', {
+      exact: false,
+    }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New movement' })).toHaveCount(0);
 });

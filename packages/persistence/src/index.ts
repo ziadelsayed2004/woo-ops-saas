@@ -1,6 +1,11 @@
 import { SqliteDatabase } from './sqlite.js';
 import { financeMigration } from './finance-schema.js';
 export { FinanceRepository } from './finance.js';
+import { financeV2LedgerMigration } from './finance-v2-schema.js';
+import { financeV2SalesMigration } from './finance-v2-sales-schema.js';
+import { financeV2ReportMigration } from './finance-v2-report-schema.js';
+export { FinanceV2LedgerRepository } from './finance-v2-ledger.js';
+export { FinanceV2SalesRepository } from './finance-v2-sales.js';
 import {
   listRecovery,
   recoveryFilter,
@@ -1859,7 +1864,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = 29;
+export const schemaVersion = 32;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2565,6 +2570,9 @@ const migrations: readonly Migration[] = [
     CREATE INDEX catalog_items_account_sku ON catalog_items(account_id, sku) WHERE remote_deleted_at IS NULL;`,
   },
   financeMigration,
+  financeV2LedgerMigration,
+  financeV2SalesMigration,
+  financeV2ReportMigration,
 ];
 
 const MAX_SELECTION_IDS = 5_000;
@@ -11975,6 +11983,7 @@ export class SqliteStore {
       limit?: number | undefined;
       status?: DurableJob['status'] | undefined;
       type?: DurableJobType | undefined;
+      omitFinance?: boolean;
     } = {},
   ): { items: readonly JobSummary[]; nextCursor: string | null; hasMore: boolean } {
     this.assertMember(context);
@@ -11982,6 +11991,7 @@ export class SqliteStore {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100)
       throw new Error('JOB_LIST_LIMIT_INVALID');
     const clauses = ['account_id = ?'];
+    if (input.omitFinance) clauses.push("type NOT IN ('finance.project','finance.report')");
     const params: (string | number)[] = [context.accountId];
     if (input.status !== undefined) {
       if (!['queued', 'running', 'succeeded', 'failed', 'dead-lettered'].includes(input.status))
@@ -12034,6 +12044,7 @@ export class SqliteStore {
       cursor?: string | null | undefined;
       limit?: number | undefined;
       type?: DurableJobType | undefined;
+      omitFinance?: boolean;
     } = {},
   ): { items: readonly JobSummary[]; nextCursor: string | null; hasMore: boolean } {
     return this.listJobs(context, { ...input, status: 'dead-lettered' });

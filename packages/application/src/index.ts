@@ -7,6 +7,8 @@ export const DURABLE_JOB_TYPES = [
   'sync.reconcile',
   'bulk.process',
   'manual.import',
+  'finance.project',
+  'finance.report',
   'export.generate',
   'document.generate',
   'analytics.rebuild',

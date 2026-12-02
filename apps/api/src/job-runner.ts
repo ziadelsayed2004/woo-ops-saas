@@ -18,6 +18,8 @@ export type ApiJobRunnerOptions = Readonly<{
   pollIntervalMs?: number;
   effects?: Readonly<{
     sync?: ApiJobEffect;
+    financeProjection?: ApiJobEffect;
+    financeReport?: ApiJobEffect;
     export?: ApiJobEffect;
     document?: ApiJobEffect;
     backup?: ApiJobEffect;
@@ -153,6 +155,14 @@ export const createApiJobRunner = (
   });
 
   const syncEffect = requiredEffect('SYNC', options.effects?.sync);
+  runner.register(
+    'finance.project',
+    requiredEffect('FINANCE_PROJECT', options.effects?.financeProjection),
+  );
+  runner.register(
+    'finance.report',
+    requiredEffect('FINANCE_REPORT', options.effects?.financeReport),
+  );
   runner.register('manual.import', async (job, context) => {
     if (!isRecord(job.payload)) throw new Error('MANUAL_IMPORT_JOB_INVALID');
     const id = requiredString(job.payload.importId, 'MANUAL_IMPORT_JOB_INVALID');

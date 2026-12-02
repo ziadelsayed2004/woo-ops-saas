@@ -117,7 +117,13 @@ import { readPaymentProof, writePaymentProof } from './payment-proof-files.js';
 import { resolveRuntimePaths } from './runtime-paths.js';
 import { migrateLegacyHostingerDatabase } from './legacy-hostinger-migration.js';
 import { purgeAccountPrivateFiles } from './account-reset-files.js';
-import { FinanceRepository } from '@woo-ops/persistence';
+import {
+  FinanceRepository,
+  FinanceV2LedgerRepository,
+  FinanceV2SalesRepository,
+} from '@woo-ops/persistence';
+import { FinanceV2Reports } from './finance-v2-reports.js';
+import { createFinanceProjection } from './finance-v2-projection.js';
 import { readFinancePin, registerFinanceRoutes } from './finance.js';
 
 const port = Number(process.env.PORT ?? 3000);
@@ -149,6 +155,10 @@ mkdirSync(exportStorageRoot, { recursive: true });
 mkdirSync(paymentProofStorageRoot, { recursive: true });
 const store = new SqliteStore(databasePath);
 const auth = new AuthService(store.db);
+const financeSales = new FinanceV2SalesRepository(store.db);
+const financeLedger = new FinanceV2LedgerRepository(store.db);
+const financeReports = new FinanceV2Reports(store, exportStorageRoot);
+const financeProjection = createFinanceProjection(store, financeSales);
 const manualImports = new ManualOrderImports(store);
 let manualImportTemplate: Promise<Uint8Array> | null = null;
 // Reuse authentication only within one request. Every new request reads current permissions.
@@ -181,6 +191,8 @@ const jobRunner = createApiJobRunner(store, {
   ...(configuredPollIntervalMs === undefined ? {} : { pollIntervalMs: configuredPollIntervalMs }),
   effects: {
     sync: createWooSyncEffect(store),
+    financeProjection: financeProjection.run,
+    financeReport: (job, execution) => financeReports.run(job, execution),
     export: createExportEffect(store, exportStorageRoot),
     document: createDocumentEffect(store, documentStorageRoot, documentFontBytes),
   },
@@ -457,7 +469,7 @@ app.use((request, response, next) => {
       .includes('application/json') &&
     !(
       (request.path.endsWith('/payment-proof') ||
-        /^\/api\/v1\/finance\/entries\/[^/]+\/attachment$/iu.test(request.path)) &&
+        /^\/api\/v1\/finance\/(?:v2\/)?entries\/[^/]+\/attachment$/iu.test(request.path)) &&
       ['image/jpeg', 'image/png', 'application/pdf'].includes(
         String(request.headers['content-type'] ?? '').toLowerCase(),
       )
@@ -526,6 +538,10 @@ app.use((request, response, next) => {
 });
 const financeAccess = registerFinanceRoutes(app, {
   repo: new FinanceRepository(store.db),
+  sales: financeSales,
+  ledger: financeLedger,
+  reports: financeReports,
+  enqueueProjection: financeProjection.schedule,
   verifyPin: readFinancePin(),
   user: authenticatedUser,
   context: operationContext,
@@ -600,6 +616,8 @@ const operationJobInput = (value: {
     | 'sync.reconcile'
     | 'bulk.process'
     | 'manual.import'
+    | 'finance.project'
+    | 'finance.report'
     | 'export.generate'
     | 'document.generate'
     | 'analytics.rebuild'
@@ -612,6 +630,7 @@ const operationJobInput = (value: {
   ...(value.limit === undefined ? {} : { limit: value.limit }),
   ...(value.status === undefined ? {} : { status: value.status }),
   ...(value.type === undefined ? {} : { type: value.type }),
+  omitFinance: true,
 });
 app.get('/api/v1/operations/jobs', (request, response) => {
   const user = authenticatedUser(request, response);
@@ -627,11 +646,19 @@ app.get('/api/v1/operations/jobs', (request, response) => {
     sendOperationError(response, error);
   }
 });
+const visibleOperationJob = (context: AccountContext, id: string) => {
+  const job = store.getJob(context, id);
+  if (job.type === 'finance.project' || job.type === 'finance.report')
+    throw new Error('JOB_NOT_FOUND');
+  return job;
+};
 app.get('/api/v1/operations/jobs/:jobId', (request, response) => {
   const user = authenticatedUser(request, response);
   if (!user) return;
   try {
-    response.json({ job: store.getJob(operationContext(user, response), request.params.jobId) });
+    response.json({
+      job: visibleOperationJob(operationContext(user, response), request.params.jobId),
+    });
   } catch (error) {
     sendOperationError(response, error);
   }
@@ -640,8 +667,12 @@ app.post('/api/v1/operations/jobs/:jobId/cancel', (request, response) => {
   const user = requireOperationWrite(request, response);
   if (!user) return;
   try {
-    store.cancelJob(operationContext(user, response), request.params.jobId);
-    response.json({ job: store.getJob(operationContext(user, response), request.params.jobId) });
+    const context = operationContext(user, response);
+    visibleOperationJob(context, request.params.jobId);
+    store.cancelJob(context, request.params.jobId);
+    response.json({
+      job: visibleOperationJob(operationContext(user, response), request.params.jobId),
+    });
   } catch (error) {
     sendOperationError(response, error);
   }
@@ -666,8 +697,10 @@ app.post('/api/v1/operations/dead-letters/:jobId/replay', (request, response) =>
   const user = requireOperationWrite(request, response);
   if (!user) return;
   try {
+    const context = operationContext(user, response);
+    visibleOperationJob(context, request.params.jobId);
     response.json({
-      job: store.replayDeadLetter(operationContext(user, response), request.params.jobId),
+      job: store.replayDeadLetter(context, request.params.jobId),
     });
   } catch (error) {
     sendOperationError(response, error);
@@ -2272,7 +2305,7 @@ app.get('/api/v1/audit-events', (request, response) => {
   const limit = Math.min(Math.max(Number(request.query.limit ?? 50), 1), 100);
   const events = store.db
     .prepare(
-      'SELECT id, actor_id, action, target_type, target_id, summary_json, correlation_id, created_at FROM audit_events WHERE account_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
+      "SELECT id, actor_id, action, target_type, target_id, summary_json, correlation_id, created_at FROM audit_events WHERE account_id = ? AND target_type NOT IN ('finance','finance-report') ORDER BY created_at DESC, id DESC LIMIT ?",
     )
     .all(user.accountId, limit);
   response.json({ items: events, limit });
@@ -3546,6 +3579,7 @@ if (webDistDirectory) {
 
 const server = app.listen(port, process.env.WOO_OPS_BIND_HOST ?? '0.0.0.0', () => {
   jobRunner.start();
+  financeProjection.schedule();
   enqueueAutomaticSync('full');
   console.log(`Woo Ops API listening on ${port}`);
 });
@@ -3559,12 +3593,15 @@ const automaticOrderSyncTimer = setInterval(
   automaticOrderSyncSeconds * 1000,
 );
 automaticOrderSyncTimer.unref();
+const financeProjectionTimer = setInterval(financeProjection.schedule, 5000);
+financeProjectionTimer.unref();
 let shuttingDown = false;
 const shutdown = (): void => {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(automaticSyncTimer);
   clearInterval(automaticOrderSyncTimer);
+  clearInterval(financeProjectionTimer);
   void jobRunner
     .stop({ drain: true, timeoutMs: 5_000 })
     .catch(() => undefined)

@@ -52,9 +52,6 @@
   align-items: center;
   gap: 8px;
 }
-.finance-editor .MuiDialog-paper {
-  max-width: 600px;
-}
 .finance-table {
   max-width: 100%;
   overflow-x: auto;

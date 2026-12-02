@@ -1,5 +1,6 @@
 import { z } from 'zod';
 export * from './finance.js';
+export * from './finance-v2.js';
 
 export const customerRecoveryFilterSchema = z
   .object({
@@ -508,6 +509,8 @@ export const bulkJobListSchema = z
 
 export const durableJobTypeSchema = z.enum([
   'manual.import',
+  'finance.project',
+  'finance.report',
   'webhook.process',
   'sync.initial',
   'sync.incremental',
