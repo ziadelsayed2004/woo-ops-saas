@@ -58,9 +58,10 @@ binary content type. `GET /entries/:id/attachment` downloads it.
   a movement date index and an index for order allocations. The migration adds finance records
   alongside existing order and inventory records. Store disconnect and operational reset retain the ledger. An operational reset also locks Finance
   in every session for the affected account.
-- Set `WOO_OPS_FINANCE_PIN` in the application's server `.env` and restart the application after a
-  change. The server also accepts the same variable from the hosting environment. A missing or
-  invalid value keeps Finance locked. The real PIN belongs in the server environment.
+- The owner unlock uses the approved default PIN when `WOO_OPS_FINANCE_PIN` is unset or empty.
+  Set that variable in the server `.env` to override the default. A nonempty hosting environment
+  value takes precedence. A nonempty value must contain six digits. Restart the application to
+  load configuration changes and clear existing finance grants.
 - Supporting documents are limited to 2 MiB per entry and 200 MiB per account, and are included
   in private database backups.
 

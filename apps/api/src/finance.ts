@@ -14,10 +14,14 @@ import {
 } from '@woo-ops/contracts';
 import { generateXlsx } from '@woo-ops/exports';
 import type { AccountContext, FinanceRepository } from '@woo-ops/persistence';
+import { verifyPassword } from './auth.js';
 
 type User = { id: string; accountId: string; role: string };
 type ErrorSender = (response: Response, status: number, code: string, message: string) => void;
 const IDLE_MS = 15 * 60_000;
+// The approved default is stored as a salted verifier on the API server.
+const DEFAULT_FINANCE_PIN_VERIFIER =
+  'scrypt$BN7bIM8RRrqH1P3UD0fhfA$7aE8RBbla8YxYpGi6eTf6N7WkSttsuoPVTSZQ-Ty3f5BiI4MQwLmt8kwn--J9aJxrMyQ8hyJKkLtv0vi89ODkA';
 const attachmentTypes: Record<string, { signature: Buffer; extension: string }> = {
   'application/pdf': { signature: Buffer.from('%PDF-'), extension: 'pdf' },
   'image/png': { signature: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), extension: 'png' },
@@ -36,19 +40,27 @@ const moneyFields = new Set([
   'outstanding',
 ]);
 
-export const readFinancePin = (): string | undefined => {
-  const path = new URL('../../../.env', import.meta.url);
+export const readFinancePin = (
+  path = new URL('../../../.env', import.meta.url),
+): ((pin: string) => boolean) | undefined => {
   const value =
-    process.env.WOO_OPS_FINANCE_PIN ??
+    process.env.WOO_OPS_FINANCE_PIN ||
     (existsSync(path) ? parseEnv(readFileSync(path, 'utf8')).WOO_OPS_FINANCE_PIN : undefined);
-  return typeof value === 'string' && /^\d{6}$/u.test(value) ? value : undefined;
+  if (!value) return (pin) => verifyPassword(pin, DEFAULT_FINANCE_PIN_VERIFIER);
+  if (!financePinSchema.shape.pin.safeParse(value).success) return undefined;
+
+  const expected = Buffer.from(value);
+  return (pin) => {
+    const supplied = Buffer.from(pin);
+    return supplied.length === expected.length && timingSafeEqual(expected, supplied);
+  };
 };
 
 export function registerFinanceRoutes(
   app: Express,
   deps: {
     repo: FinanceRepository;
-    pin: string | undefined;
+    verifyPin: ReturnType<typeof readFinancePin>;
     user: (request: Request, response: Response) => User | null;
     context: (user: User, response: Response) => AccountContext;
     binding: (request: Request) => string | undefined;
@@ -59,7 +71,7 @@ export function registerFinanceRoutes(
 ) {
   const grants = new Map<string, { accountId: string; expiresAt: number }>();
   const prefix = '/api/v1/finance';
-  const pin = deps.pin;
+  const verifyPin = deps.verifyPin;
   const sendError = (response: Response, status: number, code: string) =>
     deps.error(response, status, code, 'Finance request could not be completed');
   const guard = (request: Request, response: Response, unlocked = true) => {
@@ -104,14 +116,14 @@ export function registerFinanceRoutes(
     if (principal)
       response.json({
         unlocked: grants.has(principal.key),
-        configured: pin !== undefined,
+        configured: verifyPin !== undefined,
         idleMs: IDLE_MS,
       });
   });
   app.post(prefix + '/unlock', (request, response) => {
     const principal = guard(request, response, false);
     if (!principal) return;
-    if (!pin) {
+    if (!verifyPin) {
       sendError(response, 503, 'FINANCE_PIN_NOT_CONFIGURED');
       return;
     }
@@ -121,11 +133,7 @@ export function registerFinanceRoutes(
       return;
     }
     try {
-      deps.repo.unlock(
-        principal.context,
-        timingSafeEqual(Buffer.from(pin), Buffer.from(body.data.pin)),
-        principal.now,
-      );
+      deps.repo.unlock(principal.context, verifyPin(body.data.pin), principal.now);
       if (!grants.has(principal.key) && grants.size >= 256) {
         const first = grants.keys().next().value;
         if (first) grants.delete(first);

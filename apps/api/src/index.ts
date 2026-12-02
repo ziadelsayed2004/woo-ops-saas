@@ -526,7 +526,7 @@ app.use((request, response, next) => {
 });
 const financeAccess = registerFinanceRoutes(app, {
   repo: new FinanceRepository(store.db),
-  pin: readFinancePin(),
+  verifyPin: readFinancePin(),
   user: authenticatedUser,
   context: operationContext,
   binding: (request) => auth.sessionBinding(request),
