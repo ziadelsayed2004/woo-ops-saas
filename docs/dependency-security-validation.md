@@ -58,3 +58,21 @@ security checks; it adds no database migration or change to synchronization beha
 - [Minimatch advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249)
 - [Brace-expansion advisory](https://github.com/advisories/GHSA-q2hr-2g5m-vwhr)
 - [Zod collection limits advisory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
+
+## 2026-12-02 advisory update
+
+| Package     | Previous | Fixed floor | Lockfile |
+| ----------- | -------- | ----------- | -------- |
+| `minimatch` | 11.0.4   | 11.0.8      | 11.0.10  |
+| `glob`      | 14.0.3   | 14.0.6      | 14.0.7   |
+
+The full and production-only npm audits both reported zero known vulnerabilities after
+a clean install with Node 22.18.0 and npm 10.9.3. The dependency tree resolves a single
+patched version of both packages through ExcelJS. The ZIP and streaming XLSX regression
+test passed, including Arabic filenames and leading zeros in phone numbers. This
+release requires a normal rebuild from the updated lockfile.
+
+- [CVE-2026-140006](https://github.com/advisories/GHSA-c859-jr93-m5j4)
+- [CVE-2026-140007](https://github.com/advisories/GHSA-hqmv-qgp3-jx75)
+- [CVE-2026-140008](https://github.com/advisories/GHSA-cf2h-pxjq-68xw)
+- [CVE-2026-137196](https://github.com/advisories/GHSA-qxr8-q827-836c)
