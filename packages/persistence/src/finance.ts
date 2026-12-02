@@ -135,21 +135,36 @@ const pageResult = <T extends { date: string; id: string }>(items: T[], limit: n
   };
 };
 const field = (row: Row, key: string) => String(row[key] ?? '');
-const order = (row: Row): FinanceOrder => ({
-  id: field(row, 'id'),
-  orderNumber: field(row, 'order_number'),
-  source: row.origin === 'manual' ? 'manual' : 'woo',
-  status: field(row, 'status'),
-  date: field(row, 'date'),
-  currency: field(row, 'currency'),
-  total: field(row, 'grand_total_minor'),
-  refund: field(row, 'refund_minor'),
-  shipping: field(row, 'shipping_collected_minor'),
-  tax: field(row, 'tax_minor'),
-  discount: field(row, 'discount_minor'),
-  collected: field(row, 'collected'),
-  outstanding: field(row, 'outstanding'),
-});
+const order = (row: Row): FinanceOrder => {
+  const collected = field(row, 'collected');
+  const outstanding = field(row, 'outstanding');
+  const refund = BigInt(field(row, 'refund_minor') || '0');
+  const refundAmount = refund < 0n ? -refund : refund;
+  const fullyRefunded =
+    refundAmount > 0n && refundAmount >= BigInt(field(row, 'grand_total_minor'));
+  return {
+    id: field(row, 'id'),
+    orderNumber: field(row, 'order_number'),
+    source: row.origin === 'manual' ? 'manual' : 'woo',
+    status: field(row, 'status'),
+    date: field(row, 'date'),
+    currency: field(row, 'currency'),
+    total: field(row, 'grand_total_minor'),
+    refund: field(row, 'refund_minor'),
+    shipping: field(row, 'shipping_collected_minor'),
+    tax: field(row, 'tax_minor'),
+    discount: field(row, 'discount_minor'),
+    collected,
+    outstanding,
+    collectionState: fullyRefunded
+      ? 'refunded'
+      : outstanding === '0'
+        ? 'settled'
+        : collected === '0'
+          ? 'open'
+          : 'partial',
+  };
+};
 
 export class FinanceRepository {
   constructor(private readonly db: SqliteDatabase) {}

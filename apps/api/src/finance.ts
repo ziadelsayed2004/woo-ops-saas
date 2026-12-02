@@ -315,6 +315,7 @@ export function registerFinanceRoutes(
                   ['shipping', 'الشحن'],
                   ['discount', 'الخصم'],
                   ['refund', 'المرتجع'],
+                  ['collectionState', 'حالة التحصيل'],
                   ['collected', 'المخصّص للتحصيل'],
                   ['outstanding', 'المتبقي'],
                 ]
@@ -337,9 +338,17 @@ export function registerFinanceRoutes(
             label: label!,
             type: moneyFields.has(key!) ? ('number' as const) : ('text' as const),
           }));
+          const collectionLabels = {
+            open: 'مفتوح',
+            partial: 'تحصيل جزئي',
+            settled: 'تمت التسوية',
+            refunded: 'مسترد بالكامل',
+          };
           const spreadsheetRows = rows.map((row) =>
             Object.fromEntries(
               Object.entries(row).map(([key, value]) => {
+                if (key === 'collectionState' && 'collectionState' in row)
+                  return [key, collectionLabels[row.collectionState]];
                 const amount = Number(value);
                 return [
                   key,

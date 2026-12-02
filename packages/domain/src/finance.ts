@@ -48,6 +48,7 @@ export type FinanceEntry = {
   lines: FinanceLine[];
   reversedAt?: string;
 };
+export type FinanceCollectionState = 'open' | 'partial' | 'settled' | 'refunded';
 export type FinanceOrder = {
   id: string;
   orderNumber: string;
@@ -62,6 +63,7 @@ export type FinanceOrder = {
   discount: string;
   collected: string;
   outstanding: string;
+  collectionState: FinanceCollectionState;
 };
 export type FinanceSummary = {
   currency: string;

@@ -145,6 +145,7 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
   assert.equal((await call('summary', undefined, secondary)).status, 403);
   assert.deepEqual((await data('orders')).rows.map((row) => row.id).sort(), ['manual-a', 'woo-a']);
   assert.equal((await data('summary'))[0].balance, '0');
+  assert.ok((await data('orders')).rows.every((row) => row.collectionState === 'open'));
   await ok('accounts', { name: 'Bank', kind: 'bank', currency: 'EGP' });
   await ok('accounts', { name: 'Cash', kind: 'cash', currency: 'EGP' });
   await ok('employees', { name: 'Operator', externalRef: 'E1' });
