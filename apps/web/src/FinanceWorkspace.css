@@ -1,0 +1,65 @@
+.finance-workspace,
+.finance-lock,
+.finance-dialog.MuiDialogContent-root {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.finance-lock {
+  max-width: 480px;
+  margin: 32px auto;
+  padding: 24px;
+}
+.finance-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+}
+.finance-toolbar h1 {
+  margin-inline-end: auto;
+}
+.finance-panel {
+  padding: 16px;
+}
+.finance-fields,
+.finance-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 12px;
+}
+.finance-metric {
+  padding: 12px;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.finance-metric .MuiButton-root {
+  justify-content: flex-start;
+  text-align: start;
+  padding-inline: 0;
+}
+.finance-dialog.MuiDialogContent-root {
+  padding-block-start: 12px;
+}
+.finance-editor .MuiDialog-paper {
+  max-width: 600px;
+}
+.finance-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.finance-table .MuiTable-root {
+  min-width: 620px;
+}
+.finance-table .MuiTableCell-root {
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .finance-lock {
+    margin: 12px auto;
+    padding: 16px;
+  }
+}

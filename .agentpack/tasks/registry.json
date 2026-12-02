@@ -3571,7 +3571,7 @@
       "parallelGroup": "finance-workspace",
       "dependencies": [],
       "references": ["AGENTS.md","docs/finance-workspace-plan.md",".agentpack/architecture/ARCHITECTURE.md",".agentpack/architecture/TESTING.md"],
-      "scope": ["Review the proposed scope, per-user PIN and collection rules with the product owner"],
+      "scope": ["Review the proposed scope, server-configured PIN and collection rules with the product owner"],
       "acceptance": ["The product owner explicitly records approval or amendments before any finance implementation starts"],
       "validation": ["node .agentpack/scripts/agentpack.mjs validate"]
     }
@@ -3586,7 +3586,7 @@
       "parallelGroup": "finance-workspace",
       "dependencies": ["T0961"],
       "references": ["AGENTS.md","docs/finance-workspace-plan.md",".agentpack/architecture/ARCHITECTURE.md",".agentpack/architecture/TESTING.md"],
-      "scope": ["Add a visible locked sidebar entry and owner PIN setup with password reauthentication","Enforce the user-bound finance unlock and scoped permissions on the server"],
+      "scope": ["Add a visible locked sidebar entry and configure a six-digit PIN through server environment only","Enforce a session-bound finance unlock and owner access on the server"],
       "acceptance": ["Current owner has no bypass; wrong attempts are throttled and idle, logout, reset or revocation closes access","Permission tests cover finance routes, exports and tenant isolation"],
       "validation": ["npm run typecheck","npm run test:security","npm run test:tenant-isolation"]
     }
@@ -3646,7 +3646,7 @@
       "parallelGroup": "finance-workspace",
       "dependencies": ["T0963"],
       "references": ["AGENTS.md","docs/finance-workspace-plan.md",".agentpack/architecture/ARCHITECTURE.md",".agentpack/architecture/TESTING.md"],
-      "scope": ["Store scoped employees, flexible earnings and deduction items, pay periods and payout records","Require separate payroll grants and link approved payouts to ledger transactions"],
+      "scope": ["Store scoped employees, flexible earnings and deduction items, pay periods and payout records","Require the owner finance grant for payroll and link approved payouts to ledger transactions"],
       "acceptance": ["Payroll details stay private; reversing an approved payout preserves audit and history"],
       "validation": ["npm run test:integration","npm run test:security","npm run test:tenant-isolation"]
     }

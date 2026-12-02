@@ -44,7 +44,7 @@ const otherContext = {
 };
 
 test('cost rules are effective-dated and analytics facts rebuild deterministically', () => {
-  assert.equal(schemaVersion, 28);
+  assert.equal(schemaVersion, 29);
   store.createCostRule(context, {
     scope: 'product',
     key: 'p1',

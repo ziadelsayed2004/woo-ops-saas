@@ -1,5 +1,14 @@
 import './App.css';
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Alert,
   Autocomplete,
@@ -65,6 +74,10 @@ import {
   egyptianGovernorate,
   egyptianGovernorateName,
 } from '@woo-ops/domain';
+
+const FinanceWorkspace = lazy(() =>
+  import('./FinanceWorkspace').then(({ FinanceWorkspace }) => ({ default: FinanceWorkspace })),
+);
 
 type Locale = 'ar' | 'en';
 type Direction = 'rtl' | 'ltr';
@@ -3869,7 +3882,14 @@ function ExportsWorkspace({
 }
 
 type AppView =
-  'orders' | 'catalog' | 'manual' | 'manual-create' | 'analytics' | 'exports' | AdminSection;
+  | 'orders'
+  | 'catalog'
+  | 'manual'
+  | 'manual-create'
+  | 'analytics'
+  | 'exports'
+  | 'finance'
+  | AdminSection;
 type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated';
 
 const viewFromPath = (path: string): AppView => {
@@ -3880,6 +3900,7 @@ const viewFromPath = (path: string): AppView => {
     'catalog',
     'manual',
     'manual-create',
+    'finance',
     'analytics',
     'exports',
     'overview',
@@ -4816,7 +4837,10 @@ export function App({
     { view: 'members', label: adminLabel('members', locale) },
     { view: 'operations', label: adminLabel('operations', locale) },
     ...(authUser.role === 'owner'
-      ? [{ view: 'users' as const, label: tr(locale, 'userManagement.title') }]
+      ? [
+          { view: 'finance' as const, label: tr(locale, 'finance.title') },
+          { view: 'users' as const, label: tr(locale, 'userManagement.title') },
+        ]
       : []),
   ];
   const viewPermission = (candidate: AppView): AdminPermission | null =>
@@ -4834,9 +4858,10 @@ export function App({
       members: 'customers:read',
       operations: 'operations:read',
       users: null,
+      finance: null,
     })[candidate] as AdminPermission | null;
   const canView = (candidate: AppView) =>
-    candidate === 'users'
+    candidate === 'users' || candidate === 'finance'
       ? authUser.role === 'owner'
       : candidate === 'exports'
         ? hasAdminPermission(authUser, 'exports:read') ||
@@ -4946,6 +4971,10 @@ export function App({
               authUser.role !== 'viewer' && hasAdminPermission(authUser, 'documents:write')
             }
           />
+        ) : view === 'finance' ? (
+          <Suspense fallback={<LinearProgress aria-label={t.loading} />}>
+            <FinanceWorkspace locale={locale} onOpenOrder={openCustomerOrder} />
+          </Suspense>
         ) : view === 'analytics' ? (
           <AnalyticsWorkspace
             locale={locale}
