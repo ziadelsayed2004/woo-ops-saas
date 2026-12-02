@@ -75,3 +75,14 @@ movement. Posted entries are corrected through an inverse movement with an audit
 
 Branch `feat/finance-workspace`. Review settlement calculations, PIN setup and currency-period
 reporting before deploying the branch.
+
+## 2026-12-02 dependency update
+
+The branch includes main commit `a7ca774`. Its dependency manifest and lockfile match main,
+with `minimatch` 11.0.10 and `glob` 14.0.7. The full npm audit reported zero known
+vulnerabilities after a clean install.
+
+- The finance API and Excel compatibility tests passed with the updated dependency tree.
+- The Chromium test passed, including the owner PIN gate and 390 px viewport.
+- The startup configuration reader loaded a valid PIN from the ignored `.env` with the
+  process environment variable unset.
