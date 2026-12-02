@@ -222,7 +222,7 @@ export class FinanceRepository {
       );
   }
 
-  unlock(context: Owner, match: boolean, now: number): void {
+  unlock(context: Owner, verify: () => boolean, now: number): void {
     this.owner(context);
     const failure = this.db.transaction(() => {
       const current = this.db
@@ -232,7 +232,7 @@ export class FinanceRepository {
         .get(context.accountId, context.actorId);
       const lockedUntil = Number(current?.locked_until ?? 0);
       if (lockedUntil > now) return 'FINANCE_PIN_THROTTLED';
-      if (match) {
+      if (verify()) {
         this.db
           .prepare('DELETE FROM finance_pin_attempts WHERE account_id=? AND user_id=?')
           .run(context.accountId, context.actorId);

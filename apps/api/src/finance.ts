@@ -133,7 +133,7 @@ export function registerFinanceRoutes(
       return;
     }
     try {
-      deps.repo.unlock(principal.context, verifyPin(body.data.pin), principal.now);
+      deps.repo.unlock(principal.context, () => verifyPin(body.data.pin), principal.now);
       if (!grants.has(principal.key) && grants.size >= 256) {
         const first = grants.keys().next().value;
         if (first) grants.delete(first);

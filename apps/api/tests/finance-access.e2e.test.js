@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { FinanceRepository, SqliteStore } from '@woo-ops/persistence';
+import { AuthService } from '../dist/auth.js';
 import { readFinancePin, registerFinanceRoutes } from '../dist/finance.js';
 
 test('finance uses the default only when no nonempty PIN override is configured', (t) => {
@@ -39,6 +41,25 @@ test('finance uses the default only when no nonempty PIN override is configured'
   assert.equal(readFinancePin(path), undefined);
 });
 
+test('a throttled owner is blocked before the PIN verifier runs', (t) => {
+  const store = new SqliteStore(':memory:');
+  t.after(() => store.db.close());
+  const auth = new AuthService(store.db);
+  const owner = auth.register('pin-throttle@example.test', 'synthetic fixture password', 'Test');
+  const context = { accountId: owner.accountId, actorId: owner.id, correlationId: 'pin-throttle' };
+  const repo = new FinanceRepository(store.db);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    assert.throws(
+      () => repo.unlock(context, () => false, attempt),
+      attempt < 4 ? /FINANCE_PIN_INVALID/ : /FINANCE_PIN_THROTTLED/,
+    );
+  }
+  assert.throws(
+    () => repo.unlock(context, () => assert.fail('Verifier ran during cooldown'), 5),
+    /FINANCE_PIN_THROTTLED/,
+  );
+});
+
 test('only finance activity extends the owner unlock and idle expiry forces a new PIN', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 0 });
   const routes = new Map();
@@ -58,8 +79,8 @@ test('only finance activity extends the owner unlock and idle expiry forces a ne
     binding: () => 'session',
     csrf: () => true,
     repo: {
-      unlock(_context, matched) {
-        assert.equal(matched, true);
+      unlock(_context, verify) {
+        assert.equal(verify(), true);
       },
       accounts: () => [],
       employees: () => [],
