@@ -5,8 +5,24 @@
     "trialHint": "Take a look around with sample data.",
     "startTrial": "Try for free",
     "backToPin": "Back to PIN",
-    "demoNotice": "Free preview · Sample data. Choose a plan to record transactions or download reports.",
-    "downloadReport": "Download report",
+    "demoNotice": "Free preview with masked sample figures. Choose a plan to work with your store’s data.",
+    "overviewTitle": "Explore Finance",
+    "overviewDescription": "Track balances, sales, settlements and payroll from one workspace.",
+    "includedTitle": "Included in every plan",
+    "features": {
+      "sales": "WooCommerce and manual sales with a balance breakdown",
+      "cash": "Income, expenses, transfers and payment gateway collections",
+      "settlements": "Order reconciliation, settlements and refunds",
+      "payroll": "Payroll with earnings and deductions",
+      "exports": "Downloadable Excel reports"
+    },
+    "sample": {
+      "cash": "Store cash",
+      "bank": "Operating bank account",
+      "employee": "Sample employee",
+      "expense": "Shipping and packaging",
+      "income": "Other income"
+    },
     "viewPlans": "View plans",
     "plansTitle": "Finance plans",
     "plansHint": "Choose a plan to use Finance with your store. Orders and payment are arranged through WhatsApp.",

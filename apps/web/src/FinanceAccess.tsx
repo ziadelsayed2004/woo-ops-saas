@@ -13,6 +13,7 @@ import {
   Typography,
 } from '@mui/material';
 import LockOutlined from '@mui/icons-material/LockOutlined';
+import CheckCircleOutline from '@mui/icons-material/CheckCircleOutline';
 import WhatsApp from '@mui/icons-material/WhatsApp';
 import { getFinanceAccessCopy, translate, type AppLocale } from './i18n';
 
@@ -136,115 +137,90 @@ export function FinancePin({
   );
 }
 
-export function FinanceTrial({ locale, onClose }: { locale: AppLocale; onClose: () => void }) {
+export function FinancePlansDialog({
+  locale,
+  open,
+  onClose,
+}: {
+  locale: AppLocale;
+  open: boolean;
+  onClose: () => void;
+}) {
   const copy = getFinanceAccessCopy(locale);
-  const [plansOpen, setPlansOpen] = useState(false);
-  const openPlans = () => setPlansOpen(true);
   return (
-    <section className="finance-workspace" aria-labelledby="trial-finance-title">
-      <Box className="finance-toolbar finance-heading">
-        <Typography id="trial-finance-title" variant="h4" component="h1">
-          {translate(locale, 'finance.title')}
+    <Dialog
+      open={open}
+      onClose={onClose}
+      fullWidth
+      aria-labelledby="finance-plans-title"
+      aria-describedby="finance-plans-description"
+      slotProps={{
+        paper: { dir: locale === 'ar' ? 'rtl' : 'ltr', className: 'finance-plans' },
+        backdrop: { className: 'finance-plans__backdrop' },
+      }}
+    >
+      <DialogTitle id="finance-plans-title">{copy.plansTitle}</DialogTitle>
+      <DialogContent className="finance-plans__content">
+        <Typography color="text.secondary" id="finance-plans-description">
+          {copy.plansHint}
         </Typography>
-        <Button variant="outlined" onClick={onClose}>
-          {copy.backToPin}
-        </Button>
-      </Box>
-      <Alert severity="info">{copy.demoNotice}</Alert>
-      <Box className="finance-trial__metrics">
-        {(
-          [
-            ['balance', '17,320.00'],
-            ['wooSales', '15,600.00'],
-            ['manualSales', '4,200.00'],
-            ['expenses', '2,480.00'],
-          ] as const
-        ).map(([key, amount]) => (
-          <Paper className="finance-surface finance-trial__card" variant="outlined" key={key}>
-            <Typography color="text.secondary">{translate(locale, `finance.${key}`)}</Typography>
-            <strong className="finance-sales-balance__total">
-              <bdi dir="ltr">{amount} EGP</bdi>
-            </strong>
-          </Paper>
-        ))}
-      </Box>
-      <Paper component="section" className="finance-surface finance-trial__card" variant="outlined">
-        <Typography variant="h6" component="h2">
-          {translate(locale, 'finance.quickActions')}
-        </Typography>
-        <Box className="finance-trial__actions">
-          <Button variant="outlined" onClick={openPlans}>
-            {translate(locale, 'finance.recordIncome')}
-          </Button>
-          <Button variant="outlined" onClick={openPlans}>
-            {translate(locale, 'finance.recordExpense')}
-          </Button>
-          <Button variant="outlined" onClick={openPlans}>
-            {translate(locale, 'finance.gatewayRecord')}
-          </Button>
-          <Button variant="outlined" onClick={openPlans}>
-            {copy.downloadReport}
-          </Button>
-          <Button variant="contained" onClick={openPlans}>
-            {copy.viewPlans}
-          </Button>
-        </Box>
-      </Paper>
-      <Dialog
-        open={plansOpen}
-        onClose={() => setPlansOpen(false)}
-        fullWidth
-        aria-labelledby="finance-plans-title"
-        slotProps={{ paper: { dir: locale === 'ar' ? 'rtl' : 'ltr', className: 'finance-plans' } }}
-      >
-        <DialogTitle id="finance-plans-title">{copy.plansTitle}</DialogTitle>
-        <DialogContent className="finance-plans__content">
-          <Typography color="text.secondary">{copy.plansHint}</Typography>
-          <Box className="finance-plans__grid">
-            {plans.map(({ id, dollars }) => {
-              const offer = copy.plans[id];
-              const price = priceFormat.format(dollars);
-              const message = translate(locale, 'financeAccess.checkoutMessage', {
-                plan: offer.title,
-                price,
-              });
-              return (
-                <Paper
-                  component="article"
-                  className="finance-plans__plan"
-                  variant="outlined"
-                  key={id}
+        <Box className="finance-plans__grid">
+          {plans.map(({ id, dollars }) => {
+            const offer = copy.plans[id];
+            const price = priceFormat.format(dollars);
+            const message = translate(locale, 'financeAccess.checkoutMessage', {
+              plan: offer.title,
+              price,
+            });
+            return (
+              <Paper
+                component="article"
+                className="finance-plans__plan"
+                variant="outlined"
+                key={id}
+              >
+                <Typography variant="subtitle1" component="h3">
+                  {offer.title}
+                </Typography>
+                <strong className="finance-plans__price">
+                  <bdi dir="ltr">{price}</bdi>
+                </strong>
+                <Typography variant="body2" color="text.secondary">
+                  {offer.term}
+                </Typography>
+                <Button
+                  variant="contained"
+                  startIcon={<WhatsApp />}
+                  href={'https://wa.me/' + checkoutNumber + '?text=' + encodeURIComponent(message)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={translate(locale, 'financeAccess.checkoutLabel', {
+                    plan: offer.title,
+                  })}
                 >
-                  <Typography variant="h6" component="h3">
-                    {offer.title}
-                  </Typography>
-                  <strong className="finance-plans__price">
-                    <bdi dir="ltr">{price}</bdi>
-                  </strong>
-                  <Typography variant="body2" color="text.secondary">
-                    {offer.term}
-                  </Typography>
-                  <Button
-                    variant="contained"
-                    startIcon={<WhatsApp />}
-                    href={`https://wa.me/${checkoutNumber}?text=${encodeURIComponent(message)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={translate(locale, 'financeAccess.checkoutLabel', {
-                      plan: offer.title,
-                    })}
-                  >
-                    {copy.checkout}
-                  </Button>
-                </Paper>
-              );
-            })}
-          </Box>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setPlansOpen(false)}>{translate(locale, 'finance.close')}</Button>
-        </DialogActions>
-      </Dialog>
-    </section>
+                  {copy.checkout}
+                </Button>
+              </Paper>
+            );
+          })}
+        </Box>
+        <Box className="finance-plans__included">
+          <Typography variant="subtitle1" component="h3">
+            {copy.includedTitle}
+          </Typography>
+          <ul>
+            {Object.values(copy.features).map((feature) => (
+              <li key={feature}>
+                <CheckCircleOutline fontSize="small" aria-hidden="true" />
+                <span>{feature}</span>
+              </li>
+            ))}
+          </ul>
+        </Box>
+      </DialogContent>
+      <DialogActions className="finance-plans__actions">
+        <Button onClick={onClose}>{translate(locale, 'finance.close')}</Button>
+      </DialogActions>
+    </Dialog>
   );
 }

@@ -360,55 +360,120 @@ test('finance overview traces category totals and filters order reports in both 
   await expect(cancelled.getByText('غير مؤهل للتحصيل')).toBeVisible();
 });
 
-test('finance trial keeps every action in the preview and opens the three WhatsApp plans', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 360, height: 780 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.route('**/api/v1/auth/session', (route) =>
-    route.fulfill({
-      json: {
-        user: { id: 'owner', accountId: 'shop', email: 'owner@example.test', role: 'owner' },
-      },
-    }),
+for (const viewport of [
+  { width: 360, height: 780, motion: 'reduce' },
+  { width: 1440, height: 900, motion: 'no-preference' },
+] as const) {
+  test(
+    'finance preview shares the workspace and gates real actions at ' + viewport.width + 'px',
+    async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ reducedMotion: viewport.motion });
+      await page.route('**/api/v1/auth/session', (route) =>
+        route.fulfill({
+          json: {
+            user: { id: 'owner', accountId: 'shop', email: 'owner@example.test', role: 'owner' },
+          },
+        }),
+      );
+      const financeRequests: string[] = [];
+      await page.route('**/api/v1/finance/**', (route) => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        financeRequests.push(request.method() + ' ' + path);
+        return path.endsWith('/status')
+          ? route.fulfill({ json: { unlocked: false, configured: true, idleMs: 900000 } })
+          : route.fulfill({ status: 403 });
+      });
+      await page.goto('/finance');
+      await page.getByRole('button', { name: 'جرّب مجانًا' }).click();
+      const workspace = page.getByTestId('finance-workspace');
+      await expect(workspace.getByText(/تجربة مجانية بأرقام تجريبية مموّهة/)).toBeVisible();
+      await expect(
+        workspace.getByTestId('finance-balances').locator('.finance-amount').first(),
+      ).toHaveCSS('filter', 'blur(5px)');
+      for (const tab of ['الملخص', 'الحركات', 'مبيعات الطلبات', 'التسويات', 'المرتبات']) {
+        await expect(workspace.getByRole('tab', { name: tab })).toBeVisible();
+      }
+
+      const plans = page.getByRole('dialog', { name: 'باقات المالية' });
+      const closePlans = async () => {
+        await expect(plans).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(plans).toBeHidden();
+      };
+      await workspace.getByRole('button', { name: 'تسجيل مصروف' }).click();
+      await expect(plans).toBeVisible();
+      await expect(page.locator('.finance-plans__backdrop')).toHaveCSS(
+        'backdrop-filter',
+        'blur(6px)',
+      );
+      await expect(plans.getByRole('heading', { name: 'المزايا في كل الباقات' })).toBeVisible();
+      await expect(plans.getByRole('listitem')).toHaveCount(5);
+      for (const [plan, price] of [
+        ['شهري', '$30'],
+        ['سنوي', '$300'],
+        ['مدى الحياة', '$1,200'],
+      ] as const) {
+        const card = plans
+          .getByRole('article')
+          .filter({ has: page.getByRole('heading', { name: plan, exact: true }) });
+        await expect(card.getByText(price, { exact: true })).toBeVisible();
+        const link = card.getByRole('link');
+        const destination = new URL((await link.getAttribute('href'))!);
+        expect(destination.origin + destination.pathname).toBe('https://wa.me/201043355777');
+        expect(destination.searchParams.get('text')).toContain(price);
+        expect(destination.searchParams.get('text')).toContain(plan);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        viewport.width,
+      );
+      await closePlans();
+
+      await workspace.getByRole('button', { name: 'تسجيل تحصيل بوابة الدفع' }).click();
+      await closePlans();
+      await workspace.getByRole('button', { name: 'تطبيق', exact: true }).click();
+      await closePlans();
+      await workspace.getByRole('tab', { name: 'الحركات' }).click();
+      await expect(workspace.getByText('DEMO-EXP-04')).toBeVisible();
+      await workspace.getByRole('button', { name: 'تنزيل Excel' }).click();
+      await closePlans();
+      await workspace.getByRole('button', { name: 'التفاصيل', exact: true }).first().click();
+      await closePlans();
+      await workspace.getByRole('tab', { name: 'مبيعات الطلبات' }).click();
+      await workspace.getByRole('button', { name: 'DEMO-1046' }).click();
+      await closePlans();
+      await workspace.getByRole('tab', { name: 'التسويات' }).click();
+      await expect(workspace.getByText('DEMO-SET-12')).toBeVisible();
+      await workspace.getByRole('button', { name: /تسوية جديدة/ }).click();
+      await closePlans();
+      await workspace.getByRole('tab', { name: 'المرتبات' }).click();
+      await expect(workspace.getByText('DEMO-PAY-09')).toBeVisible();
+      await workspace.getByRole('button', { name: 'إضافة موظف' }).click();
+      await closePlans();
+      await workspace.getByRole('button', { name: 'الرجوع لإدخال الـPIN' }).click();
+      await expect(page.locator('#finance-pin')).toBeVisible();
+
+      await page.route('**/api/v1/analytics/**', (route) => route.fulfill({ status: 503 }));
+      await page.goto('/overview');
+      const banner = page.getByRole('region', { name: 'جرّب قسم المالية' });
+      await expect(banner).toBeVisible();
+      if (viewport.motion === 'no-preference') {
+        const nav = page.getByTestId('navigation-finance');
+        await expect(nav).toHaveCSS('animation-name', 'finance-navigation-pop');
+        await nav.hover();
+        await expect(nav.locator('.workspace-shell__finance-sparkles')).toHaveCSS(
+          'animation-name',
+          'finance-navigation-sparkle',
+        );
+      }
+      await banner.getByRole('button', { name: 'جرّب مجانًا' }).click();
+      await expect(page).toHaveURL(/\/finance\?preview=1$/);
+      await expect(workspace.getByTestId('finance-tabs')).toBeVisible();
+      await workspace.getByRole('button', { name: 'الرجوع لإدخال الـPIN' }).click();
+      await expect(page).toHaveURL(/\/finance$/);
+      await expect(page.locator('#finance-pin')).toBeVisible();
+      expect([...new Set(financeRequests)]).toEqual(['GET /api/v1/finance/status']);
+    },
   );
-  const financeRequests: string[] = [];
-  await page.route('**/api/v1/finance/**', (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    financeRequests.push(request.method() + ' ' + path);
-    return path.endsWith('/status')
-      ? route.fulfill({ json: { unlocked: false, configured: true, idleMs: 900000 } })
-      : route.fulfill({ status: 403 });
-  });
-  await page.goto('/finance');
-  await page.getByRole('button', { name: 'جرّب مجانًا' }).click();
-  await expect(page.getByText(/تجربة مجانية ببيانات تجريبية/)).toBeVisible();
-  await page.getByRole('button', { name: 'تسجيل مصروف' }).click();
-  const plans = page.getByRole('dialog', { name: 'باقات المالية' });
-  await expect(plans).toBeVisible();
-  for (const [plan, price] of [
-    ['شهري', '$30'],
-    ['سنوي', '$300'],
-    ['مدى الحياة', '$1,200'],
-  ]) {
-    const card = plans
-      .getByRole('article')
-      .filter({ has: page.getByRole('heading', { name: plan, exact: true }) });
-    await expect(card.getByText(price!, { exact: true })).toBeVisible();
-    const link = card.getByRole('link');
-    const destination = new URL((await link.getAttribute('href'))!);
-    expect(destination.origin + destination.pathname).toBe('https://wa.me/201043355777');
-    expect(destination.searchParams.get('text')).toContain(price);
-    expect(destination.searchParams.get('text')).toContain(plan);
-  }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
-  await page.keyboard.press('Escape');
-  await expect(plans).toBeHidden();
-  await page.getByRole('button', { name: 'تنزيل التقرير' }).click();
-  await expect(plans).toBeVisible();
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'الرجوع لإدخال الـPIN' }).click();
-  await expect(page.locator('#finance-pin')).toBeVisible();
-  expect([...new Set(financeRequests)]).toEqual(['GET /api/v1/finance/status']);
-});
+}

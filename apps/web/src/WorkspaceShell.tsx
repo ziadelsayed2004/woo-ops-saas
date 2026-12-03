@@ -28,6 +28,7 @@ import HubOutlined from '@mui/icons-material/HubOutlined';
 import LanguageOutlined from '@mui/icons-material/LanguageOutlined';
 import LogoutOutlined from '@mui/icons-material/LogoutOutlined';
 import LockOutlined from '@mui/icons-material/LockOutlined';
+import AutoAwesome from '@mui/icons-material/AutoAwesome';
 import ManageAccountsOutlined from '@mui/icons-material/ManageAccountsOutlined';
 import MapOutlined from '@mui/icons-material/MapOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
@@ -150,6 +151,12 @@ export function WorkspaceShell({
                           <ListItemText
                             primary={item.label}
                             className="workspace-shell__item-text"
+                          />
+                        )}
+                        {item.id === 'finance' && (
+                          <AutoAwesome
+                            className="workspace-shell__finance-sparkles"
+                            aria-hidden="true"
                           />
                         )}
                       </ListItemButton>
