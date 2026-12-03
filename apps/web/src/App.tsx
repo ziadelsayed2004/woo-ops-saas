@@ -4983,6 +4983,7 @@ export function App({
         locale={locale}
         userEmail={authUser.email}
         active={view === 'manual' || view === 'manual-create' ? 'orders' : view}
+        view={view}
         navigation={navigation
           .filter((item) => canView(item.view))
           .map((item) => ({

@@ -2,7 +2,12 @@
   --shell-toolbar: 64px;
   --shell-sidebar: 246px;
   --shell-compact: 72px;
-  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  block-size: 100vh;
+  block-size: 100dvh;
+  contain: paint;
+  overflow: hidden;
 }
 
 .workspace-shell__navigation {
@@ -14,8 +19,7 @@
 }
 
 .workspace-shell__brand,
-.workspace-shell__toolbar,
-.workspace-shell__toolbar-height {
+.workspace-shell__toolbar {
   min-height: var(--shell-toolbar) !important;
 }
 
@@ -28,12 +32,30 @@
   justify-content: center;
 }
 
+/* The page and the navigation list scroll independently within the viewport. */
+.workspace-shell__main,
 .workspace-shell__navigation-scroll {
-  min-height: 0;
-  overflow: auto;
+  min-block-size: 0;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--primary) 72%, var(--surface-raised)) transparent;
+}
+
+@media (forced-colors: active) {
+  .workspace-shell__main,
+  .workspace-shell__navigation-scroll {
+    scrollbar-color: auto;
+  }
+}
+
+.workspace-shell__navigation-scroll {
   flex: 1;
   padding: 8px;
-  overscroll-behavior: contain;
+}
+
+.workspace-shell__navigation > :not(.workspace-shell__navigation-scroll) {
+  flex-shrink: 0;
 }
 
 .workspace-shell__group + .workspace-shell__group {
@@ -190,7 +212,6 @@
 }
 
 .workspace-shell__app-bar.MuiAppBar-root {
-  inset-inline: auto 0;
   width: 100%;
   border-block-end: 1px solid var(--border);
   background: var(--material-sheen), var(--surface-navigation);
@@ -232,7 +253,7 @@
 .workspace-shell__mobile-drawer .MuiDrawer-paper {
   background: var(--material-sheen), var(--ops-surface-dialog);
   box-sizing: border-box;
-  overflow-x: hidden;
+  overflow: hidden;
   backdrop-filter: blur(var(--glass-blur));
 }
 
@@ -247,7 +268,14 @@ html[data-theme='dark']
 }
 
 .workspace-shell__main {
-  min-width: 0;
+  flex: 1;
+  min-inline-size: 0;
+  scrollbar-gutter: stable;
+}
+
+.workspace-shell__main:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .workspace-shell__content {

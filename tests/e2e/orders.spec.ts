@@ -1265,3 +1265,78 @@ test('the RTL order drawer slides from its own edge and reads the timeline on de
   await page.keyboard.press('Escape');
   await expect(drawer).toBeHidden();
 });
+
+for (const { width, height, locale, theme } of [
+  { width: 1280, height: 450, locale: 'ar', theme: 'light' },
+  { width: 1280, height: 450, locale: 'en', theme: 'dark' },
+  { width: 390, height: 440, locale: 'ar', theme: 'dark' },
+]) {
+  test(`workspace scroll stays inside each pane at ${width}px in ${locale} @orders`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript((mode) => localStorage.setItem('codzhub-ops-theme', mode), theme);
+    await mockOrderApi(page);
+    await page.route('**/api/v1/orders/query', (route) =>
+      route.fulfill({
+        json: {
+          items: Array.from({ length: 40 }, (_, index) => ({
+            ...order,
+            id: 'order-' + (index + 1),
+            orderNumber: String(1001 + index),
+          })),
+          nextCursor: null,
+          hasMore: false,
+        },
+      }),
+    );
+    await page.route('**/api/v1/catalog?*', (route) =>
+      route.fulfill({ json: { items: [], nextCursor: null } }),
+    );
+    await page.goto('/');
+    if (locale === 'en') await page.getByRole('button', { name: 'English', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(page.getByTestId('order-row-order-1')).toBeVisible();
+    const main = page.locator('main.workspace-shell__main');
+    const header = page.getByRole('banner');
+    const headerBefore = await header.boundingBox();
+    expect(headerBefore?.y).toBe(0);
+    await expect(main).toHaveCSS('overflow-y', 'auto');
+    await expect(main).toHaveCSS('scrollbar-width', 'thin');
+    const scrollbar = await main.evaluate((node) => getComputedStyle(node).scrollbarColor);
+    expect(scrollbar).not.toBe('auto');
+    await main.hover({ position: { x: 24, y: 100 } });
+    await page.mouse.wheel(0, 520);
+    await expect.poll(() => main.evaluate((node) => node.scrollTop)).toBeGreaterThan(100);
+    const mainScrollTop = await main.evaluate((node) => node.scrollTop);
+    expect(await header.boundingBox()).toEqual(headerBefore);
+
+    const mobile = width < 900;
+    const navigation = page.locator(
+      `.workspace-shell__${mobile ? 'mobile' : 'desktop'}-drawer .workspace-shell__navigation-scroll`,
+    );
+    if (mobile) await page.locator('.workspace-shell__mobile-menu').click();
+    await expect(navigation).toBeVisible();
+    const footer = navigation.locator('..').locator('.workspace-shell__footer');
+    const footerBefore = await footer.boundingBox();
+    expect(footerBefore).not.toBeNull();
+    await expect(navigation).toHaveCSS('scrollbar-color', scrollbar);
+    await navigation.hover();
+    await page.mouse.wheel(0, 500);
+    await expect.poll(() => navigation.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    expect(await footer.boundingBox()).toEqual(footerBefore);
+    expect(await main.evaluate((node) => node.scrollTop)).toBe(mainScrollTop);
+    expect(
+      await page.evaluate(() => {
+        window.scrollTo(0, 10000);
+        return { pageScroll: window.scrollY, pageHeight: document.documentElement.scrollHeight };
+      }),
+    ).toEqual({ pageScroll: 0, pageHeight: height });
+
+    await navigation.getByTestId('navigation-catalog').click();
+    await expect(page).toHaveURL(/\/catalog$/u);
+    await expect.poll(() => main.evaluate((node) => node.scrollTop)).toBe(0);
+  });
+}
