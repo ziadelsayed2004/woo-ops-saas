@@ -10,6 +10,7 @@ import {
   financeEmployeeSchema,
   financeEntrySchema,
   financeFilterSchema,
+  financePaymentGatewaySchema,
   financePinSchema,
 } from '@woo-ops/contracts';
 import { generateXlsx } from '@woo-ops/exports';
@@ -106,7 +107,7 @@ export function registerFinanceRoutes(
             ? 403
             : code.endsWith('_NOT_FOUND')
               ? 404
-              : code.endsWith('_CONFLICT')
+              : code.endsWith('_CONFLICT') || code === 'FINANCE_GATEWAY_LIMIT'
                 ? 409
                 : 400;
     sendError(response, status, code);
@@ -162,6 +163,29 @@ export function registerFinanceRoutes(
         accounts: deps.repo.accounts(principal.context),
         employees: deps.repo.employees(principal.context),
       });
+    } catch (error) {
+      fail(response, error);
+    }
+  });
+  app.get(prefix + '/balances', (request, response) => {
+    const principal = guard(request, response);
+    if (!principal) return;
+    try {
+      response.json({ balances: deps.repo.balances(principal.context) });
+    } catch (error) {
+      fail(response, error);
+    }
+  });
+  app.post(prefix + '/payment-gateway', (request, response) => {
+    const principal = guard(request, response);
+    if (!principal) return;
+    const body = financePaymentGatewaySchema.safeParse(request.body);
+    if (!body.success) {
+      sendError(response, 400, 'FINANCE_INPUT_INVALID');
+      return;
+    }
+    try {
+      response.json({ balances: deps.repo.setPaymentGateway(principal.context, body.data) });
     } catch (error) {
       fail(response, error);
     }

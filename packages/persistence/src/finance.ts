@@ -10,6 +10,7 @@ import type {
   FinanceLine,
   FinanceOrder,
   FinanceOrderMetric,
+  FinanceSalesBalance,
   FinanceSummary,
 } from '@woo-ops/domain';
 import type { AccountContext } from './index.js';
@@ -285,6 +286,87 @@ export class FinanceRepository {
         balance: field(row, 'balance'),
         kind: row.kind as FinanceAccount['kind'],
       }));
+  }
+
+  private salesBalances(accountId: string): FinanceSalesBalance[] {
+    return this.db
+      .prepare(
+        `WITH sales AS (
+          SELECT o.currency,
+            SUM(CASE WHEN o.origin='woo' THEN ${ORDER_NET} ELSE 0 END) AS woo,
+            SUM(CASE WHEN o.origin='manual' THEN ${ORDER_NET} ELSE 0 END) AS manual
+          FROM orders o INDEXED BY finance_orders_date
+          WHERE o.account_id=$accountId AND ${SALES}
+          GROUP BY o.currency
+        ), spending AS (
+          SELECT currency, SUM(CASE WHEN kind='settlement' THEN fee ELSE amount END) AS spent
+          FROM finance_entries
+          WHERE account_id=$accountId AND status='posted'
+            AND (kind IN ('expense','payroll','settlement') OR (kind='adjustment' AND direction='out'))
+          GROUP BY currency
+        ), gateway AS (
+          SELECT currency, amount FROM finance_gateway_collections WHERE account_id=$accountId
+        ), currencies AS (
+          SELECT currency FROM sales
+          UNION SELECT currency FROM spending
+          UNION SELECT currency FROM gateway
+          UNION SELECT currency FROM finance_accounts WHERE account_id=$accountId
+        )
+        SELECT c.currency, CAST(COALESCE(s.woo,0) AS TEXT) AS wooSales,
+          CAST(COALESCE(s.manual,0) AS TEXT) AS manualSales,
+          CAST(COALESCE(e.spent,0) AS TEXT) AS spent,
+          CAST(COALESCE(s.woo,0)+COALESCE(s.manual,0)-COALESCE(e.spent,0) AS TEXT) AS balance,
+          CAST(MIN(COALESCE(g.amount,0),COALESCE(s.woo,0)) AS TEXT) AS gatewayCollected,
+          CAST(COALESCE(g.amount,0) AS TEXT) AS gatewayRecorded
+        FROM currencies c
+        LEFT JOIN sales s USING (currency)
+        LEFT JOIN spending e USING (currency)
+        LEFT JOIN gateway g USING (currency)
+        ORDER BY c.currency`,
+      )
+      .all({ accountId })
+      .map((row) => ({
+        currency: field(row, 'currency'),
+        wooSales: field(row, 'wooSales'),
+        manualSales: field(row, 'manualSales'),
+        spent: field(row, 'spent'),
+        balance: field(row, 'balance'),
+        gatewayCollected: field(row, 'gatewayCollected'),
+        gatewayRecorded: field(row, 'gatewayRecorded'),
+      }));
+  }
+
+  balances(context: Owner): FinanceSalesBalance[] {
+    this.owner(context);
+    return this.salesBalances(context.accountId);
+  }
+
+  setPaymentGateway(
+    context: Owner,
+    input: { currency: string; amount: string },
+  ): FinanceSalesBalance[] {
+    this.owner(context);
+    const { currency } = input;
+    if (!/^[A-Z]{3}$/u.test(currency)) throw new Error('FINANCE_CURRENCY_INVALID');
+    if (!/^\d{1,19}$/u.test(input.amount)) throw new Error('FINANCE_AMOUNT_INVALID');
+    const amount = BigInt(input.amount);
+    return this.db.transaction(() => {
+      const balances = this.salesBalances(context.accountId);
+      const current = balances.find((row) => row.currency === currency);
+      if (amount > BigInt(current?.wooSales ?? '0')) throw new Error('FINANCE_GATEWAY_LIMIT');
+      if (!current || current.gatewayRecorded === String(amount)) return balances;
+      this.db
+        .prepare(
+          `INSERT INTO finance_gateway_collections (account_id,currency,amount,updated_at)
+          VALUES (?,?,?,?) ON CONFLICT(account_id,currency) DO UPDATE
+          SET amount=excluded.amount, updated_at=excluded.updated_at`,
+        )
+        .run(context.accountId, currency, amount, new Date().toISOString());
+      this.audit(context, 'finance.gateway-collection.updated', currency);
+      current.gatewayRecorded = String(amount);
+      current.gatewayCollected = String(amount);
+      return balances;
+    })();
   }
 
   createAccount(context: Owner, input: Pick<FinanceAccount, 'name' | 'kind' | 'currency'>): void {

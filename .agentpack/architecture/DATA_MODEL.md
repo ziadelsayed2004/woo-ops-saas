@@ -322,6 +322,13 @@ updated_at, id)` indexing. A checkpoint is persisted only after the page's catal
 retrying the same job resumes the stored cursor. Reconciliation assigns a run token to seen remote
 orders and marks missing snapshots as remotely deleted without removing local evidence.
 
+### financeGatewayCollections
+
+One cumulative gateway collection per account and ISO currency, stored in non-negative integer minor
+units. Owner edits validate against current net WooCommerce sales in the same transaction as the
+write. The dashboard derives a capped amount from current sales and preserves the reported total for
+review after a refund. The record is a local reconciliation figure outside the cash ledger.
+
 ### auditEvents
 
 Append-only actor/system event with account, action, target, result, redacted change summary,

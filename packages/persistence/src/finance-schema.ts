@@ -63,3 +63,15 @@ export const financeLookupMigration = {
     currency, origin, remote_status, local_status, grand_total_minor, refund_minor
   ) WHERE remote_deleted_at IS NULL;`,
 } as const;
+
+export const financeGatewayMigration = {
+  version: 32,
+  name: 'finance-payment-gateway-collections',
+  sql: `CREATE TABLE finance_gateway_collections (
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    currency TEXT NOT NULL CHECK(currency GLOB '[A-Z][A-Z][A-Z]'),
+    amount INTEGER NOT NULL CHECK(amount >= 0),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(account_id,currency)
+  );`,
+} as const;

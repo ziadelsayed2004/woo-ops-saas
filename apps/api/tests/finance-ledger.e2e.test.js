@@ -177,7 +177,11 @@ test('T0963 posts exact multi-currency balances and idempotent transfers for the
   assert.deepEqual(await Promise.all([balance(bank), balance(wallet)]), ['23376', '0']);
 });
 
-function importOrder(number, total, { status = 'processing', refund = '0' } = {}) {
+function importOrder(
+  number,
+  total,
+  { status = 'processing', refund = '0', currency = 'EGP' } = {},
+) {
   const store = new SqliteStore(databasePath);
   try {
     const connectionId = 'finance-ledger-fixture';
@@ -193,7 +197,7 @@ function importOrder(number, total, { status = 'processing', refund = '0' } = {}
         externalOrderId: number,
         orderNumber: number,
         remoteStatus: status,
-        currency: 'EGP',
+        currency,
         grandTotalMinor: total,
         createdAt: asOf,
         modifiedAt: asOf,
@@ -463,4 +467,84 @@ test('T0966 guards payroll details and keeps exactly one audited reversal', asyn
   } finally {
     store.db.close();
   }
+});
+
+test('T0971 includes sales in the dashboard and protects the separate gateway total', async () => {
+  await request('lock', {}, 204, otherHeaders);
+  const currency = 'CAD';
+  const readBalance = async (headers = ownerHeaders) =>
+    (await request('balances', undefined, 200, headers)).balances.find(
+      (row) => row.currency === currency,
+    );
+  assert.equal(
+    (await request('balances', undefined, 403, otherHeaders)).error.code,
+    'FINANCE_LOCKED',
+  );
+  await request('unlock', { pin }, 200, otherHeaders);
+  importOrder('0971', '12500', { currency, refund: '2500' });
+  importOrder('0972', '7000', { currency, status: 'cancelled' });
+  const create = await fetch(baseUrl + '/api/v1/manual-orders', {
+    method: 'POST',
+    headers: { ...ownerHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      currency,
+      lines: [{ name: 'Manual dashboard fixture', quantity: 1, unitPriceMinor: '3000' }],
+    }),
+  });
+  assert.equal(create.status, 201, await create.text());
+  const ledger = await makeLedger('Dashboard sales account', 'bank', currency);
+  const expense = await confirmMovement(movement(ledger, 'expense', { amount: '1200' }));
+  await confirmMovement(movement(ledger, 'adjustment', { amount: '400', direction: 'out' }));
+  await request('entries', movement(ledger, 'expense', { amount: '5000' }));
+  await confirmMovement(movement(ledger, 'income', { amount: '300' }));
+  const initial = {
+    currency,
+    wooSales: '10000',
+    manualSales: '3000',
+    spent: '1600',
+    balance: '11400',
+    gatewayCollected: '0',
+    gatewayRecorded: '0',
+  };
+  assert.deepEqual(await readBalance(), initial);
+  assert.equal(await balance(ledger, currency), '-1300');
+  assert.equal(await readBalance(otherHeaders), undefined);
+
+  const update = { currency, amount: '10000' };
+  await request('payment-gateway', update, 403, adminHeaders);
+  await request('payment-gateway', update, 403, { cookie: ownerHeaders.cookie });
+  await request('payment-gateway', { ...update, accountId: owner.accountId }, 400);
+  await request('payment-gateway', { ...update, amount: '-1' }, 400);
+  assert.equal(
+    (await request('payment-gateway', update, 409, otherHeaders)).error.code,
+    'FINANCE_GATEWAY_LIMIT',
+  );
+  assert.equal(
+    (await request('payment-gateway', { ...update, amount: '10001' }, 409)).error.code,
+    'FINANCE_GATEWAY_LIMIT',
+  );
+  const saved = { ...initial, gatewayCollected: '10000', gatewayRecorded: '10000' };
+  const { balances } = await request('payment-gateway', update, 200);
+  assert.deepEqual(
+    balances.find((row) => row.currency === currency),
+    saved,
+  );
+  assert.deepEqual(await readBalance(), saved);
+
+  importOrder('0971', '12500', { currency, refund: '5000' });
+  await transition(expense, 'reverse', { reason: 'Reverse fixture expense' });
+  assert.deepEqual(await readBalance(), {
+    ...saved,
+    wooSales: '7500',
+    spent: '400',
+    balance: '10100',
+    gatewayCollected: '7500',
+  });
+  await request('payment-gateway', { ...update, amount: '0' }, 200);
+  assert.equal((await readBalance()).gatewayRecorded, '0');
+
+  importOrder('0973', '1000000010000', { currency });
+  const largeCollection = { ...update, amount: '1000000000001' };
+  await request('payment-gateway', largeCollection, 200);
+  assert.equal((await readBalance()).gatewayRecorded, largeCollection.amount);
 });
