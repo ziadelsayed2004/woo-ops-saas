@@ -248,11 +248,11 @@ test('runs the complete local critical journey with Woo fixtures', async () => {
         customer: { name: 'Local customer' },
         lines: [{ name: 'Local item', quantity: 1, unitPriceMinor: '5500' }],
         shippingCollectedMinor: '500',
-        localStatus: 'processing',
       }),
     });
     assert.equal(manual.response.status, 201);
     assert.equal(manual.body.order.origin, 'manual');
+    assert.equal(manual.body.order.localStatus, 'confirmed');
     assert.equal(manual.body.order.syncPolicy, 'never');
     assert.equal(manual.body.order.inventoryPolicy, 'ignore');
     const manualId = manual.body.order.id;

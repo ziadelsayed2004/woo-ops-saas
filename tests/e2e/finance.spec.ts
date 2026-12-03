@@ -142,20 +142,14 @@ test('finance overview traces category totals and filters order reports in both 
     status: 'confirmed',
     refund: '0',
   };
-  const pendingOrder = {
-    ...confirmedOrder,
-    id: 'manual-pending',
-    orderNumber: 'MAN-PENDING',
-    status: 'awaiting-payment-proof',
-    collected: '0',
-    outstanding: null,
-    collectionState: 'ineligible',
-  };
   const cancelledOrder = {
-    ...pendingOrder,
+    ...confirmedOrder,
     id: 'manual-cancelled',
     orderNumber: 'MAN-CANCELLED',
     status: 'cancelled',
+    collected: '0',
+    outstanding: null,
+    collectionState: 'ineligible',
   };
   const original = {
     id: 'expense-1',
@@ -243,7 +237,7 @@ test('finance overview traces category totals and filters order reports in both 
         orderQueries.push(url.searchParams);
         const metric = url.searchParams.get('orderMetric');
         const source = url.searchParams.get('source');
-        const rows = [wooOrder, confirmedOrder, pendingOrder, cancelledOrder]
+        const rows = [wooOrder, confirmedOrder, cancelledOrder]
           .filter((order) => !source || order.source === source)
           .filter((order) => {
             if (!metric) return true;
@@ -309,23 +303,19 @@ test('finance overview traces category totals and filters order reports in both 
   await page.getByRole('button', { name: 'Net manual sales' }).click();
   await expect(page.getByText('Orders included in sales')).toBeVisible();
   await expect(page.getByRole('button', { name: confirmedOrder.orderNumber })).toBeVisible();
-  await expect(page.getByRole('button', { name: pendingOrder.orderNumber })).toHaveCount(0);
   expect(orderQueries.at(-1)?.get('source')).toBe('manual');
   expect(orderQueries.at(-1)?.get('orderMetric')).toBe('sales');
 
   await page.getByRole('tab', { name: 'Overview' }).click();
   await page.getByRole('tab', { name: 'Order sales' }).click();
   await expect.poll(() => orderQueries.at(-1)?.get('orderMetric')).toBeNull();
-  const pending = page.getByRole('row').filter({ hasText: pendingOrder.orderNumber });
-  await expect(pending.getByText('Awaiting transfer proof')).toBeVisible();
-  await expect(pending.getByText('Not eligible for collection')).toBeVisible();
-  await expect(pending.getByRole('cell', { name: '—', exact: true })).toBeVisible();
-  await expect(pending.getByRole('button', { name: 'Select' })).toBeDisabled();
   const cancelled = page.getByRole('row').filter({ hasText: cancelledOrder.orderNumber });
   await expect(cancelled.getByText('Cancelled', { exact: true })).toBeVisible();
+  await expect(cancelled.getByText('Not eligible for collection')).toBeVisible();
+  await expect(cancelled.getByRole('cell', { name: '—', exact: true })).toBeVisible();
   await expect(cancelled.getByRole('button', { name: 'Select' })).toBeDisabled();
   await expect(page.getByText(/total after refunds.+posted finance settlements/u)).toBeVisible();
   await page.getByRole('button', { name: 'العربية', exact: true }).click();
   await expect(page.getByText('تحصيل جزئي', { exact: true })).toBeVisible();
-  await expect(pending.getByText('غير مؤهل للتحصيل')).toBeVisible();
+  await expect(cancelled.getByText('غير مؤهل للتحصيل')).toBeVisible();
 });

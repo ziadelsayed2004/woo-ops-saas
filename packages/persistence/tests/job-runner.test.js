@@ -165,7 +165,7 @@ test('bulk creation creates a durable queue job and worker applies local actions
   const bulk = store.createBulkJob(contextA, {
     selectionId: selection.id,
     action: 'update-local-status',
-    parameters: { status: 'packed' },
+    parameters: { status: 'cancelled' },
     idempotencyKey: randomUUID(),
   });
   const queued = store.db
@@ -180,7 +180,7 @@ test('bulk creation creates a durable queue job and worker applies local actions
   store.applyBulkItem(workerA, bulk.id, item.orderId);
   store.completeBulkItem(workerA, bulk.id, item.orderId, { success: true });
   store.applyBulkItem(workerA, bulk.id, item.orderId);
-  assert.equal(store.getOrder(contextA, order.id).localStatus, 'packed');
+  assert.equal(store.getOrder(contextA, order.id).localStatus, 'cancelled');
   store.complete(workerA, topJob.id);
   assert.equal(store.getBulkJobForWorker(workerA, bulk.id).status, 'succeeded');
 });

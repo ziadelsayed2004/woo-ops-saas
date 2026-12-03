@@ -114,7 +114,7 @@ try {
     body: JSON.stringify({
       selectionId: selection.body.selection.id,
       action: 'update-local-status',
-      parameters: { status: 'queued-for-pickup' },
+      parameters: { status: 'cancelled' },
       idempotencyKey: randomUUID(),
     }),
   });

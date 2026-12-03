@@ -62,7 +62,7 @@ const version = store.createExportProfileVersion(context, profile.id, {
 });
 
 test('versioned export metadata is migrated and scoped to the account', () => {
-  assert.equal(schemaVersion, 29);
+  assert.equal(schemaVersion, 30);
   assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 0);
   assert.deepEqual(profile.active, true);
   assert.equal(version.version, 1);
@@ -147,7 +147,7 @@ test('query export snapshots remain markable when current order fields no longer
     mode: 'query',
     query: {
       search: queryOrder.orderNumber,
-      filter: { field: 'localStatus', operator: 'equals', value: 'new' },
+      filter: { field: 'localStatus', operator: 'equals', value: 'confirmed' },
     },
   });
   const queryBatch = store.createExportBatch(context, {
@@ -167,7 +167,7 @@ test('query export snapshots remain markable when current order fields no longer
     snapshotHash: queryBatch.snapshotHash,
     orderSnapshotHash: snapshotPage.snapshotHash,
   });
-  store.updateManualOrder(context, queryOrder.id, { version: 1, localStatus: 'packed' });
+  store.updateManualOrder(context, queryOrder.id, { version: 1, localStatus: 'cancelled' });
   assert.equal(
     store.recordExportedOrders(context, queryBatch.id, [queryOrder.id], snapshotPage.snapshotHash)
       .recorded,
@@ -275,7 +275,7 @@ test('schema 24 history upgrade retains existing rows and does not rewrite order
     );
     legacy.db.close();
     legacy = new SqliteStore(path);
-    assert.equal(legacy.db.prepare('SELECT MAX(version) AS n FROM schema_migrations').get().n, 29);
+    assert.equal(legacy.db.prepare('SELECT MAX(version) AS n FROM schema_migrations').get().n, 30);
     assert.deepEqual(legacy.db.prepare('SELECT * FROM orders').all(), before);
   } finally {
     legacy.db.close();

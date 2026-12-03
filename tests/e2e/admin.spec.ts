@@ -1005,7 +1005,46 @@ test('mobile drawer navigates and Woo return shows a safe connection state @admi
   await page.goto('/connections/woocommerce/callback?success=1&user_id=opaque-state');
   await expect(page).toHaveURL(/\/connections$/u);
   await expect(page.getByText('تمت الموافقة في WooCommerce.')).toBeVisible();
+  await page.evaluate(() => {
+    document.addEventListener('transitionrun', (event) => {
+      const drawer = event.target;
+      if (
+        event.propertyName !== 'transform' ||
+        !(drawer instanceof HTMLElement) ||
+        !drawer.matches('.workspace-shell__mobile-drawer .MuiDrawer-paper')
+      ) {
+        return;
+      }
+      const slides = drawer
+        .getAnimations()
+        .find(
+          (animation) =>
+            animation instanceof CSSTransition && animation.transitionProperty === 'transform',
+        );
+      const keyframes = (slides?.effect as KeyframeEffect | undefined)?.getKeyframes();
+      if (!keyframes?.length) return;
+      const { transform: start } = keyframes[0]!;
+      const { transform: end } = keyframes[keyframes.length - 1]!;
+      if (typeof start === 'string' && typeof end === 'string') {
+        const startX = new DOMMatrix(start === 'none' ? undefined : start).m41;
+        const endX = new DOMMatrix(end === 'none' ? undefined : end).m41;
+        const travel = String(Math.sign(startX || endX));
+        document.documentElement.dataset[startX ? 'drawerEnterSide' : 'drawerExitSide'] = travel;
+      }
+    });
+  });
+  const drawer = page.locator('.workspace-shell__mobile-drawer .MuiDrawer-paper');
   await page.getByRole('button', { name: 'فتح القائمة' }).click();
+  await expect(drawer).toHaveAttribute('dir', 'rtl');
+  await expect(page.locator('html')).toHaveAttribute('data-drawer-enter-side', '1');
+  await expect
+    .poll(async () => {
+      const box = await drawer.boundingBox();
+      return box ? box.x + box.width : 0;
+    })
+    .toBe(390);
   await page.getByRole('button', { name: 'التحليلات' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-drawer-exit-side', '1');
+  await expect(drawer).toHaveCount(0);
   await expect(page.getByTestId('analytics-workspace')).toBeVisible();
 });

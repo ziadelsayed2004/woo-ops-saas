@@ -207,7 +207,7 @@ const openManualForm = async (page: Page, rates: unknown[], taxes = disabledTaxe
   await page.getByRole('button', { name: 'إنشاء طلب يدوي' }).click();
 };
 
-test('creates a manual order through the local-only form', async ({ page }) => {
+test('creates a confirmed manual order without transfer proof', async ({ page }) => {
   const requests: string[] = [];
   let payload: Record<string, unknown> | undefined;
   await page.route('**/api/v1/auth/session', async (route) => {
@@ -256,27 +256,6 @@ test('creates a manual order through the local-only form', async ({ page }) => {
     });
   });
   await mockTaxPreview(page);
-  await page.route('**/api/v1/manual-orders/manual-1/payment-proof', async (route) => {
-    await route.fulfill({ status: 201, json: { proof: { id: 'proof-1' } } });
-  });
-  await page.route('**/api/v1/manual-orders/manual-1', async (route) => {
-    await route.fulfill({
-      status: 200,
-      json: {
-        order: {
-          id: 'manual-1',
-          orderNumber: 'MAN-000001',
-          origin: 'manual',
-          localStatus: 'confirmed',
-          syncPolicy: 'never',
-          inventoryPolicy: 'ignore',
-          exportState: 'never-exported',
-          currency: 'EGP',
-          grandTotalMinor: '26500',
-        },
-      },
-    });
-  });
   await page.route('**/api/v1/manual-orders', async (route) => {
     payload = route.request().postDataJSON() as Record<string, unknown>;
     await route.fulfill({
@@ -286,6 +265,7 @@ test('creates a manual order through the local-only form', async ({ page }) => {
           id: 'manual-1',
           orderNumber: 'MAN-000001',
           origin: 'manual',
+          localStatus: 'confirmed',
           syncPolicy: 'never',
           inventoryPolicy: 'ignore',
           exportState: 'never-exported',
@@ -315,17 +295,14 @@ test('creates a manual order through the local-only form', async ({ page }) => {
   await page.getByLabel('Product name').click();
   await page.getByRole('option', { name: /Woo product/ }).click();
   await page.getByLabel('Quantity').fill('2');
-  await page.locator('input[type="file"]').setInputFiles({
-    name: 'transfer.png',
-    mimeType: 'image/png',
-    buffer: Buffer.from('proof'),
-  });
+  await expect(page.getByText('Optional. JPG, PNG or PDF, up to 5 MB.')).toBeVisible();
   await page.getByRole('button', { name: 'Save manual order' }).click();
   await expect(page.getByTestId('orders-tab-manual')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('manual-orders-workspace')).toBeVisible();
   expect(payload?.currency).toBe('EGP');
   expect(payload?.taxMode).toBe('store');
   expect(payload?.taxPolicyHash).toBe(disabledTaxes.policyHash);
+  expect(payload).not.toHaveProperty('localStatus');
   expect(payload).not.toHaveProperty('taxMinor');
   expect(payload?.lines).toEqual([
     {
@@ -337,6 +314,7 @@ test('creates a manual order through the local-only form', async ({ page }) => {
     },
   ]);
   expect(requests.some((url) => url.includes('/connections'))).toBe(false);
+  expect(requests.some((url) => url.includes('/payment-proof'))).toBe(false);
 });
 
 test('explains missing shipping rates instead of opening an empty governorate list', async ({
@@ -416,7 +394,6 @@ test('lists every missing field, validates edits and keeps incomplete orders off
   for (const message of [
     'Enter the customer name.',
     'Enter the shipping address.',
-    'Attach the transfer proof before saving.',
     'Select at least one product from the list.',
   ])
     await expect(summary).toContainText(message);
@@ -461,14 +438,9 @@ test('marks corrected fields ready, permits blank optional fields and explains a
   await openManualForm(page, [{ governorate: 'EGC', amountMinor: '1500' }]);
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await fillValidManualFields(page);
-  await page.getByRole('button', { name: 'Save manual order', exact: true }).click();
-  await expect(page.getByTestId('manual-validation-summary')).toContainText(
-    'Attach the transfer proof',
-  );
   await page.getByRole('textbox', { name: 'Customer phone', exact: true }).fill('٠١٠ ٠٠٠٠٠٠٠٠');
   await page.getByLabel('Discount in minor units', { exact: true }).clear();
   await page.getByLabel('Fees in minor units', { exact: true }).clear();
-  await chooseProof(page);
   await expect(page.getByTestId('manual-validation-ready')).toBeVisible();
   await page
     .getByTestId('manual-validation-ready')
@@ -486,44 +458,35 @@ test('marks corrected fields ready, permits blank optional fields and explains a
   expect(payload?.customer).toMatchObject({ phone: '01000000000', email: '' });
 });
 
-for (const failure of ['proof', 'confirmation-response'] as const) {
-  test(`retrying ${failure} completes the saved order without creating a duplicate`, async ({
+for (const failure of ['upload', 'upload-response'] as const) {
+  test(`retrying proof ${failure} attaches to the confirmed order without creating a duplicate`, async ({
     page,
   }) => {
     let creates = 0;
     let uploads = 0;
-    let confirms = 0;
     const savedOrder = {
       id: 'saved-manual',
       orderNumber: 'MAN-000009',
       origin: 'manual',
-      localStatus: 'awaiting-payment-proof',
+      localStatus: 'confirmed',
       version: 1,
     };
     await page.route('**/api/v1/manual-orders', (route) => {
       creates += 1;
       return route.fulfill({ status: 201, json: { order: savedOrder } });
     });
-    await page.route('**/api/v1/orders/saved-manual', (route) =>
-      route.fulfill({
-        json: {
-          order: { ...savedOrder, localStatus: confirms ? 'confirmed' : 'awaiting-payment-proof' },
-        },
-      }),
-    );
     await page.route('**/api/v1/manual-orders/saved-manual/payment-proof', (route) => {
       uploads += 1;
-      return failure === 'proof' && uploads === 1
-        ? route.fulfill({ status: 500, json: { error: { code: 'PAYMENT_PROOF_UPLOAD_FAILED' } } })
-        : route.fulfill({ status: 201, json: { proof: { id: 'proof' } } });
-    });
-    await page.route('**/api/v1/manual-orders/saved-manual', (route) => {
-      confirms += 1;
-      return failure === 'confirmation-response'
-        ? route.abort('failed')
-        : route.fulfill({
-            json: { order: { ...savedOrder, localStatus: 'confirmed', version: 2 } },
-          });
+      if (failure === 'upload-response') {
+        if (uploads === 1) return route.abort('failed');
+        return route.fulfill({ status: 409, json: { error: { code: 'PAYMENT_PROOF_CONFLICT' } } });
+      }
+      if (uploads === 1)
+        return route.fulfill({
+          status: 500,
+          json: { error: { code: 'PAYMENT_PROOF_UPLOAD_FAILED' } },
+        });
+      return route.fulfill({ status: 201, json: { proof: { id: 'proof' } } });
     });
     await openManualForm(page, [{ governorate: 'EGC', amountMinor: '1500' }]);
     await page.getByRole('button', { name: 'English', exact: true }).click();
@@ -532,14 +495,13 @@ for (const failure of ['proof', 'confirmation-response'] as const) {
     await expect(page.getByTestId('manual-validation-ready')).toBeVisible();
     await page.getByRole('button', { name: 'Save manual order', exact: true }).click();
     await expect(
-      page.getByText('Order MAN-000009 has already been saved.', { exact: false }),
+      page.getByText('Order MAN-000009 has already been saved as confirmed.', { exact: false }),
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Retry proof and confirmation' })).toBeEnabled();
-    await page.getByRole('button', { name: 'Retry proof and confirmation' }).click();
+    await expect(page.getByRole('button', { name: 'Retry proof upload' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Retry proof upload' }).click();
     await expect(page.getByTestId('manual-orders-workspace')).toBeVisible();
     expect(creates).toBe(1);
-    expect(uploads).toBe(failure === 'proof' ? 2 : 1);
-    expect(confirms).toBe(1);
+    expect(uploads).toBe(2);
   });
 }
 

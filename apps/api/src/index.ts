@@ -910,7 +910,17 @@ app.get('/api/v1/orders/:orderId', (request, response) => {
     });
     return;
   }
-  response.json({ order });
+  response.json({
+    order:
+      order.origin === 'manual'
+        ? {
+            ...order,
+            hasPaymentProof: Boolean(
+              store.getManualPaymentProof(operationContext(user, response), request.params.orderId),
+            ),
+          }
+        : order,
+  });
 });
 app.get('/api/v1/orders/:orderId/timeline', (request, response) => {
   const user = authenticatedUser(request, response);
@@ -1123,7 +1133,7 @@ app.post('/api/v1/manual-orders', (request, response) => {
   try {
     const order = store.createManualOrder(operationContext(user, response), {
       ...(parsed.data as ManualOrderInput),
-      localStatus: 'awaiting-payment-proof',
+      localStatus: 'confirmed',
     });
     response.status(201).json({ order });
   } catch (error) {
@@ -1271,11 +1281,6 @@ app.patch('/api/v1/manual-orders/:orderId', (request, response) => {
   }
   try {
     const context = operationContext(user, response);
-    if (
-      parsed.data.localStatus === 'confirmed' &&
-      !store.getManualPaymentProof(context, request.params.orderId)
-    )
-      throw new Error('PAYMENT_PROOF_REQUIRED');
     const order = store.updateManualOrder(
       context,
       request.params.orderId,

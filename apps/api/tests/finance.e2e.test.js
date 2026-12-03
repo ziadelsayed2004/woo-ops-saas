@@ -60,12 +60,12 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
     now,
   );
   seed.run(
-    'manual-unconfirmed',
+    'manual-cancelled',
     owner.accountId,
     'manual',
     'MAN2',
     null,
-    'awaiting-payment-proof',
+    'cancelled',
     '40000',
     '0',
     now,
@@ -149,10 +149,10 @@ test('finance is locked per owner session and posts, reconciles, reverses and ex
   const listedOrders = (await data('orders')).rows;
   assert.deepEqual(listedOrders.map((row) => row.id).sort(), [
     'manual-a',
-    'manual-unconfirmed',
+    'manual-cancelled',
     'woo-a',
   ]);
-  assert.equal(listedOrders.find((row) => row.id === 'manual-unconfirmed').outstanding, null);
+  assert.equal(listedOrders.find((row) => row.id === 'manual-cancelled').outstanding, null);
   assert.equal((await data('summary'))[0].balance, '0');
   assert.ok(
     (await data('orders?orderMetric=sales')).rows.every((row) => row.collectionState === 'open'),

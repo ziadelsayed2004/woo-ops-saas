@@ -23,6 +23,7 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
+  DialogContentText,
   DialogTitle,
   Drawer,
   FormControl,
@@ -58,6 +59,7 @@ import {
   validateManualProof,
   type ManualField,
 } from './manualOrderValidation';
+import { manualStatusLabel } from './manualOrderStatus';
 import { SpreadsheetHistoryDialog } from './SpreadsheetHistoryDialog';
 import { downloadWhenSpreadsheetReady } from './exportDownloads';
 import { getAppCopy, translate as tr, type TranslationKey } from './i18n';
@@ -65,6 +67,7 @@ import { wooOrderExportColumns, wooShippingExportColumns } from './wooExportColu
 import { hasAdminPermission, type AdminPermission } from '@woo-ops/domain';
 import {
   EGYPTIAN_GOVERNORATES,
+  MANUAL_ORDER_STATUSES,
   egyptianGovernorate,
   egyptianGovernorateName,
 } from '@woo-ops/domain';
@@ -135,6 +138,8 @@ type Order = JsonRecord & {
   origin?: string;
   remoteStatus?: string;
   localStatus?: string;
+  version?: number;
+  hasPaymentProof?: boolean;
   exportState?: string;
   remoteExportStatus?: string;
   currency?: string;
@@ -424,17 +429,19 @@ const scopeQueryToOrderSource = (query: JsonRecord, source: 'woo' | 'manual'): J
   };
 };
 
-const manualStatusLabel = (value: unknown, locale: Locale): string => {
-  switch (value) {
-    case 'new':
-      return tr(locale, 'inline.app.manualStatusNew');
-    case 'awaiting-payment-proof':
-      return tr(locale, 'inline.app.manualStatusAwaitingProof');
-    case 'confirmed':
-      return tr(locale, 'inline.app.manualStatusConfirmed');
-    default:
-      return valueText(value);
+const normalizeSavedManualStatus = (filter: unknown): unknown => {
+  const node = asRecord(filter);
+  if (node.op === 'and' && Array.isArray(node.children)) {
+    return { ...node, children: node.children.map(normalizeSavedManualStatus) };
   }
+  if (
+    node.field === 'localStatus' &&
+    node.operator === 'equals' &&
+    (node.value === 'new' || node.value === 'awaiting-payment-proof')
+  ) {
+    return { ...node, value: 'confirmed' };
+  }
+  return filter;
 };
 
 const queryMatchesOrderSource = (query: JsonRecord, source: 'woo' | 'manual'): boolean => {
@@ -915,7 +922,7 @@ function AnalyticsWorkspace({
               >
                 <MenuItem value="">{t.all}</MenuItem>
                 {appliedFilters.source === 'manual'
-                  ? ['awaiting-payment-proof', 'confirmed', 'new'].map((status) => (
+                  ? MANUAL_ORDER_STATUSES.map((status) => (
                       <MenuItem key={status} value={status}>
                         {manualStatusLabel(status, locale)}
                       </MenuItem>
@@ -1420,6 +1427,7 @@ function OrderDetail({
   onClose,
   onUpdated,
   canResync = true,
+  canCancelManual = false,
 }: {
   order: Order;
   locale: Locale;
@@ -1427,9 +1435,13 @@ function OrderDetail({
   onClose: () => void;
   onUpdated?: (order: Order) => void;
   canResync?: boolean;
+  canCancelManual?: boolean;
 }) {
   const [tab, setTab] = useState(0);
   const [workflowMessage, setWorkflowMessage] = useState('');
+  const [cancellation, setCancellation] = useState<'closed' | 'open' | 'saving' | 'failed'>(
+    'closed',
+  );
   const [timeline, setTimeline] = useState<JsonRecord[]>([]);
   const currency = valueText(order.currency, '');
   const amounts = asRecord(order.amounts);
@@ -1476,6 +1488,38 @@ function OrderDetail({
       setWorkflowMessage(t.resyncQueued);
     } catch {
       setWorkflowMessage(t.errors);
+    }
+  };
+
+  const cancelManualOrder = async () => {
+    if (order.version === undefined || cancellation === 'saving') return;
+    setCancellation('saving');
+    try {
+      const response = await fetch('/api/v1/manual-orders/' + encodeURIComponent(order.id), {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() },
+        body: JSON.stringify({ version: order.version, localStatus: 'cancelled' }),
+      });
+      if (response.status === 409) {
+        const current = await fetch('/api/v1/orders/' + encodeURIComponent(order.id), {
+          credentials: 'include',
+        });
+        if (current.ok) {
+          const { order: refreshed } = (await current.json()) as OrderResponse;
+          onUpdated?.(refreshed);
+          if (refreshed.localStatus === 'cancelled') {
+            setCancellation('closed');
+            return;
+          }
+        }
+      }
+      if (!response.ok) throw new Error('MANUAL_ORDER_CANCEL_FAILED');
+      const { order: updated } = (await response.json()) as OrderResponse;
+      onUpdated?.({ ...order, ...updated });
+      setCancellation('closed');
+    } catch {
+      setCancellation('failed');
     }
   };
 
@@ -1566,6 +1610,17 @@ function OrderDetail({
             <Alert severity="info">
               {order.origin === 'manual' ? t.localOnly : t.platformOnly}
             </Alert>
+            {canCancelManual && order.origin === 'manual' && order.localStatus === 'confirmed' && (
+              <Button
+                variant="outlined"
+                color="error"
+                disabled={order.version === undefined || order.hasPaymentProof === undefined}
+                onClick={() => setCancellation('open')}
+                className="order-detail__action"
+              >
+                {tr(locale, 'inline.app.cancelManualOrder')}
+              </Button>
+            )}
             <Section title={t.items}>
               {asList(order.lines).length === 0 ? (
                 <EmptyValue label={t.noData} />
@@ -1629,7 +1684,7 @@ function OrderDetail({
         {tab === 3 && (
           <Stack className="order-detail__panel-sections">
             <Section title={t.payment}>
-              {order.origin === 'manual' && order.localStatus === 'confirmed' && (
+              {order.origin === 'manual' && order.hasPaymentProof === true && (
                 <Button
                   size="small"
                   variant="outlined"
@@ -1737,7 +1792,7 @@ function OrderDetail({
                 variant="outlined"
                 onClick={() => void requestResync()}
                 disabled={!canResync}
-                className="order-detail__resync"
+                className="order-detail__action"
               >
                 {t.resync}
               </Button>
@@ -1751,6 +1806,42 @@ function OrderDetail({
         )}
         {tab === 5 && <Alert severity="warning">{t.restricted}</Alert>}
       </Box>
+      <Dialog
+        open={cancellation !== 'closed'}
+        onClose={() => cancellation !== 'saving' && setCancellation('closed')}
+        aria-labelledby="cancel-manual-order-title"
+        aria-describedby="cancel-manual-order-description"
+        dir={locale === 'ar' ? 'rtl' : 'ltr'}
+      >
+        <DialogTitle id="cancel-manual-order-title">
+          {tr(locale, 'inline.app.cancelManualOrder')}
+        </DialogTitle>
+        <DialogContent>
+          <DialogContentText id="cancel-manual-order-description">
+            {tr(locale, 'inline.app.cancelManualOrderDescription')}
+          </DialogContentText>
+          {cancellation === 'failed' && (
+            <Alert severity="error">{tr(locale, 'inline.app.cancelManualOrderFailed')}</Alert>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button
+            disabled={cancellation === 'saving'}
+            onClick={() => setCancellation('closed')}
+            autoFocus
+          >
+            {t.close}
+          </Button>
+          <Button
+            color="error"
+            variant="contained"
+            disabled={cancellation === 'saving'}
+            onClick={() => void cancelManualOrder()}
+          >
+            {tr(locale, 'inline.app.confirmManualCancellation')}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 }
@@ -2061,7 +2152,6 @@ function ManualOrderForm({
   } | null>(null);
   const [taxPreviewError, setTaxPreviewError] = useState('');
   const [feesMinor, setFeesMinor] = useState('0');
-  const localStatus = 'awaiting-payment-proof';
   const [tags, setTags] = useState('manual');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -2069,7 +2159,6 @@ function ManualOrderForm({
   const [submitted, setSubmitted] = useState(false);
   const [touched, setTouched] = useState<Partial<Record<ManualField, boolean>>>({});
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
-  const [proofUploaded, setProofUploaded] = useState(false);
   const submitLock = useRef(false);
   const validationSummary = useRef<HTMLDivElement>(null);
   const proofInput = useRef<HTMLInputElement>(null);
@@ -2262,8 +2351,6 @@ function ManualOrderForm({
     if (code.includes('SHIPPING')) return validationText('shippingChanged');
     if (code.includes('TAX')) return validationText('taxFailed');
     if (code.includes('PROOF')) return validationText('proofUploadFailed');
-    if (code.includes('CONFIRM') || code.includes('VERSION'))
-      return validationText('confirmFailed');
     if (
       code.includes('FORBIDDEN') ||
       code.includes('PERMISSION') ||
@@ -2289,7 +2376,6 @@ function ManualOrderForm({
     }
     if (
       createdOrder &&
-      !proofUploaded &&
       validateManualProof(paymentProof, config?.proofTypes, config?.proofMaxBytes)
     ) {
       setError('PAYMENT_PROOF_INVALID');
@@ -2349,7 +2435,6 @@ function ManualOrderForm({
             shippingCollectedMinor: shippingMinor,
             discountMinor: discountMinor || '0',
             feesMinor: feesMinor || '0',
-            localStatus,
             tags: tags
               .split(',')
               .map((tag) => tag.trim())
@@ -2362,21 +2447,8 @@ function ManualOrderForm({
         const body = (await response.json()) as OrderResponse;
         savedOrder = body.order;
         setCreatedOrder(savedOrder);
-      } else {
-        failureStage = 'MANUAL_ORDER_CONFIRM_FAILED';
-        const current = await fetch(`/api/v1/orders/${encodeURIComponent(savedOrder.id)}`, {
-          credentials: 'include',
-        });
-        if (!current.ok)
-          throw new Error(await responseCode(current, 'MANUAL_ORDER_CONFIRM_FAILED'));
-        savedOrder = ((await current.json()) as OrderResponse).order;
       }
-      if (savedOrder.localStatus === 'confirmed') {
-        setSaved(true);
-        onSaved(savedOrder);
-        return;
-      }
-      if (paymentProof && !proofUploaded) {
+      if (paymentProof) {
         failureStage = 'PAYMENT_PROOF_UPLOAD_FAILED';
         const proofResponse = await fetch(
           `/api/v1/manual-orders/${encodeURIComponent(savedOrder.id)}/payment-proof`,
@@ -2396,24 +2468,8 @@ function ManualOrderForm({
           const code = await responseCode(proofResponse, 'PAYMENT_PROOF_UPLOAD_FAILED');
           if (code !== 'PAYMENT_PROOF_CONFLICT') throw new Error(code);
         }
-        setProofUploaded(true);
+        savedOrder = { ...savedOrder, hasPaymentProof: true };
       }
-      failureStage = 'MANUAL_ORDER_CONFIRM_FAILED';
-      const confirmResponse = await fetch(
-        `/api/v1/manual-orders/${encodeURIComponent(savedOrder.id)}`,
-        {
-          method: 'PATCH',
-          credentials: 'include',
-          headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() },
-          body: JSON.stringify({
-            version: typeof savedOrder.version === 'number' ? savedOrder.version : 1,
-            localStatus: 'confirmed',
-          }),
-        },
-      );
-      if (!confirmResponse.ok)
-        throw new Error(await responseCode(confirmResponse, 'MANUAL_ORDER_CONFIRM_FAILED'));
-      savedOrder = ((await confirmResponse.json()) as OrderResponse).order;
       setSaved(true);
       onSaved(savedOrder);
     } catch (failure: unknown) {
@@ -2436,10 +2492,23 @@ function ManualOrderForm({
         variant="outlined"
         color={fieldError('proof') ? 'error' : 'primary'}
         className="app-l2408c11"
-        disabled={saving || proofUploaded}
+        disabled={saving}
       >
         {paymentProof ? paymentProof.name : tr(locale, 'inline.app.uploadTransferProof')}
       </Button>
+      {paymentProof && (
+        <Button
+          type="button"
+          disabled={saving}
+          onClick={() => {
+            setPaymentProof(null);
+            setError('');
+            if (proofInput.current) proofInput.current.value = '';
+          }}
+        >
+          {tr(locale, 'inline.app.removeTransferProof')}
+        </Button>
+      )}
       <input
         ref={proofInput}
         hidden
@@ -2490,7 +2559,7 @@ function ManualOrderForm({
             <Button disabled={saving} onClick={() => onSaved(createdOrder)}>
               {validationText('viewSaved')}
             </Button>
-            <Button type="submit" variant="contained" disabled={saving}>
+            <Button type="submit" variant="contained" disabled={saving || !paymentProof}>
               {saving ? t.loading : validationText('retryFinish')}
             </Button>
           </Stack>
@@ -4303,10 +4372,14 @@ export function App({
       void loadOrders(false, { search: search || undefined, filter: orderFilter });
       return;
     }
-    setActiveSavedQuery(saved.query);
-    setSearch(typeof saved.query.search === 'string' ? saved.query.search : '');
+    const query =
+      orderSource === 'manual'
+        ? { ...saved.query, filter: normalizeSavedManualStatus(saved.query.filter) }
+        : saved.query;
+    setActiveSavedQuery(query);
+    setSearch(typeof query.search === 'string' ? query.search : '');
     setVisibleColumns(saved.columns.length > 0 ? saved.columns : [...columns]);
-    void loadOrders(false, saved.query);
+    void loadOrders(false, query);
   };
 
   const deleteSavedView = async () => {
@@ -4693,7 +4766,10 @@ export function App({
       });
       if (response.ok) {
         const body = (await response.json()) as OrderResponse;
-        setSelected(body.order);
+        setSelected((current) => {
+          if (current?.id !== order.id) return current;
+          return (current.version ?? 0) > (body.order.version ?? 0) ? current : body.order;
+        });
       }
     } catch {
       // The list response remains a usable preview when detail loading fails.
@@ -4738,9 +4814,6 @@ export function App({
   const sourceSavedViews = savedViews.filter((saved) =>
     queryMatchesOrderSource(saved.query, orderSource),
   );
-  const localStatusOptions = [
-    ...new Set(['new', 'awaiting-payment-proof', 'confirmed', ...facetValues('localStatus')]),
-  ];
   const remoteStatusOptions = useMemo(
     () => [
       ...new Set([
@@ -5135,24 +5208,26 @@ export function App({
                     }}
                   >
                     <MenuItem value="">{t.all}</MenuItem>
-                    {(view === 'manual' ? localStatusOptions : remoteStatusOptions).map((value) => (
-                      <MenuItem key={value} value={value}>
-                        {view === 'manual'
-                          ? manualStatusLabel(value, locale)
-                          : ((
-                              {
-                                pending: t.pending,
-                                processing: t.processing,
-                                'on-hold': t.onHold,
-                                completed: t.completed,
-                                cancelled: t.cancelled,
-                                refunded: t.refunded,
-                                failed: t.failed,
-                                'checkout-draft': t.checkoutDraft,
-                              } as Record<string, string>
-                            )[value] ?? value)}
-                      </MenuItem>
-                    ))}
+                    {(view === 'manual' ? MANUAL_ORDER_STATUSES : remoteStatusOptions).map(
+                      (value) => (
+                        <MenuItem key={value} value={value}>
+                          {view === 'manual'
+                            ? manualStatusLabel(value, locale)
+                            : ((
+                                {
+                                  pending: t.pending,
+                                  processing: t.processing,
+                                  'on-hold': t.onHold,
+                                  completed: t.completed,
+                                  cancelled: t.cancelled,
+                                  refunded: t.refunded,
+                                  failed: t.failed,
+                                  'checkout-draft': t.checkoutDraft,
+                                } as Record<string, string>
+                              )[value] ?? value)}
+                        </MenuItem>
+                      ),
+                    )}
                   </Select>
                 </FormControl>
                 <Autocomplete
@@ -5499,12 +5574,19 @@ export function App({
                               <Chip
                                 size="small"
                                 label={display(order, column)}
+                                color={
+                                  order.origin === 'manual' && order.localStatus === 'cancelled'
+                                    ? 'error'
+                                    : 'default'
+                                }
                                 variant="outlined"
                                 className={
                                   order.remoteStatus === 'completed' ||
                                   (order.origin === 'manual' && order.localStatus === 'confirmed')
                                     ? 'app-status-badge app-status-badge--completed'
-                                    : 'app-status-badge app-status-badge--pending'
+                                    : order.origin === 'manual'
+                                      ? 'app-status-badge'
+                                      : 'app-status-badge app-status-badge--pending'
                                 }
                               />
                             ) : column === 'remoteExportStatus' ? (
@@ -5588,20 +5670,25 @@ export function App({
       >
         {selected && (
           <OrderDetail
+            key={selected.id}
             order={selected}
             canResync={
               authUser.role !== 'viewer' &&
               hasAdminPermission(authUser, 'orders:write') &&
               hasAdminPermission(authUser, 'connections:write')
             }
+            canCancelManual={
+              authUser.role !== 'viewer' && hasAdminPermission(authUser, 'orders:write')
+            }
             locale={locale}
             t={t}
             onClose={() => setSelected(null)}
             onUpdated={(updated) => {
-              setSelected(updated);
+              setSelected((current) => (current?.id === updated.id ? updated : current));
               setOrders((current) =>
                 current.map((item) => (item.id === updated.id ? updated : item)),
               );
+              if (view === 'manual') void loadOrders();
             }}
           />
         )}

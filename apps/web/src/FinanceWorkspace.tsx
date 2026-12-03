@@ -38,6 +38,7 @@ import {
   type FinanceSummary,
 } from '@woo-ops/domain';
 import { translate, type AppLocale } from './i18n';
+import { manualStatusLabel } from './manualOrderStatus';
 
 type Key = keyof (typeof import('./locales/en.json'))['finance'];
 type Label = (key: Key) => string;
@@ -82,21 +83,6 @@ const money = (amount: string, currency: string) => (
 const isCollectibleOrder = (order: FinanceOrder): order is CollectibleOrder =>
   order.outstanding !== null && BigInt(order.outstanding) > 0n;
 
-const manualStatusLabel = (status: string, locale: AppLocale): string => {
-  switch (status) {
-    case 'new':
-      return translate(locale, 'inline.app.manualStatusNew');
-    case 'awaiting-payment-proof':
-      return translate(locale, 'inline.app.manualStatusAwaitingProof');
-    case 'confirmed':
-      return translate(locale, 'inline.app.manualStatusConfirmed');
-    case 'cancelled':
-    case 'canceled':
-      return translate(locale, 'finance.cancelledOrder');
-    default:
-      return status;
-  }
-};
 async function api(path: string, body?: object, signal?: AbortSignal): Promise<Response> {
   const response = await fetch('/api/v1/finance/' + path, {
     credentials: 'same-origin',

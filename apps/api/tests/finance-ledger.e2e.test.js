@@ -270,20 +270,22 @@ test('T0964 preserves approved receipts when synced Woo orders are refunded and 
   assert.equal(await balance(bank), '3000');
 });
 
-test('T0964 shows every manual order without treating pending or cancelled orders as receivables', async () => {
+test('T0964 lists manual orders and counts confirmed unpaid sales without crediting the bank', async () => {
   const ledgerId = await makeLedger('Manual orders bank', 'bank');
   const create = await fetch(baseUrl + '/api/v1/manual-orders', {
     method: 'POST',
     headers: { ...ownerHeaders, 'content-type': 'application/json' },
     body: JSON.stringify({
       currency: 'EGP',
-      lines: [{ name: 'Pending item', quantity: 1, unitPriceMinor: '10000' }],
+      payment: { methodId: 'bacs', status: 'pending' },
+      lines: [{ name: 'Unpaid item', quantity: 1, unitPriceMinor: '10000' }],
     }),
   });
   const payload = await create.json();
   assert.equal(create.status, 201, JSON.stringify(payload));
-  const pending = payload.order;
-  assert.equal(pending.localStatus, 'awaiting-payment-proof');
+  const unpaid = payload.order;
+  assert.equal(unpaid.localStatus, 'confirmed');
+  assert.equal(unpaid.payment.status, 'pending');
 
   const store = new SqliteStore(databasePath);
   let confirmed;
@@ -308,28 +310,26 @@ test('T0964 shows every manual order without treating pending or cancelled order
 
   const rows = (await request('orders?source=manual')).rows;
   assert.equal(rows.length, 3);
-  for (const order of [pending, cancelled]) {
-    const projected = rows.find((row) => row.id === order.id);
-    assert.equal(projected.status, order.localStatus);
-    assert.equal(projected.collectionState, 'ineligible');
-    assert.equal(projected.outstanding, null);
-  }
+  const projectedCancelled = rows.find((row) => row.id === cancelled.id);
+  assert.equal(projectedCancelled.status, 'cancelled');
+  assert.equal(projectedCancelled.collectionState, 'ineligible');
+  assert.equal(projectedCancelled.outstanding, null);
+  const projectedUnpaid = rows.find((row) => row.id === unpaid.id);
+  assert.equal(projectedUnpaid.status, 'confirmed');
+  assert.equal(projectedUnpaid.outstanding, '10000');
   const summary = (await request('summary?source=manual'))[0];
-  assert.equal(summary.manualSales, '20000');
-  assert.equal(summary.outstanding, '20000');
+  assert.equal(summary.manualSales, '30000');
+  assert.equal(summary.outstanding, '30000');
   assert.equal(await balance(ledgerId), '0');
   for (const metric of ['sales', 'outstanding']) {
     const filtered = (await request('orders?source=manual&orderMetric=' + metric)).rows;
-    assert.deepEqual(
-      filtered.map((row) => row.id),
-      [confirmed.id],
-    );
+    assert.deepEqual(filtered.map((row) => row.id).sort(), [confirmed.id, unpaid.id].sort());
   }
   await request(
     'entries',
     movement(ledgerId, 'settlement', {
-      reference: 'unconfirmed-manual',
-      allocations: [{ orderId: pending.id, amount: '1000' }],
+      reference: 'cancelled-manual',
+      allocations: [{ orderId: cancelled.id, amount: '1000' }],
     }),
     404,
   );
@@ -340,10 +340,10 @@ test('T0964 shows every manual order without treating pending or cancelled order
       allocations: [{ orderId: confirmed.id, amount: '7000' }],
     }),
   );
-  assert.equal((await request('summary?source=manual'))[0].outstanding, '20000');
+  assert.equal((await request('summary?source=manual'))[0].outstanding, '30000');
   await transition(settleId, 'post');
   const afterPosting = (await request('summary?source=manual'))[0];
-  assert.equal(afterPosting.outstanding, '13000');
+  assert.equal(afterPosting.outstanding, '23000');
   assert.equal(await balance(ledgerId), '7000');
 
   const file = await fetch(baseUrl + '/api/v1/finance/orders.xlsx?source=manual', {
@@ -354,11 +354,11 @@ test('T0964 shows every manual order without treating pending or cancelled order
   await workbook.xlsx.load(Buffer.from(await file.arrayBuffer()));
   const sheet = workbook.worksheets[0];
   assert.equal(sheet.rowCount, 4);
-  const pendingRow = [2, 3, 4].find(
-    (row) => sheet.getCell('B' + row).value === pending.orderNumber,
+  const cancelledRow = [2, 3, 4].find(
+    (row) => sheet.getCell('B' + row).value === cancelled.orderNumber,
   );
-  assert.ok(pendingRow);
-  assert.equal(sheet.getCell('M' + pendingRow).text, '');
+  assert.ok(cancelledRow);
+  assert.equal(sheet.getCell('M' + cancelledRow).text, '');
 });
 
 test('T0965 prevents reusing one settlement reference across ledgers and closes a partial order', async () => {

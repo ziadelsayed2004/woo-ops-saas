@@ -44,7 +44,7 @@ const otherContext = {
 };
 
 test('cost rules are effective-dated and analytics facts rebuild deterministically', () => {
-  assert.equal(schemaVersion, 29);
+  assert.equal(schemaVersion, 30);
   store.createCostRule(context, {
     scope: 'product',
     key: 'p1',
@@ -122,11 +122,11 @@ test('cost rules are effective-dated and analytics facts rebuild deterministical
     1,
   );
   assert.equal(store.getAnalyticsSummary(context, { product: 'p1' }).currencies.length, 1);
-  assert.equal(store.getAnalyticsSummary(context, { status: 'new' }).currencies.length, 1);
+  assert.equal(store.getAnalyticsSummary(context, { status: 'confirmed' }).currencies.length, 1);
   assert.equal(store.getAnalyticsBreakdown(context, { dimension: 'product' }).items[0].key, 'p1');
   assert.equal(
     store.getAnalyticsBreakdown(context, { dimension: 'localStatus' }).items[0].key,
-    'new',
+    'confirmed',
   );
   assert.equal(
     store.getAnalyticsBreakdown(context, { dimension: 'exportState' }).items[0].key,

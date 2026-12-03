@@ -221,6 +221,21 @@
     display: block;
   }
 
+  .workspace-shell__desktop-drawer .MuiDrawer-paper,
+  .workspace-shell__app-bar.MuiAppBar-root {
+    transition: width var(--motion-panel) var(--ease-out);
+  }
+
+  .workspace-shell__main {
+    transition: margin-inline-start var(--motion-panel) var(--ease-out);
+  }
+
+  .workspace-shell__item-text .MuiTypography-root {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .workspace-shell__drawer--expanded .MuiDrawer-paper {
     width: var(--shell-sidebar);
   }

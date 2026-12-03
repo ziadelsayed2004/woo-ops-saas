@@ -59,7 +59,6 @@ const input = {
   taxMinor: '100',
   discountMinor: '300',
   feesMinor: '50',
-  localStatus: 'processing',
   tags: ['manual', 'priority'],
   notes: 'Call before delivery',
   assigneeId,
@@ -68,6 +67,7 @@ const input = {
 test('manual orders use local invariants, sequence numbers, and common queries', () => {
   const order = store.createManualOrder(context, input);
   assert.equal(order.origin, 'manual');
+  assert.equal(order.localStatus, 'confirmed');
   assert.equal(order.orderNumber, 'MAN-000001');
   assert.equal(order.syncPolicy, 'never');
   assert.equal(order.inventoryPolicy, 'ignore');
@@ -86,28 +86,36 @@ test('manual orders use local invariants, sequence numbers, and common queries',
 });
 
 test('manual updates remain local and mark an exported/documented order stale', () => {
-  const orderId = store.queryOrders(context).items[0].id;
+  const before = store.getOrder(context, store.queryOrders(context).items[0].id);
+  const orderId = before.id;
   store.db
     .prepare("UPDATE orders SET export_state = 'exported' WHERE account_id = ? AND id = ?")
     .run(accountId, orderId);
   const updated = store.updateManualOrder(context, orderId, {
     version: 1,
-    localStatus: 'packed',
+    localStatus: 'cancelled',
     notes: 'Customer confirmed address',
     tags: ['manual', 'packed'],
   });
-  assert.equal(updated.localStatus, 'packed');
+  assert.equal(updated.localStatus, 'cancelled');
   assert.equal(updated.exportState, 'changed-after-export');
   assert.equal(updated.version, 2);
+  assert.deepEqual(updated.amounts, before.amounts);
+  assert.deepEqual(updated.lines, before.lines);
   assert.equal(typeof updated.staleExportAt, 'string');
   assert.equal(updated.syncPolicy, 'never');
   assert.equal(updated.inventoryPolicy, 'ignore');
   assert.equal(Array.isArray(updated.notesHistory), true);
   assert.equal(updated.notesHistory.length, 2);
   assert.throws(
-    () => store.updateManualOrder(context, orderId, { version: 1, localStatus: 'new' }),
+    () => store.updateManualOrder(context, orderId, { version: 1, localStatus: 'confirmed' }),
     /MANUAL_ORDER_VERSION_CONFLICT/,
   );
+  assert.throws(
+    () => store.updateOrderLocalWorkflow(context, orderId, { version: 2, localStatus: 'packed' }),
+    /STATUS_INVALID/,
+  );
+  assert.equal(store.getOrder(context, orderId).localStatus, 'cancelled');
 });
 
 test('payment proofs are immutable, account scoped, and manual-order only', () => {
@@ -226,6 +234,148 @@ test('optional blank notes create successfully and can be cleared without erasin
       }),
     /NOTES_INVALID/,
   );
+});
+
+test('bulk workflow actions cannot assign a third status to a manual order', () => {
+  const order = store.createManualOrder(context, {
+    currency: 'EGP',
+    lines: [{ name: 'Catalog product', productId: '50', quantity: 1, unitPriceMinor: '12500' }],
+    localStatus: 'cancelled',
+  });
+  const selection = store.createSelection(context, { mode: 'explicit', orderIds: [order.id] });
+  for (const [action, parameters] of [
+    ['update-local-status', { status: 'packed' }],
+    ['mark-export-ready', {}],
+  ]) {
+    const job = store.createBulkJob(context, {
+      selectionId: selection.id,
+      action,
+      parameters,
+      idempotencyKey: randomUUID(),
+    });
+    const item = store.claimNextBulkItem(context, job.id);
+    assert.equal(item.orderId, order.id);
+    assert.throws(
+      () => store.applyBulkItem(context, job.id, item.orderId),
+      /MANUAL_ORDER_STATUS_INVALID/,
+    );
+    const unchanged = store.getOrder(context, order.id);
+    assert.equal(unchanged.localStatus, 'cancelled');
+    assert.equal(unchanged.version, order.version);
+  }
+});
+
+test('upgrading legacy manual statuses preserves cancellations, payment and Woo workflow', () => {
+  const path = join(directory, 'legacy-status.sqlite');
+  let database = new SqliteStore(path);
+  const unaffectedContext = {
+    accountId: otherAccountId,
+    actorId: otherActorId,
+    correlationId: randomUUID(),
+    role: 'admin',
+  };
+  try {
+    for (const [account, actor, email] of [
+      [accountId, actorId, 'legacy-status@example.test'],
+      [otherAccountId, otherActorId, 'current-status@example.test'],
+    ]) {
+      database.db
+        .prepare('INSERT INTO accounts (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
+        .run(account, 'Status fixture', now, now);
+      database.db
+        .prepare(
+          'INSERT INTO users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(actor, email, 'fixture', now, now);
+      database.db
+        .prepare(
+          'INSERT INTO account_memberships (account_id, user_id, role, created_at) VALUES (?, ?, ?, ?)',
+        )
+        .run(account, actor, 'admin', now);
+    }
+    database.db.prepare('DELETE FROM schema_migrations WHERE version = 30').run();
+    const manualInput = {
+      currency: 'EGP',
+      payment: { methodId: 'bacs', status: 'pending' },
+      lines: [{ name: 'Legacy fixture', quantity: 2, unitPriceMinor: '1700' }],
+    };
+    const statuses = [
+      ['awaiting-payment-proof', 'confirmed'],
+      ['new', 'confirmed'],
+      ['canceled', 'cancelled'],
+      ['wc-cancelled', 'cancelled'],
+      ['cancelled', 'cancelled'],
+    ];
+    const orders = statuses.map(([legacyStatus, expectedStatus]) => {
+      const order = database.createManualOrder(context, manualInput);
+      database.db
+        .prepare(
+          "UPDATE orders SET local_status = ?, normalized_json = json_set(normalized_json, '$.localStatus', ?) WHERE account_id = ? AND id = ?",
+        )
+        .run(legacyStatus, legacyStatus, accountId, order.id);
+      return { order, expectedStatus };
+    });
+    const unaffected = database.createManualOrder(unaffectedContext, manualInput);
+    const connectionId = randomUUID();
+    database.db
+      .prepare(
+        "INSERT INTO connections (id, account_id, platform, store_url, status, created_at, updated_at) VALUES (?, ?, 'woocommerce', 'https://legacy-status.example.test', 'active', ?, ?)",
+      )
+      .run(connectionId, accountId, now, now);
+    const wooId = database.upsertRemoteOrder(context, connectionId, {
+      externalOrderId: '101',
+      orderNumber: 'W-101',
+      remoteStatus: 'processing',
+      currency: 'EGP',
+      grandTotalMinor: '12500',
+      createdAt: now,
+      modifiedAt: now,
+      customer: {},
+      billing: {},
+      shipping: {},
+      lines: [],
+      refunds: [],
+      sourceJson: '{"id":101}',
+      sourceHash: 'status-fixture-hash',
+    });
+    database.db
+      .prepare(
+        "UPDATE orders SET local_status = 'awaiting-payment-proof' WHERE account_id = ? AND id = ?",
+      )
+      .run(accountId, wooId);
+    database.db.close();
+
+    database = new SqliteStore(path);
+    assert.equal(database.healthSnapshot().schemaVersion, 30);
+    for (const { order, expectedStatus } of orders) {
+      const migrated = database.getOrder(context, order.id);
+      assert.equal(migrated.localStatus, expectedStatus);
+      assert.equal(migrated.payment.status, 'pending');
+      assert.equal(migrated.grandTotalMinor, order.grandTotalMinor);
+      assert.equal(migrated.orderNumber, order.orderNumber);
+    }
+    assert.equal(database.getOrder(context, wooId).localStatus, 'awaiting-payment-proof');
+    assert.equal(database.getOrder(context, wooId).remoteStatus, 'processing');
+    assert.equal(database.getOrder(unaffectedContext, unaffected.id).localStatus, 'confirmed');
+    const matching = database.queryOrders(context, {
+      filter: {
+        op: 'and',
+        children: [
+          { field: 'origin', operator: 'equals', value: 'manual' },
+          { field: 'localStatus', operator: 'equals', value: 'confirmed' },
+        ],
+      },
+    });
+    assert.equal(matching.items.length, 2);
+    const jobs = database.db
+      .prepare("SELECT account_id, payload_json FROM jobs WHERE type = 'analytics.rebuild'")
+      .all();
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].account_id, accountId);
+    assert.equal(JSON.parse(jobs[0].payload_json).source, 'manual');
+  } finally {
+    database.db.close();
+  }
 });
 
 test.after(() => {
