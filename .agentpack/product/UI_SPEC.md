@@ -14,7 +14,8 @@ Primary navigation:
 - Settings
 
 Organization switcher is globally visible. Store and timezone context are explicit. Sync health is
-visible without blocking normal order work.
+visible without blocking normal order work. The workspace content scrolls beneath the header.
+The navigation list scrolls independently on shorter screens and keeps its brand and footer visible.
 
 ## Orders workspace
 

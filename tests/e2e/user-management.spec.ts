@@ -101,7 +101,7 @@ test('Super Admin creates an admin, edits module access and revokes access in Ar
   await expect(lura.getByText('Revoked', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'العربية', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'المستخدمون والصلاحيات' })).toBeVisible();
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByRole('main').evaluate((main) => main.scrollTo(0, 0));
   const accessibility = await new AxeBuilder({ page })
     .include('[data-testid="user-management"]')
     .analyze();

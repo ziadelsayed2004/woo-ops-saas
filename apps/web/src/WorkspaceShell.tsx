@@ -1,5 +1,5 @@
 import './WorkspaceShell.css';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import {
   AppBar,
   Box,
@@ -68,6 +68,7 @@ export function WorkspaceShell({
   locale,
   userEmail,
   active,
+  view,
   navigation,
   onNavigate,
   onToggleLocale,
@@ -80,6 +81,7 @@ export function WorkspaceShell({
   locale: 'ar' | 'en';
   userEmail: string;
   active: string;
+  view: string;
   navigation: readonly ShellNavigationItem[];
   onNavigate: (id: string) => void;
   onToggleLocale: () => void;
@@ -90,6 +92,10 @@ export function WorkspaceShell({
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const main = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (main.current) main.current.scrollTop = 0;
+  }, [view]);
   const copy = getShellCopy(locale);
   const drawerAnchor = direction === 'rtl' ? 'right' : 'left';
   // The paper uses a physical anchor. Override MUI's RTL mirroring for the slide.
@@ -210,7 +216,7 @@ export function WorkspaceShell({
   return (
     <Box dir={direction} className="workspace-shell__frame">
       <AppBar
-        position="fixed"
+        position="static"
         color="inherit"
         elevation={0}
         className={`workspace-shell__app-bar workspace-shell__offset--${collapsed ? 'collapsed' : 'expanded'}`}
@@ -277,9 +283,10 @@ export function WorkspaceShell({
       </Drawer>
       <Box
         component="main"
+        ref={main}
+        tabIndex={0}
         className={`workspace-shell__main workspace-shell__offset--${collapsed ? 'collapsed' : 'expanded'}`}
       >
-        <Toolbar className="workspace-shell__toolbar-height" />
         <Box className="workspace-shell__content">{children}</Box>
       </Box>
     </Box>
