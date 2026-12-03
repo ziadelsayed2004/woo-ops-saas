@@ -138,9 +138,56 @@
   border-color: color-mix(in srgb, var(--success) 52%, transparent);
 }
 
+.workspace-shell__finance-sparkles.MuiSvgIcon-root {
+  flex: none;
+  inline-size: 17px;
+  block-size: 17px;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.workspace-shell__navigation-item--collapsed .workspace-shell__finance-sparkles {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 3px;
+  inline-size: 12px;
+  block-size: 12px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .workspace-shell__navigation-item--finance.MuiListItemButton-root {
+    animation: finance-navigation-pop 520ms var(--ease-out);
+  }
+
+  .workspace-shell__navigation-item--finance:is(:hover, .Mui-focusVisible)
+    .workspace-shell__finance-sparkles {
+    animation: finance-navigation-sparkle 600ms var(--ease-out);
+  }
+
   .workspace-shell__navigation-item--finance:is(.Mui-selected, :hover)::after {
     animation: finance-navigation-outline 440ms var(--ease-out);
+  }
+}
+
+@keyframes finance-navigation-pop {
+  35% {
+    transform: translateY(-3px) scale(1.025);
+  }
+
+  65% {
+    transform: translateY(1px) scale(0.994);
+  }
+}
+
+@keyframes finance-navigation-sparkle {
+  35% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.25) rotate(12deg);
+  }
+
+  65% {
+    opacity: 0.55;
+    transform: scale(0.95);
   }
 }
 

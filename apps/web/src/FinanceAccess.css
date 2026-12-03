@@ -84,49 +84,85 @@
   border-block-start: 1px solid var(--border);
 }
 
-.finance-trial__metrics,
-.finance-plans__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 174px), 1fr));
-  gap: 12px;
-}
-
-.finance-trial__card {
-  display: grid;
-  gap: 12px;
-  padding: var(--finance-spacing);
-}
-
-.finance-trial__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+.finance-plans__backdrop.MuiBackdrop-root {
+  background-color: rgb(15 23 42 / 52%);
+  backdrop-filter: blur(6px);
 }
 
 .finance-plans.MuiDialog-paper {
   max-inline-size: min(900px, calc(100% - 64px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.finance-plans .MuiDialogTitle-root {
+  font-weight: 800;
 }
 
 .finance-plans__content {
   display: grid;
-  gap: 16px;
+  gap: 18px;
+}
+
+.finance-plans__grid,
+.finance-plans__included ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .finance-plans__plan.MuiPaper-root {
   display: grid;
-  align-content: start;
-  gap: 8px;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 6px;
   min-inline-size: 0;
   padding: 16px;
   background: var(--surface-soft);
 }
 
+.finance-plans__plan h3,
+.finance-plans__included h3 {
+  font-weight: 750;
+}
+
 .finance-plans__plan .MuiButton-root {
-  margin-block-start: 6px;
+  margin-block-start: 8px;
 }
 
 .finance-plans__price {
-  font: 700 1.875rem / 1.2 var(--font-number);
+  color: var(--text);
+  font: 800 2rem / 1.2 var(--font-number);
+}
+
+.finance-plans__included {
+  padding-block-start: 14px;
+  border-block-start: 1px solid var(--border);
+}
+
+.finance-plans__included ul {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.finance-plans__included li {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.finance-plans__included svg {
+  flex: none;
+  color: var(--success);
+}
+
+.finance-plans__actions.MuiDialogActions-root {
+  padding: 8px 24px 12px;
+  border-block-start: 1px solid var(--border);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -158,11 +194,29 @@
 @media (max-width: 600px) {
   .finance-plans.MuiDialog-paper {
     margin: 12px;
+    inline-size: calc(100% - 24px);
     max-inline-size: calc(100% - 24px);
     max-block-size: calc(100% - 24px);
   }
 
-  .finance-trial__actions > .MuiButton-root {
-    flex: 1 1 100%;
+  .finance-plans__grid,
+  .finance-plans__included ul {
+    grid-template-columns: 1fr;
+  }
+
+  .finance-plans__plan.MuiPaper-root {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto;
+    align-items: center;
+    padding: 12px;
+  }
+
+  .finance-plans__price {
+    font-size: 1.5rem;
+  }
+
+  .finance-plans__plan .MuiButton-root {
+    grid-column: 1 / -1;
+    margin-block-start: 4px;
   }
 }

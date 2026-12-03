@@ -4122,7 +4122,7 @@ export function App({
     setHasMore(false);
   };
 
-  const setView = (next: AppView) => {
+  const setView = (next: AppView, search = '') => {
     if (
       (next === 'orders' || next === 'manual') &&
       (next === 'manual' ? 'manual' : 'woo') !== orderSource
@@ -4130,7 +4130,8 @@ export function App({
       resetOrderWorkspace(next === 'manual' ? 'manual' : 'woo');
     setViewState(next);
     const nextPath = pathForView(next);
-    if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
+    if (window.location.pathname !== nextPath || search)
+      window.history.pushState({}, '', nextPath + search);
   };
 
   useEffect(() => {
@@ -5051,6 +5052,9 @@ export function App({
               onSessionExpired={expireSession}
               onOpenOrder={openCustomerOrder}
               orderPreviewOpen={selected !== null}
+              onPreviewFinance={
+                canView('finance') ? () => setView('finance', '?preview=1') : undefined
+              }
             />
           </Suspense>
         ) : view === 'exports' ? (

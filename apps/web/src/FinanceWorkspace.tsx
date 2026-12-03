@@ -48,9 +48,10 @@ import {
   type FinanceSalesBalance,
   type FinanceSummary,
 } from '@woo-ops/domain';
-import { translate, type AppLocale } from './i18n';
+import { getFinanceAccessCopy, translate, type AppLocale } from './i18n';
 import { manualStatusLabel } from './manualOrderStatus';
-import { FinancePin, FinanceTrial } from './FinanceAccess';
+import { FinancePin, FinancePlansDialog } from './FinanceAccess';
+import { getFinancePreview } from './financePreview';
 
 type Key = keyof (typeof import('./locales/en.json'))['finance'];
 type Label = (key: Key) => string;
@@ -106,7 +107,7 @@ const decimal = (amount: string, grouped = false) => {
   return (minor < 0n ? '-' : '') + whole + '.' + String(abs % 100n).padStart(2, '0');
 };
 const money = (amount: string, currency: string) => (
-  <bdi dir="ltr">
+  <bdi dir="ltr" className="finance-amount">
     {decimal(amount, true)} {currency}
   </bdi>
 );
@@ -187,7 +188,12 @@ export function FinanceWorkspace({
   const t: Label = (key) => translate(locale, ('finance.' + key) as `finance.${Key}`);
   const [locked, setLocked] = useState(true);
   const [accessChecking, setAccessChecking] = useState(true);
-  const [trial, setTrial] = useState(false);
+  const [trial, setTrial] = useState(
+    () => new URLSearchParams(window.location.search).get('preview') === '1',
+  );
+  const [plansOpen, setPlansOpen] = useState(false);
+  const preview = locked && trial && !accessChecking;
+  const accessCopy = getFinanceAccessCopy(locale);
   const [configured, setConfigured] = useState(true);
   const [pin, setPin] = useState('');
   const [tab, setTab] = useState<TabId>('overview');
@@ -196,22 +202,22 @@ export function FinanceWorkspace({
   const [applied, setApplied] = useState(blankFilters);
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [setupLoading, setSetupLoading] = useState(true);
+  const [liveLoading, setLoading] = useState(false);
+  const [liveSetupLoading, setSetupLoading] = useState(true);
   const [error, setError] = useState<Key | null>(null);
-  const [accounts, setAccounts] = useState<FinanceAccount[]>([]);
-  const [salesBalances, setSalesBalances] = useState<FinanceSalesBalance[] | null>(null);
+  const [liveAccounts, setAccounts] = useState<FinanceAccount[]>([]);
+  const [liveSalesBalances, setSalesBalances] = useState<FinanceSalesBalance[] | null>(null);
   const [balancesUnavailable, setBalancesUnavailable] = useState(false);
   const [balanceRetry, retryBalances] = useState(0);
   const [gatewayCurrency, setGatewayCurrency] = useState<string | null>(null);
-  const [employees, setEmployees] = useState<FinanceEmployee[]>([]);
-  const [summary, setSummary] = useState<FinanceSummary[]>([]);
-  const [categories, setCategories] = useState<CategoryTotal[]>([]);
+  const [liveEmployees, setEmployees] = useState<FinanceEmployee[]>([]);
+  const [liveSummary, setSummary] = useState<FinanceSummary[]>([]);
+  const [liveCategories, setCategories] = useState<CategoryTotal[]>([]);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [entries, setEntries] = useState<Page<FinanceEntry>>(emptyPage);
-  const [orders, setOrders] = useState<Page<FinanceOrder>>(emptyPage);
+  const [liveEntries, setEntries] = useState<Page<FinanceEntry>>(emptyPage);
+  const [liveOrders, setOrders] = useState<Page<FinanceOrder>>(emptyPage);
   const [selection, setSelection] = useState<CollectibleOrder[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [draftKind, setDraftKind] = useState<FinanceKind>('income');
@@ -221,6 +227,57 @@ export function FinanceWorkspace({
   const idle = useRef<number | undefined>(undefined);
   const idleMs = useRef(15 * 60_000);
   const gatewayRequest = useRef<AbortController | null>(null);
+  const sample = preview ? getFinancePreview(accessCopy.sample) : null;
+  const loading = !preview && liveLoading;
+  const setupLoading = !preview && liveSetupLoading;
+  const accounts = sample?.accounts ?? liveAccounts;
+  const employees = sample?.employees ?? liveEmployees;
+  const salesBalances = sample?.balances ?? liveSalesBalances;
+  const summary = sample?.summary ?? liveSummary;
+  const categories = sample?.categories ?? liveCategories;
+  const entries = sample
+    ? {
+        rows: sample.entries.filter((entry) =>
+          tab === 'payroll' || tab === 'settlements'
+            ? entry.kind === (tab === 'payroll' ? 'payroll' : 'settlement')
+            : true,
+        ),
+        nextCursor: null,
+      }
+    : liveEntries;
+  const orders = sample
+    ? {
+        rows: sample.orders.filter(
+          (order) =>
+            (!applied.source || order.source === applied.source) &&
+            (orderMetric !== 'refunds' || BigInt(order.refund) > 0n) &&
+            (orderMetric !== 'outstanding' || isCollectibleOrder(order)),
+        ),
+        nextCursor: null,
+      }
+    : liveOrders;
+
+  const exitPreview = () => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('preview')) {
+      url.searchParams.delete('preview');
+      window.history.replaceState(window.history.state, '', url);
+    }
+    setTrial(false);
+    setPlansOpen(false);
+    setTab('overview');
+    setOrderMetric(null);
+    setFilter(blankFilters);
+    setApplied(blankFilters);
+    setSelection([]);
+    setDetailsOpen(false);
+    setCategoriesOpen(false);
+  };
+  const hasFinanceAccess = () => {
+    if (!preview) return true;
+    setPlansOpen(true);
+    return false;
+  };
   const lockScreen = () => {
     window.clearTimeout(idle.current);
     setLocked(true);
@@ -266,7 +323,10 @@ export function FinanceWorkspace({
         setConfigured(status.configured);
         idleMs.current = status.idleMs;
         setLocked(!status.unlocked);
-        if (status.unlocked) touch();
+        if (status.unlocked) {
+          if (trial) exitPreview();
+          touch();
+        }
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) failed(failure);
@@ -392,7 +452,7 @@ export function FinanceWorkspace({
     return () => controller.abort();
   }, [locked, tab, applied, revision, categoriesOpen]);
   const run = async (operation: () => Promise<void>) => {
-    if (busy) return;
+    if (busy || !hasFinanceAccess()) return;
     setBusy(true);
     setError(null);
     try {
@@ -444,8 +504,7 @@ export function FinanceWorkspace({
       {t('title')}
     </Typography>
   );
-  if (locked) {
-    if (trial) return <FinanceTrial locale={locale} onClose={() => setTrial(false)} />;
+  if (locked && !preview) {
     return (
       <FinancePin
         locale={locale}
@@ -472,6 +531,7 @@ export function FinanceWorkspace({
   const accountName = (id: string) => accounts.find((account) => account.id === id)?.name ?? id;
   const employeeName = (id: string) => employees.find((employee) => employee.id === id)?.name ?? id;
   const openEditor = (next: Editor, kind: FinanceKind = 'income') => {
+    if (!hasFinanceAccess()) return;
     setError(null);
     setDraftKind(kind);
     setEditor(next);
@@ -512,6 +572,7 @@ export function FinanceWorkspace({
     ledgerId = applied.ledgerId,
     category?: string,
   ) => {
+    if (!hasFinanceAccess()) return;
     setError(null);
     setContribution({
       metric,
@@ -579,23 +640,37 @@ export function FinanceWorkspace({
     </Box>
   );
   return (
-    <Box className="finance-workspace" data-testid="finance-workspace">
+    <Box
+      className={preview ? 'finance-workspace finance-workspace--preview' : 'finance-workspace'}
+      data-testid="finance-workspace"
+    >
       <Box className="finance-toolbar finance-heading">
         {title}
         <Button
           variant="outlined"
           startIcon={<LockOutlined />}
           disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              await api('lock', {});
-              lockScreen();
-            })
-          }
+          onClick={() => {
+            if (preview) exitPreview();
+            else {
+              void run(async () => {
+                await api('lock', {});
+                lockScreen();
+              });
+            }
+          }}
         >
-          {t('lock')}
+          {preview ? accessCopy.backToPin : t('lock')}
         </Button>
       </Box>
+      {preview && (
+        <Paper className="finance-preview-banner finance-surface" variant="outlined">
+          <Typography variant="body2">{accessCopy.demoNotice}</Typography>
+          <Button variant="contained" onClick={() => setPlansOpen(true)}>
+            {accessCopy.viewPlans}
+          </Button>
+        </Paper>
+      )}
       <Box className="finance-overview-header" data-testid="finance-overview-header">
         <FinanceBalanceCards
           t={t}
@@ -604,6 +679,7 @@ export function FinanceWorkspace({
           busy={busy}
           onRetry={() => retryBalances((value) => value + 1)}
           onRecord={(currency) => {
+            if (!hasFinanceAccess()) return;
             setError(null);
             setGatewayCurrency(currency);
           }}
@@ -691,7 +767,7 @@ export function FinanceWorkspace({
         data-testid="finance-filters"
         onSubmit={(event) => {
           event.preventDefault();
-          setApplied({ ...filter });
+          if (hasFinanceAccess()) setApplied({ ...filter });
         }}
       >
         <Box className="finance-fields">
@@ -783,10 +859,11 @@ export function FinanceWorkspace({
           {(tab === 'orders' || tab === 'settlements') && (
             <Button
               variant="contained"
-              disabled={!selection.length || !accounts.length}
+              disabled={!preview && (!selection.length || !accounts.length)}
               onClick={() => openEditor('entry', 'settlement')}
             >
-              {t('newSettlement')} ({selection.length})
+              {t('newSettlement')}{' '}
+              <span className="finance-preview-count">({selection.length})</span>
             </Button>
           )}
           <Button variant="outlined" disabled={busy || loading} onClick={download}>
@@ -1046,6 +1123,7 @@ export function FinanceWorkspace({
             />,
             <Button
               onClick={() => {
+                if (!hasFinanceAccess()) return;
                 setError(null);
                 setDetail(entry);
                 setReason('');
@@ -1062,7 +1140,10 @@ export function FinanceWorkspace({
           {t('more')}
         </Button>
       )}
-      {editingGateway && (
+      {preview && (
+        <FinancePlansDialog locale={locale} open={plansOpen} onClose={() => setPlansOpen(false)} />
+      )}
+      {!preview && editingGateway && (
         <FinanceGatewayDialog
           key={editingGateway.currency}
           t={t}
@@ -1077,7 +1158,7 @@ export function FinanceWorkspace({
           onSave={(amount) => saveGateway(editingGateway.currency, amount)}
         />
       )}
-      {editor && (
+      {!preview && editor && (
         <FinanceEditor
           t={t}
           editor={editor}
@@ -1103,7 +1184,7 @@ export function FinanceWorkspace({
           }
         />
       )}
-      {contribution && (
+      {!preview && contribution && (
         <FinanceContributionDialog
           report={contribution}
           accountName={accountName}
@@ -1119,7 +1200,7 @@ export function FinanceWorkspace({
           }}
         />
       )}
-      {detail && (
+      {!preview && detail && (
         <Dialog
           open
           fullWidth

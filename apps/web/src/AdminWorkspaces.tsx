@@ -1,5 +1,6 @@
 import { getAdminCopy, translate as tr } from './i18n';
 import './AdminWorkspaces.css';
+import AccountBalanceWalletOutlined from '@mui/icons-material/AccountBalanceWalletOutlined';
 import { CustomerRecovery } from './CustomerRecovery';
 import { UserManagement } from './UserManagement';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
@@ -288,10 +289,12 @@ function OverviewWorkspace({
   locale,
   copy,
   onSessionExpired,
+  onPreviewFinance,
 }: {
   locale: AdminLocale;
   copy: Copy;
   onSessionExpired: () => void;
+  onPreviewFinance: (() => void) | undefined;
 }) {
   const [summary, setSummary] = useState<OverviewSummary | null>(null);
   const [timeseries, setTimeseries] = useState<OverviewTimeseriesItem[] | null>(null);
@@ -346,8 +349,35 @@ function OverviewWorkspace({
   useEffect(() => {
     void load();
   }, []);
-  if (loading) return <StateBlock copy={copy} loading error={false} onRetry={() => void load()} />;
-  if (!summary) return <StateBlock copy={copy} loading={false} error onRetry={() => void load()} />;
+  const financeBanner = onPreviewFinance && (
+    <Paper
+      component="section"
+      variant="outlined"
+      className="finance-overview-banner"
+      aria-labelledby="overview-finance-title"
+    >
+      <AccountBalanceWalletOutlined className="finance-overview-banner__icon" aria-hidden="true" />
+      <Box className="finance-overview-banner__copy">
+        <Typography component="h2" variant="subtitle1" id="overview-finance-title">
+          {tr(locale, 'financeAccess.overviewTitle')}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {tr(locale, 'financeAccess.overviewDescription')}
+        </Typography>
+      </Box>
+      <Button variant="outlined" onClick={onPreviewFinance}>
+        {tr(locale, 'financeAccess.startTrial')}
+      </Button>
+    </Paper>
+  );
+  if (loading || !summary) {
+    return (
+      <Stack className="admin-overview">
+        {financeBanner}
+        <StateBlock copy={copy} loading={loading} error={!loading} onRetry={() => void load()} />
+      </Stack>
+    );
+  }
   return (
     <Stack data-testid="admin-overview" className="admin-overview">
       <Stack className="admin-overview__header">
@@ -361,6 +391,7 @@ function OverviewWorkspace({
           {copy.refreshOverview}
         </Button>
       </Stack>
+      {financeBanner}
       <Typography color="text.secondary" data-testid="overview-period">
         {copy.overviewPeriod}: {period.from && formatDay(period.from)} –{' '}
         {period.to && formatDay(period.to)} · {copy.overviewPeriodNote}
@@ -2322,6 +2353,7 @@ export function AdminWorkspace({
   onLocaleChange,
   onOpenOrder,
   orderPreviewOpen,
+  onPreviewFinance,
 }: {
   section: AdminSection;
   canExport?: boolean;
@@ -2330,12 +2362,20 @@ export function AdminWorkspace({
   onLocaleChange: (locale: AdminLocale) => void;
   onOpenOrder: (orderId: string) => Promise<void>;
   orderPreviewOpen: boolean;
+  onPreviewFinance: (() => void) | undefined;
 }) {
   const copy = translations[locale];
   if (section === 'users')
     return <UserManagement locale={locale} onSessionExpired={onSessionExpired} />;
   if (section === 'overview')
-    return <OverviewWorkspace locale={locale} copy={copy} onSessionExpired={onSessionExpired} />;
+    return (
+      <OverviewWorkspace
+        locale={locale}
+        copy={copy}
+        onSessionExpired={onSessionExpired}
+        onPreviewFinance={onPreviewFinance}
+      />
+    );
   if (section === 'connections')
     return <ConnectionsWorkspace copy={copy} onSessionExpired={onSessionExpired} />;
   if (section === 'field-mappings')

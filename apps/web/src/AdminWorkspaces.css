@@ -748,3 +748,33 @@
   padding-top: 16px;
   padding-bottom: 16px;
 }
+
+.finance-overview-banner.MuiPaper-root {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-inline-start: 3px solid var(--success);
+  background: color-mix(in srgb, var(--success) 6%, var(--surface-raised));
+}
+
+.finance-overview-banner__icon.MuiSvgIcon-root {
+  color: var(--success);
+  font-size: 26px;
+}
+
+.finance-overview-banner__copy h2 {
+  font-weight: 800;
+}
+
+@media (max-width: 600px) {
+  .finance-overview-banner.MuiPaper-root {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .finance-overview-banner .MuiButton-root {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
