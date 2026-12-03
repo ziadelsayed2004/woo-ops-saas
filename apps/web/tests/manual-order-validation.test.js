@@ -29,6 +29,7 @@ const valid = {
 };
 test('complete data accepts optional blank fields and exact integer money', () => {
   assert.deepEqual(validateManualOrderForm(valid), []);
+  assert.deepEqual(validateManualOrderForm({ ...valid, proof: null }), []);
   assert.deepEqual(
     validateManualOrderForm({ ...valid, discount: '', fees: '', phone: '+20 (100) 869-2672' }),
     [],
@@ -49,7 +50,7 @@ test('all missing fields are identified together and invalid optional values are
     proof: null,
     taxReady: false,
   });
-  for (const field of ['name', 'phone', 'address', 'governorate', 'product', 'proof', 'tax'])
+  for (const field of ['name', 'phone', 'address', 'governorate', 'product', 'tax'])
     assert.ok(
       issues.some((issue) => issue.field === field),
       field,
@@ -94,7 +95,7 @@ test('bounds quantities, amounts and line counts without losing minor-unit preci
   );
 });
 test('proof validation rejects wrong types, empty files and oversized files before order creation', () => {
-  assert.equal(validateManualProof(null).message, 'proofRequired');
+  assert.equal(validateManualProof(null), null);
   assert.equal(validateManualProof({ type: 'text/plain', size: 100 }).message, 'proofType');
   for (const size of [0, 5 * 1024 * 1024 + 1])
     assert.equal(validateManualProof({ type: 'image/png', size }).message, 'proofSize');

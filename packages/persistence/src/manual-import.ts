@@ -263,7 +263,7 @@ export class ManualOrderImports {
           },
           shippingCollectedMinor: shippingMinor,
           lines,
-          localStatus: 'awaiting-payment-proof',
+          localStatus: 'confirmed',
           ...(first.notes ? { notes: first.notes } : {}),
         };
         const normalized = this.store.previewManualOrderTaxes(context, input);
@@ -407,7 +407,10 @@ export class ManualOrderImports {
             .get(accountId, next.reference)
         )
           throw new Error('MANUAL_IMPORT_REFERENCE_EXISTS');
-        const order = this.store.createManualOrder(context, next.input);
+        const order = this.store.createManualOrder(context, {
+          ...next.input,
+          localStatus: 'confirmed',
+        });
         const amounts = order.amounts as { grandTotalMinor: string };
         if (amounts.grandTotalMinor !== next.totalMinor)
           throw new Error('STORE_TAX_SETTINGS_CHANGED');

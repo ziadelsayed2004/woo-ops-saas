@@ -38,7 +38,7 @@ test('API runner executes bulk and analytics jobs through durable transitions', 
   const bulk = store.createBulkJob(context, {
     selectionId: selection.id,
     action: 'update-local-status',
-    parameters: { status: 'ready' },
+    parameters: { status: 'cancelled' },
     idempotencyKey: randomUUID(),
   });
   const analyticsJob = store.enqueueJob(context, {
@@ -49,7 +49,7 @@ test('API runner executes bulk and analytics jobs through durable transitions', 
   });
   const processed = await runner.drain({ maxJobs: 10 });
   assert.equal(processed, 2);
-  assert.equal(store.getOrder(context, order.id).localStatus, 'ready');
+  assert.equal(store.getOrder(context, order.id).localStatus, 'cancelled');
   assert.equal(store.getBulkJobForWorker(worker, bulk.id).status, 'succeeded');
   assert.equal(store.getJob(context, analyticsJob.id).status, 'succeeded');
 });

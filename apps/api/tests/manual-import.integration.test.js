@@ -150,6 +150,16 @@ test('preview groups products, freezes exact store tax, resumes safely and never
     assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 0);
     imports.processNext(context.accountId, queued.id, queued.jobId, 'simulate-before-crash');
     assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 1);
+
+    // The pending reference was previewed by an older release.
+    const snapshot = store.db
+      .prepare('SELECT snapshot_json FROM manual_imports WHERE account_id = ? AND id = ?')
+      .get(context.accountId, queued.id);
+    const oldPreview = JSON.parse(snapshot.snapshot_json);
+    oldPreview[1].input.localStatus = 'awaiting-payment-proof';
+    store.db
+      .prepare('UPDATE manual_imports SET snapshot_json = ? WHERE account_id = ? AND id = ?')
+      .run(JSON.stringify(oldPreview), context.accountId, queued.id);
     const runner = createApiJobRunner(store, { concurrency: 1 });
     await runner.drain({ maxJobs: 2 });
     const completed = imports.status(context, queued.id);
@@ -162,11 +172,19 @@ test('preview groups products, freezes exact store tax, resumes safely and never
       imports.preview(context, [row('BATCH-001')]).issues[0].code,
       'MANUAL_IMPORT_REFERENCE_EXISTS',
     );
-    const orders = store.db.prepare('SELECT id, origin, normalized_json FROM orders').all();
+    const orders = store.db
+      .prepare('SELECT origin, local_status, normalized_json FROM orders')
+      .all();
+    for (const order of orders) {
+      assert.equal(order.origin, 'manual');
+      assert.equal(order.local_status, 'confirmed');
+      const saved = JSON.parse(order.normalized_json);
+      assert.equal(saved.localStatus, 'confirmed');
+      assert.equal(saved.payment.status, 'pending');
+    }
     const normalized = JSON.parse(orders[0].normalized_json);
     assert.equal(normalized.syncPolicy, 'never');
     assert.equal(normalized.inventoryPolicy, 'ignore');
-    assert.equal(normalized.localStatus, 'awaiting-payment-proof');
     assert.equal(normalized.amounts.taxMinor, '3640');
     assert.equal(normalized.billing.phone, '01001234567');
     assert.deepEqual(store.db.prepare('SELECT * FROM catalog_items').all(), catalog);

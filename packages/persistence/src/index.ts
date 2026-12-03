@@ -14,6 +14,7 @@ import {
 export type { RecoveryFilter, RecoveryItem, RecoveryReport } from './customer-recovery.js';
 import {
   calculateStoreTaxes,
+  isManualOrderStatus,
   validateAdminPermissions,
   type AdminPermission,
   taxAddress,
@@ -875,9 +876,8 @@ const normalizeManualOrder = (input: ManualOrderInput): NormalizedManualOrder =>
     ...new Set((input.tags ?? []).map((tag) => manualText(tag, 'MANUAL_ORDER_TAG_INVALID', 80))),
   ];
   if (tags.length > 50) throw new Error('MANUAL_ORDER_TAG_INVALID');
-  const localStatus = input.localStatus
-    ? manualText(input.localStatus, 'MANUAL_ORDER_STATUS_INVALID', 80)
-    : 'new';
+  const localStatus = input.localStatus ?? 'confirmed';
+  if (!isManualOrderStatus(localStatus)) throw new Error('MANUAL_ORDER_STATUS_INVALID');
   const notes =
     input.notes === undefined ||
     (typeof input.notes === 'string' && input.notes.length <= 5000 && !input.notes.trim())
@@ -1859,7 +1859,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = 29;
+export const schemaVersion = 30;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2565,6 +2565,29 @@ const migrations: readonly Migration[] = [
     CREATE INDEX catalog_items_account_sku ON catalog_items(account_id, sku) WHERE remote_deleted_at IS NULL;`,
   },
   financeMigration,
+  {
+    version: 30,
+    name: 'simplify-manual-order-statuses',
+    sql: `
+      INSERT INTO jobs (id, account_id, type, idempotency_key, status, attempts,
+        created_at, updated_at, payload_json, max_attempts, available_at)
+      SELECT 'manual-status-30:' || account_id, account_id, 'analytics.rebuild',
+        'manual-status-30', 'queued', 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '{"source":"manual"}', 3,
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      FROM orders
+      WHERE origin = 'manual' AND local_status NOT IN ('confirmed', 'cancelled')
+      GROUP BY account_id;
+
+      UPDATE orders
+      SET local_status = CASE
+        WHEN lower(trim(local_status)) IN ('cancelled', 'canceled', 'wc-cancelled', 'wc-canceled')
+        THEN 'cancelled'
+        ELSE 'confirmed'
+      END, version = version + 1
+      WHERE origin = 'manual' AND local_status NOT IN ('confirmed', 'cancelled');
+    `,
+  },
 ];
 
 const MAX_SELECTION_IDS = 5_000;
@@ -9038,6 +9061,8 @@ export class SqliteStore {
     switch (job.action) {
       case 'update-local-status': {
         const status = bulkParameterValue(parameters, 'status');
+        if (order.origin === 'manual' && !isManualOrderStatus(status))
+          throw new Error('MANUAL_ORDER_STATUS_INVALID');
         if (order.local_status !== status) {
           this.db
             .prepare(
@@ -9087,6 +9112,7 @@ export class SqliteStore {
         break;
       }
       case 'mark-export-ready':
+        if (order.origin === 'manual') throw new Error('MANUAL_ORDER_STATUS_INVALID');
         if (order.local_status !== 'ready-for-export') {
           this.db
             .prepare(
@@ -9976,6 +10002,8 @@ export class SqliteStore {
       input.localStatus === undefined
         ? current.local_status
         : manualText(input.localStatus, 'ORDER_LOCAL_STATUS_INVALID', 80);
+    if (current.origin === 'manual' && !isManualOrderStatus(localStatus))
+      throw new Error('MANUAL_ORDER_STATUS_INVALID');
     const assigneeId = input.assigneeId === undefined ? current.assignee_id : input.assigneeId;
     if (assigneeId !== null && typeof assigneeId !== 'string')
       throw new Error('ORDER_ASSIGNEE_INVALID');
@@ -11461,17 +11489,20 @@ export class SqliteStore {
       'taxMinor',
       'taxMode',
     ].some((key) => Object.hasOwn(input, key));
-    const normalized =
-      existing.taxMode === 'store' && !financialChange
-        ? {
-            ...normalizeManualOrder(merged),
-            taxMode: 'store' as const,
-            lines: existing.lines as Record<string, unknown>[],
-            amounts: existing.amounts as Record<string, string>,
-            taxSnapshot: savedTaxSnapshot,
-            taxLines: existing.taxLines as Record<string, unknown>[],
-          }
-        : this.normalizeManualOrderForStore(context, merged);
+    const normalized = financialChange
+      ? this.normalizeManualOrderForStore(context, merged)
+      : {
+          ...normalizeManualOrder(merged),
+          lines: existing.lines as Record<string, unknown>[],
+          amounts: existing.amounts as Record<string, string>,
+          ...(existing.taxMode === 'store'
+            ? {
+                taxMode: 'store' as const,
+                taxSnapshot: savedTaxSnapshot,
+                taxLines: existing.taxLines as Record<string, unknown>[],
+              }
+            : {}),
+        };
     this.assertManualAssignee(context, normalized.assigneeId);
     const now = new Date().toISOString();
     const noteHistory = parseStoredJson<unknown[]>(row.notes_json, 'MANUAL_ORDER_DATA_INVALID');
@@ -11554,6 +11585,7 @@ export class SqliteStore {
       version: input.version + 1,
       stale: isStale,
       lineCount: normalized.lines.length,
+      localStatus: normalized.localStatus,
     });
     return this.getOrder(context, orderId) as Record<string, unknown>;
   }

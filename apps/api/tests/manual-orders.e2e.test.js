@@ -105,7 +105,6 @@ try {
     shippingMethod: { methodId: 'manual', title: 'Courier' },
     lines: [{ name: 'Manual product', quantity: 2, unitPriceMinor: '12500' }],
     shippingCollectedMinor: '1500',
-    localStatus: 'processing',
     tags: ['manual'],
     notes: 'Call first',
   };
@@ -116,6 +115,11 @@ try {
   });
   assert.equal(created.response.status, 201);
   assert.equal(created.body.order.origin, 'manual');
+  assert.equal(created.body.order.localStatus, 'confirmed');
+  const manualOrderId = created.body.order.id;
+  const missingProof = await request(`/api/v1/orders/${manualOrderId}`, { headers });
+  assert.equal(missingProof.response.status, 200);
+  assert.equal(missingProof.body.order.hasPaymentProof, false);
   assert.equal(created.body.order.orderNumber, 'MAN-000001');
   assert.equal(created.body.order.syncPolicy, 'never');
   assert.equal(created.body.order.inventoryPolicy, 'ignore');
@@ -172,6 +176,8 @@ try {
   );
   assert.equal(proofDownload.status, 200);
   assert.deepEqual(Buffer.from(await proofDownload.arrayBuffer()), proofBytes);
+  const withProof = await request(`/api/v1/orders/${manualOrderId}`, { headers });
+  assert.equal(withProof.body.order.hasPaymentProof, true);
 
   const database = new Database(databasePath);
   database
@@ -180,18 +186,24 @@ try {
   assert.equal(database.prepare('SELECT COUNT(*) AS count FROM connections').get().count, 0);
   database.close();
 
-  const updated = await request(`/api/v1/manual-orders/${created.body.order.id}`, {
+  const invalidStatus = await request(`/api/v1/manual-orders/${manualOrderId}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ version: 1, localStatus: 'awaiting-payment-proof' }),
+  });
+  assert.equal(invalidStatus.response.status, 400);
+  const updated = await request(`/api/v1/manual-orders/${manualOrderId}`, {
     method: 'PATCH',
     headers,
     body: JSON.stringify({
       version: 1,
-      localStatus: 'packed',
-      notes: 'Confirmed',
-      tags: ['packed'],
+      localStatus: 'cancelled',
+      notes: 'Customer cancelled',
+      tags: ['manual'],
     }),
   });
   assert.equal(updated.response.status, 200);
-  assert.equal(updated.body.order.localStatus, 'packed');
+  assert.equal(updated.body.order.localStatus, 'cancelled');
   assert.equal(updated.body.order.exportState, 'changed-after-export');
   assert.equal(typeof updated.body.order.staleExportAt, 'string');
   assert.equal(updated.body.order.syncPolicy, 'never');
@@ -199,11 +211,20 @@ try {
   const queried = await request('/api/v1/orders/query', {
     method: 'POST',
     headers: { cookie: headers.cookie },
-    body: JSON.stringify({ filter: { field: 'origin', operator: 'equals', value: 'manual' } }),
+    body: JSON.stringify({
+      filter: {
+        op: 'and',
+        children: [
+          { field: 'origin', operator: 'equals', value: 'manual' },
+          { field: 'localStatus', operator: 'equals', value: 'cancelled' },
+        ],
+      },
+    }),
   });
   assert.equal(queried.response.status, 200);
   assert.equal(queried.body.items.length, 1);
   assert.equal(queried.body.items[0].id, created.body.order.id);
+  assert.equal(queried.body.items[0].localStatus, 'cancelled');
 
   const seed = new SqliteStore(databasePath);
   const context = {
@@ -298,6 +319,20 @@ try {
   assert.equal(automaticOrder.body.order.amounts.taxMinor, '1400');
   assert.equal(automaticOrder.body.order.taxMode, 'store');
   assert.equal(automaticOrder.body.order.notes, '');
+  const changeAutomaticStatus = (version, localStatus) =>
+    request(`/api/v1/manual-orders/${automaticOrder.body.order.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ version, localStatus }),
+    });
+  const cancelled = await changeAutomaticStatus(automaticOrder.body.order.version, 'cancelled');
+  assert.equal(cancelled.response.status, 200);
+  assert.equal(cancelled.body.order.localStatus, 'cancelled');
+  const stale = await changeAutomaticStatus(automaticOrder.body.order.version, 'confirmed');
+  assert.equal(stale.response.status, 409);
+  const reconfirmed = await changeAutomaticStatus(cancelled.body.order.version, 'confirmed');
+  assert.equal(reconfirmed.response.status, 200);
+  assert.equal(reconfirmed.body.order.localStatus, 'confirmed');
   const legacyProof = await request(
     `/api/v1/manual-orders/${automaticOrder.body.order.id}/payment-proof`,
     {
@@ -374,6 +409,26 @@ try {
   }
   assert.equal(importState.body.batch.status, 'completed');
   assert.equal(importState.body.batch.completedCount, 1);
+  const imported = await request('/api/v1/orders/query', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      search: importState.body.batch.orders[0].orderNumber,
+      filter: {
+        op: 'and',
+        children: [
+          { field: 'origin', operator: 'equals', value: 'manual' },
+          { field: 'localStatus', operator: 'equals', value: 'confirmed' },
+        ],
+      },
+    }),
+  });
+  assert.equal(imported.response.status, 200);
+  assert.equal(imported.body.items.length, 1);
+  const importedDetail = await request(`/api/v1/orders/${imported.body.items[0].id}`, { headers });
+  assert.equal(importedDetail.body.order.localStatus, 'confirmed');
+  assert.equal(importedDetail.body.order.payment.status, 'pending');
+  assert.equal(importedDetail.body.order.hasPaymentProof, false);
   const duplicatedUpload = await request('/api/v1/manual-orders/imports/preview', {
     method: 'POST',
     headers: uploadHeaders,

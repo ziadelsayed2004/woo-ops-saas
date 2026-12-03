@@ -69,7 +69,8 @@ The manual orders tab shares the order grid, search, saved filters, cursor pagin
 detail drawer and export/print dialog with imported orders. It displays local status instead of
 platform status and omits the Woo export-status column. Excel and shipping sheets use the same
 Arabic column layout as Woo orders; the manual order number and local status come from the saved
-local snapshot. Confirmed manual orders expose their transfer proof in the payment detail tab.
+local snapshot. Manual orders start as confirmed and can be cancelled from order details. Both
+states show attached transfer proof in the payment detail tab when it is available.
 
 Sections follow the same structure as imported order detail. Selecting a synced product creates a
 snapshot and explicitly states that remote stock will not change. Free-form lines require name,

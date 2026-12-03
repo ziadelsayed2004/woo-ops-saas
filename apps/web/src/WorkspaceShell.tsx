@@ -12,6 +12,7 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  type SlideProps,
   Stack,
   Toolbar,
   Tooltip,
@@ -90,6 +91,11 @@ export function WorkspaceShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const copy = getShellCopy(locale);
+  const drawerAnchor = direction === 'rtl' ? 'right' : 'left';
+  // The paper uses a physical anchor. Override MUI's RTL mirroring for the slide.
+  const mobileDrawerTransition: Pick<SlideProps, 'direction'> = {
+    direction: drawerAnchor === 'right' ? 'left' : 'right',
+  };
 
   const drawer = (mobile = false) => (
     <Stack
@@ -254,7 +260,8 @@ export function WorkspaceShell({
         variant="temporary"
         open={mobileOpen}
         onClose={() => setMobileOpen(false)}
-        anchor={direction === 'rtl' ? 'right' : 'left'}
+        anchor={drawerAnchor}
+        slotProps={{ paper: { dir: direction }, transition: mobileDrawerTransition }}
         ModalProps={{ keepMounted: false }}
         className="workspace-shell__mobile-drawer"
       >
@@ -262,7 +269,7 @@ export function WorkspaceShell({
       </Drawer>
       <Drawer
         variant="permanent"
-        anchor={direction === 'rtl' ? 'right' : 'left'}
+        anchor={drawerAnchor}
         open
         className={`workspace-shell__desktop-drawer workspace-shell__drawer--${collapsed ? 'collapsed' : 'expanded'}`}
       >

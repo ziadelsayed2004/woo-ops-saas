@@ -37,13 +37,17 @@ preview. Closing the dialog does not cancel the worker. The last import ID is st
 to the signed-in account, so its progress can be reopened after a refresh. The preview lists up to
 twenty orders and their saved numbers; API responses contain all bounded preview orders.
 
-Imported orders use the normal **awaiting payment proof** workflow, `origin=manual`,
-`syncPolicy=never`, and `inventoryPolicy=ignore`. No WooCommerce mutation or stock change occurs.
+Imported orders start as **confirmed**, including rows still queued from a preview created before
+this change. Transfer proof is optional and each import still records its transfer payment as
+pending. Orders use `origin=manual`, `syncPolicy=never`, and `inventoryPolicy=ignore`.
 An account reset also clears import snapshots and reference mappings. A completed import queues a
 manual-only analytics rebuild; stopping a partial import also refreshes manual metrics.
 
 ## API
 
+- `POST /api/v1/manual-orders`: creates a confirmed manual order.
+- `PATCH /api/v1/manual-orders/:orderId`: accepts `localStatus` of `confirmed` or `cancelled`
+  with the current order version. A status-only change preserves the payment, items and totals.
 - `GET /api/v1/manual-orders/imports/template`: authenticated order writers download the cached blank XLSX.
 - `POST /api/v1/manual-orders/imports/preview`: XLSX bytes with MIME
   `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`; returns `{ issues, batch }`.
@@ -56,6 +60,8 @@ Migration 28 adds import snapshots and account-scoped reference mappings, withou
 rewriting existing orders. Orders and their reference mappings are protected by composite account
 foreign keys. Existing export and invoice formats continue to use the ordinary manual orders.
 An account/SKU index on active catalog records avoids scanning the product catalog for every row.
+Migration 30 maps existing manual workflow statuses to `confirmed` or `cancelled` and queues a
+manual analytics rebuild for affected accounts. It preserves recorded payment and receipt data.
 
 ## Analytics
 

@@ -1,6 +1,10 @@
 export * from './tax.js';
 export * from './finance.js';
 export type Origin = 'woo' | 'manual';
+export const MANUAL_ORDER_STATUSES = ['confirmed', 'cancelled'] as const;
+export type ManualOrderStatus = (typeof MANUAL_ORDER_STATUSES)[number];
+export const isManualOrderStatus = (value: unknown): value is ManualOrderStatus =>
+  MANUAL_ORDER_STATUSES.some((status) => status === value);
 export type SyncPolicy = 'read-only' | 'never';
 export type InventoryPolicy = 'observe' | 'ignore';
 export type Money = { amountMinor: string; currency: string };

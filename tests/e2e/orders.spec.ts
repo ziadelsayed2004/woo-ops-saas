@@ -84,6 +84,8 @@ const manualOrder = {
   connectionId: undefined,
   remoteStatus: undefined,
   localStatus: 'confirmed',
+  version: 1,
+  hasPaymentProof: true,
   syncPolicy: 'never',
   inventoryPolicy: 'ignore',
 };
@@ -232,7 +234,15 @@ test('manual grid filters local status, paginates and opens the shared detail dr
         hasMore: true,
         nextCursor: 'manual-page-2',
         totalCount: 2,
-        facets: [{ field: 'localStatus', values: [{ value: 'confirmed', count: 2 }] }],
+        facets: [
+          {
+            field: 'localStatus',
+            values: [
+              { value: 'confirmed', count: 2 },
+              { value: 'awaiting-payment-proof', count: 1 },
+            ],
+          },
+        ],
       },
     });
   });
@@ -247,6 +257,8 @@ test('manual grid filters local status, paginates and opens the shared detail dr
   );
   await expect(table.getByText('Confirmed')).toBeVisible();
   await page.getByRole('combobox', { name: 'Status', exact: true }).click();
+  await expect(page.getByRole('option', { name: 'Cancelled', exact: true })).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Awaiting transfer proof' })).toHaveCount(0);
   await page.getByRole('option', { name: 'Confirmed', exact: true }).click();
   await expect
     .poll(() => JSON.stringify(queries.at(-1)?.filter))
@@ -287,6 +299,40 @@ test('manual grid filters local status, paginates and opens the shared detail dr
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(390);
   await page.screenshot({ path: testInfo.outputPath('manual-grid-mobile-ar.png'), fullPage: true });
+});
+
+test('cancels a confirmed manual order without changing payment proof and refreshes the grid', async ({
+  page,
+}) => {
+  await mockOrderApi(page);
+  let current = { ...manualOrder, hasPaymentProof: false };
+  const patches: unknown[] = [];
+  await page.route('**/api/v1/orders/query', (route) =>
+    route.fulfill({ json: { items: [current], nextCursor: null, hasMore: false } }),
+  );
+  await page.route('**/api/v1/orders/manual-order-1', (route) =>
+    route.fulfill({ json: { order: current } }),
+  );
+  await page.route('**/api/v1/manual-orders/manual-order-1', (route) => {
+    patches.push(route.request().postDataJSON());
+    current = { ...current, localStatus: 'cancelled', version: 2 };
+    return route.fulfill({ json: { order: current } });
+  });
+  await page.goto('/manual');
+  await page.getByRole('button', { name: 'English' }).click();
+  await page.getByTestId('order-row-manual-order-1').click();
+  await page.getByRole('tab', { name: 'Payment, shipping & tax' }).click();
+  await expect(page.getByRole('link', { name: 'Transfer proof' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Summary' }).click();
+  await page.getByRole('button', { name: 'Cancel manual order' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Cancel manual order' });
+  await expect(dialog).toBeVisible();
+  expect(patches).toEqual([]);
+  await dialog.getByRole('button', { name: 'Confirm cancellation' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cancel manual order' })).toHaveCount(0);
+  await expect(page.getByTestId('order-row-manual-order-1').getByText('Cancelled')).toBeVisible();
+  expect(patches).toEqual([{ version: 1, localStatus: 'cancelled' }]);
 });
 
 test('manual selections download Woo-layout Excel, shipping sheets and all PDF types without clearing selection @orders @exports', async ({
@@ -1127,6 +1173,48 @@ test('keeps a saved filter selected, applies its exact query and deletes it', as
   await page.locator('#saved-order-filters button.MuiButton-colorError').click();
   await expect.poll(() => deleted).toBe(true);
   await expect(page.getByText('Processing orders')).toHaveCount(0);
+});
+
+test('uses the confirmed status when opening a legacy manual saved filter', async ({ page }) => {
+  const queries = await mockOrderApi(page);
+  await page.route('**/api/v1/saved-views', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'manual-proof-status',
+            name: 'Legacy manual orders',
+            query: {
+              search: 'Ahmed',
+              filter: {
+                op: 'and',
+                children: [
+                  { field: 'source', operator: 'equals', value: 'manual' },
+                  {
+                    op: 'and',
+                    children: [
+                      { field: 'localStatus', operator: 'equals', value: 'awaiting-payment-proof' },
+                      { field: 'shippingMethod', operator: 'contains', value: 'delivery' },
+                    ],
+                  },
+                ],
+              },
+            },
+            columns: ['orderNumber', 'localStatus'],
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/manual');
+  await page.locator('button[aria-controls="saved-order-filters"]').click();
+  await page.getByTestId('saved-order-filters').getByRole('combobox').click();
+  await page.getByRole('option', { name: 'Legacy manual orders' }).click();
+  await expect.poll(() => queries.at(-1)?.search).toBe('Ahmed');
+  const filter = JSON.stringify(queries.at(-1)?.filter);
+  expect(filter).toContain('"field":"localStatus","operator":"equals","value":"confirmed"');
+  expect(filter).toContain('"field":"shippingMethod","operator":"contains","value":"delivery"');
+  expect(filter).not.toContain('awaiting-payment-proof');
 });
 
 test('keeps a deterministic visual baseline for the Arabic workspace @visual @orders', async ({

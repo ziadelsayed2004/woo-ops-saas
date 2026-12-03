@@ -32,7 +32,6 @@ export type ManualValidationMessage =
   | 'feesInvalid'
   | 'notesLong'
   | 'tagsInvalid'
-  | 'proofRequired'
   | 'proofType'
   | 'proofSize'
   | 'taxUnavailable'
@@ -75,7 +74,7 @@ export const validateManualProof = (
   types: readonly string[] = ['image/jpeg', 'image/png', 'application/pdf'],
   maxBytes = 5 * 1024 * 1024,
 ): ManualIssue | null => {
-  if (!proof) return { field: 'proof', message: 'proofRequired' };
+  if (!proof) return null;
   if (!types.includes(proof.type)) return { field: 'proof', message: 'proofType' };
   if (!Number.isSafeInteger(proof.size) || proof.size < 1 || proof.size > maxBytes)
     return { field: 'proof', message: 'proofSize' };
