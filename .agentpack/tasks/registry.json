@@ -3695,5 +3695,20 @@
       "acceptance": ["New and queued Excel imports create confirmed manual orders","Updated manual status does not change payment or WooCommerce","Filtering and manual cancellation use the supported statuses","The Arabic sidebar opens and closes from the right and respects reduced motion"],
       "validation": ["npm run typecheck","npm run test:integration","npm run test:tenant-isolation","npm run test:e2e"]
     }
+    ,{
+      "id": "T0970",
+      "epic": "E09",
+      "title": "Refine finance dashboard and speed up its queries",
+      "type": "fix",
+      "phase": 9,
+      "priority": "P1",
+      "estimate": "M",
+      "parallelGroup": "finance-workspace",
+      "dependencies": ["T0969"],
+      "references": ["AGENTS.md",".agentpack/product/UI_SPEC.md",".agentpack/architecture/TESTING.md","docs/finance-workspace-plan.md"],
+      "scope": ["Redesign the finance dashboard and navigation with neutral surfaces, grouped amounts and responsive cards","Fix RTL tab selection visuals and keep dark fields transparent, including focused and autofilled fields","Measure and reduce finance query latency"],
+      "acceptance": ["Show balances, working quick actions and structured detail with bilingual responsive layouts","Keep tab selection inside its strip and fields transparent on focus and autofill","Verify finance query results, performance and Playwright layouts"],
+      "validation": ["npm run typecheck","npm run test:integration","npm run test:tenant-isolation","npm run test:e2e"]
+    }
   ]
 }

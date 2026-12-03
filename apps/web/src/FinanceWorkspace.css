@@ -3,14 +3,21 @@
 .finance-dialog.MuiDialogContent-root {
   display: grid;
   gap: 16px;
-  min-width: 0;
+  min-inline-size: 0;
   grid-template-columns: minmax(0, 1fr);
 }
+
+.finance-workspace {
+  --finance-spacing: clamp(12px, 1.35vw, 22px);
+  gap: var(--finance-spacing);
+}
+
 .finance-lock {
   max-width: 480px;
   margin: 32px auto;
   padding: 24px;
 }
+
 .finance-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -18,56 +25,357 @@
   justify-content: flex-start;
   gap: 12px;
 }
-.finance-toolbar h1 {
-  margin-inline-end: auto;
+
+.finance-heading {
+  justify-content: space-between;
 }
-.finance-panel {
-  padding: 16px;
+
+.finance-heading .MuiButton-root {
+  min-block-size: 40px;
+  gap: 6px;
 }
+
+.finance-heading .MuiButton-startIcon,
+.finance-quick-actions .MuiButton-startIcon {
+  margin: 0;
+}
+
+.finance-surface.MuiPaper-root {
+  background-color: var(--surface);
+  border-color: var(--border);
+  min-inline-size: 0;
+}
+
+.finance-overview-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--finance-spacing);
+}
+
+.finance-balance-panel,
+.finance-quick-panel {
+  padding: var(--finance-spacing);
+  display: grid;
+  align-content: start;
+  min-inline-size: 0;
+  gap: 12px;
+}
+
+.finance-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.finance-heading-icon {
+  inline-size: 34px;
+  block-size: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--primary);
+}
+
+.finance-balance-values,
+.finance-quick-actions,
 .finance-fields,
 .finance-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 147px), 1fr));
+  gap: 10px;
+  min-inline-size: 0;
 }
-.finance-metric {
-  padding: 12px;
+
+.finance-balance-values {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+}
+
+.finance-balance-value.MuiButtonBase-root,
+.finance-metric.MuiButtonBase-root {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-soft);
+  min-inline-size: 0;
+  padding: 10px 12px;
+  color: var(--text);
+  text-align: start;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
+}
+
+.finance-balance-value.MuiButtonBase-root:hover,
+.finance-metric.MuiButtonBase-root:hover {
+  border-color: var(--primary);
+  background-color: var(--surface-hover);
+}
+
+.finance-balance-value.MuiButtonBase-root:focus-visible,
+.finance-metric.MuiButtonBase-root:focus-visible,
+.finance-disclosure__toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.finance-balance-value.MuiButtonBase-root {
   display: grid;
-  gap: 4px;
-  align-content: start;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  overflow-wrap: anywhere;
 }
-.finance-metric .MuiButton-root {
+
+.finance-balance-value strong {
+  font: 700 clamp(19px, 2.2vw, 31px) / 1.25 var(--font-number);
+  font-variant-numeric: tabular-nums;
+}
+
+.finance-balance-value__currency {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 2px 7px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+[dir='rtl'] .finance-balance-value > svg {
+  transform: scaleX(-1);
+}
+
+.finance-quick-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.finance-quick-actions .MuiButton-root:last-child {
+  grid-column: span 2;
+}
+
+.finance-quick-actions .MuiButton-root {
+  gap: 7px;
   justify-content: flex-start;
   text-align: start;
-  padding-inline: 0;
+  padding-inline: 10px;
+  min-inline-size: 0;
+  min-block-size: 42px;
 }
+
+.finance-tabs .MuiTabs-root {
+  padding: 4px;
+  min-block-size: 48px;
+}
+
+.finance-tabs .MuiTabs-list {
+  gap: 4px;
+}
+
+.finance-tabs .MuiTabs-indicator {
+  display: none;
+}
+
+.finance-tabs .MuiTab-root {
+  min-block-size: 40px;
+  min-inline-size: 0;
+  padding: 5px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  line-height: 1.4;
+  white-space: nowrap;
+  transition:
+    color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.finance-tabs .MuiTab-root.Mui-selected {
+  color: var(--primary);
+  background-color: var(--navigation-pill);
+  border-color: var(--border);
+  font-weight: 700;
+}
+
+.finance-tabs .MuiTab-root.Mui-focusVisible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.finance-tabs .MuiTabScrollButton-root {
+  inline-size: 30px;
+}
+
+.finance-panel {
+  padding: var(--finance-spacing);
+}
+
+.finance-fields > * {
+  min-inline-size: 0;
+}
+
+.finance-fields > .MuiButton-root {
+  min-block-size: 44px;
+}
+
+.finance-results,
+.finance-currency-metrics,
+.finance-disclosure__content {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.finance-results,
+.finance-disclosure__content {
+  gap: 14px;
+}
+
+.finance-metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.finance-metric.MuiButtonBase-root {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: space-between;
+  justify-items: start;
+  min-block-size: 88px;
+}
+
+.finance-metric__label {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.finance-metric strong {
+  font: 700 clamp(15px, 1.45vw, 22px) / 1.4 var(--font-number);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.finance-disclosure__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-block-size: 46px;
+  padding: 8px var(--finance-spacing);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  list-style: none;
+  color: var(--text);
+  font-weight: 700;
+}
+
+.finance-disclosure__toggle::-webkit-details-marker {
+  display: none;
+}
+
+.finance-disclosure__toggle:hover {
+  background-color: var(--surface-hover);
+}
+
+.finance-disclosure__toggle > svg {
+  color: var(--primary);
+  flex-shrink: 0;
+  transition: transform var(--motion-panel) var(--ease-out);
+}
+
+.finance-disclosure[open] > summary > svg {
+  transform: rotate(180deg);
+}
+
+.finance-disclosure__content {
+  padding: 4px var(--finance-spacing) var(--finance-spacing);
+}
+
 .finance-dialog.MuiDialogContent-root {
   padding-block-start: 12px;
 }
+
 .finance-contribution-dialog .MuiDialog-paper {
   max-width: 900px;
 }
+
 .finance-contribution-kind {
   display: flex;
   align-items: center;
   gap: 8px;
 }
+
 .finance-editor .MuiDialog-paper {
   max-width: 600px;
 }
+
 .finance-table {
-  max-width: 100%;
+  max-inline-size: 100%;
   overflow-x: auto;
 }
+
 .finance-table .MuiTable-root {
-  min-width: 620px;
+  min-inline-size: 620px;
 }
+
 .finance-table .MuiTableCell-root {
   white-space: nowrap;
 }
+
+.finance-table--compact .MuiTable-root {
+  min-inline-size: 0;
+  table-layout: fixed;
+}
+
+.finance-table--compact .MuiTableCell-root {
+  padding-inline: 8px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.finance-table--compact .MuiTableCell-root:first-child {
+  inline-size: 44%;
+}
+
+.finance-table--compact .MuiButton-root {
+  min-inline-size: 0;
+  justify-content: flex-start;
+  padding-inline: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+@media (min-width: 600px) {
+  .finance-quick-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .finance-metrics {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 164px), 1fr));
+  }
+}
+
+@media (min-width: 1040px) {
+  .finance-overview-header {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 600px) {
   .finance-lock {
     margin: 12px auto;
     padding: 16px;
+  }
+
+  .finance-tabs .MuiTab-root {
+    padding-inline: 10px;
+  }
+
+  .finance-tabs .MuiTabScrollButton-root {
+    inline-size: 24px;
+  }
+
+  :is(.finance-editor, .finance-contribution-dialog, .finance-detail-dialog) .MuiDialog-paper {
+    margin: 12px;
+    max-inline-size: calc(100% - 24px);
+    max-block-size: calc(100% - 24px);
   }
 }

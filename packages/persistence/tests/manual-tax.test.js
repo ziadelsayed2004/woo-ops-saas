@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { SqliteStore } from '../dist/index.js';
+import { schemaVersion, SqliteStore } from '../dist/index.js';
 
 const store = new SqliteStore(':memory:');
 const accountId = randomUUID();
@@ -277,7 +277,7 @@ test('migration 23 upgrades a schema-22 database without changing existing order
     database = new SqliteStore(path);
     assert.equal(
       database.db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get().version,
-      30,
+      schemaVersion,
     );
     assert.ok(
       database.db

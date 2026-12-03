@@ -60,7 +60,8 @@ const ORDER_NET =
   'MAX(0, CAST(o.grand_total_minor AS INTEGER)-ABS(CAST(o.refund_minor AS INTEGER)))';
 const ALLOCATED =
   "(SELECT COALESCE(SUM(a.amount),0) FROM finance_allocations a JOIN finance_entries e ON e.account_id=a.account_id AND e.id=a.entry_id WHERE a.account_id=o.account_id AND a.order_id=o.id AND e.status='posted')";
-const OUTSTANDING = 'MAX(0,' + ORDER_NET + '-' + ALLOCATED + ')';
+const outstandingAmount = (allocated: string) => 'MAX(0,' + ORDER_NET + '-' + allocated + ')';
+const OUTSTANDING = outstandingAmount(ALLOCATED);
 const ORDER_SELECT =
   "o.id,o.order_number,o.origin,COALESCE(NULLIF(o.remote_status,''),o.local_status) AS status, " +
   SALE_DATE +
@@ -75,10 +76,13 @@ const ENTRY_SELECT =
   'id,kind,status,event_date,ledger_id,target_ledger_id,currency,CAST(amount AS TEXT) amount,CAST(fee AS TEXT) fee,CAST(received AS TEXT) received,direction,category,reference,notes,payment_method,employee_id,period,lines_json,reversed_at,reversal_reason,EXISTS (SELECT 1 FROM finance_attachments a WHERE a.account_id=finance_entries.account_id AND a.entry_id=finance_entries.id) AS attached';
 const INCOMING =
   "kind IN ('opening','income','settlement') OR (kind='adjustment' AND direction='in')";
+const ENTRY_DELTA =
+  "CASE WHEN kind='settlement' THEN received WHEN " + INCOMING + ' THEN amount ELSE -amount END';
 const MOVEMENTS =
-  "WITH base AS (SELECT *,CASE WHEN kind='settlement' THEN received WHEN " +
-  INCOMING +
-  " THEN amount ELSE -amount END AS delta FROM finance_entries WHERE account_id=? AND status IN ('posted','reversed'))," +
+  'WITH base AS (SELECT id,account_id,kind,status,event_date,ledger_id,target_ledger_id,currency,' +
+  'amount,fee,received,category,reference,reversed_at,' +
+  ENTRY_DELTA +
+  " AS delta FROM finance_entries WHERE account_id=? AND status IN ('posted','reversed'))," +
   ' movements AS (SELECT base.*,ledger_id AS movement_account,event_date AS movement_date,delta AS movement_amount,1 AS sign FROM base' +
   " UNION ALL SELECT base.*,target_ledger_id,event_date,amount,1 FROM base WHERE kind='transfer'" +
   " UNION ALL SELECT base.*,ledger_id,substr(reversed_at,1,10),-delta,-1 FROM base WHERE status='reversed'" +
@@ -262,10 +266,18 @@ export class FinanceRepository {
     this.owner(context);
     return this.db
       .prepare(
-        MOVEMENTS +
-          'SELECT a.id,a.name,a.kind,a.currency,CAST(COALESCE((SELECT SUM(m.movement_amount) FROM movements m WHERE m.movement_account=a.id),0) AS TEXT) AS balance FROM finance_accounts a WHERE a.account_id=? ORDER BY a.name,a.id',
+        // A reversed entry and its inverse cancel in an all-time balance.
+        'WITH posted_movements AS (SELECT ledger_id, ' +
+          ENTRY_DELTA +
+          " AS amount FROM finance_entries WHERE account_id=? AND status='posted'" +
+          ' UNION ALL SELECT target_ledger_id,amount FROM finance_entries' +
+          " WHERE account_id=? AND status='posted' AND kind='transfer')," +
+          ' balances AS (SELECT ledger_id,SUM(amount) AS amount FROM posted_movements GROUP BY ledger_id)' +
+          ' SELECT a.id,a.name,a.kind,a.currency,CAST(COALESCE(b.amount,0) AS TEXT) AS balance' +
+          ' FROM finance_accounts a LEFT JOIN balances b ON b.ledger_id=a.id' +
+          ' WHERE a.account_id=? ORDER BY a.name,a.id',
       )
-      .all(context.accountId, context.accountId)
+      .all(context.accountId, context.accountId, context.accountId)
       .map((row) => ({
         id: field(row, 'id'),
         name: field(row, 'name'),
@@ -742,20 +754,24 @@ export class FinanceRepository {
     }
     const salesTotals = this.db
       .prepare(
-        "SELECT o.currency,CAST(SUM(CASE WHEN o.origin='woo' THEN " +
+        // Aggregate each posted allocation once and read sales from the covering finance index.
+        'WITH posted_allocations AS (SELECT a.order_id,SUM(a.amount) AS amount' +
+          ' FROM finance_allocations a JOIN finance_entries e ON e.account_id=a.account_id AND e.id=a.entry_id' +
+          " WHERE a.account_id=? AND e.status='posted' GROUP BY a.order_id)" +
+          " SELECT o.currency,CAST(SUM(CASE WHEN o.origin='woo' THEN " +
           ORDER_NET +
           ' ELSE 0 END) AS TEXT) AS wooSales,' +
           "CAST(SUM(CASE WHEN o.origin='manual' THEN " +
           ORDER_NET +
           ' ELSE 0 END) AS TEXT) AS manualSales,' +
           'CAST(SUM(ABS(CAST(o.refund_minor AS INTEGER))) AS TEXT) AS refunds,CAST(SUM(' +
-          OUTSTANDING +
-          ') AS TEXT) AS outstanding ' +
-          'FROM orders o WHERE ' +
+          outstandingAmount('COALESCE(p.amount,0)') +
+          ') AS TEXT) AS outstanding FROM orders o INDEXED BY finance_orders_date' +
+          ' LEFT JOIN posted_allocations p ON p.order_id=o.id WHERE ' +
           sales.conditions.join(' AND ') +
           ' GROUP BY o.currency',
       )
-      .all(...sales.params);
+      .all(context.accountId, ...sales.params);
     const cash = this.db
       .prepare(
         MOVEMENTS +

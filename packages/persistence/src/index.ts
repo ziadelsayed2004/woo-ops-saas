@@ -1,5 +1,5 @@
 import { SqliteDatabase } from './sqlite.js';
-import { financeMigration } from './finance-schema.js';
+import { financeLookupMigration, financeMigration } from './finance-schema.js';
 export { FinanceRepository } from './finance.js';
 import {
   listRecovery,
@@ -1859,7 +1859,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = 30;
+export const schemaVersion = 31;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2588,6 +2588,7 @@ const migrations: readonly Migration[] = [
       WHERE origin = 'manual' AND local_status NOT IN ('confirmed', 'cancelled');
     `,
   },
+  financeLookupMigration,
 ];
 
 const MAX_SELECTION_IDS = 5_000;

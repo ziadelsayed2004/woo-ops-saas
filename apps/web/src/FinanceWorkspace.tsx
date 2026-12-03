@@ -4,7 +4,7 @@ import {
   Alert,
   Box,
   Button,
-  Card,
+  ButtonBase,
   Chip,
   CircularProgress,
   Dialog,
@@ -24,6 +24,15 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import AccountBalanceWalletOutlined from '@mui/icons-material/AccountBalanceWalletOutlined';
+import Add from '@mui/icons-material/Add';
+import ArrowDownward from '@mui/icons-material/ArrowDownward';
+import ArrowUpward from '@mui/icons-material/ArrowUpward';
+import ChevronRight from '@mui/icons-material/ChevronRight';
+import ExpandMore from '@mui/icons-material/ExpandMore';
+import LockOutlined from '@mui/icons-material/LockOutlined';
+import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
+import SwapHoriz from '@mui/icons-material/SwapHoriz';
 import {
   FINANCE_KINDS,
   type FinanceAccount,
@@ -48,6 +57,17 @@ type CollectibleOrder = FinanceOrder & { outstanding: string };
 type Page<T> = { rows: T[]; nextCursor: string | null };
 const emptyPage = { rows: [], nextCursor: null };
 const blankFilters = { from: '', to: '', currency: '', source: '', ledgerId: '', category: '' };
+const primaryMetrics = ['income', 'expenses', 'outstanding', 'collected'] as const;
+const breakdownMetrics = [
+  'wooSales',
+  'manualSales',
+  'refunds',
+  'fees',
+  'variance',
+  'payroll',
+] as const;
+type SummaryMetric = (typeof primaryMetrics)[number] | (typeof breakdownMetrics)[number];
+const groupedAmount = new Intl.NumberFormat('en-US');
 type ContributionReport = {
   metric: FinanceContributionMetric;
   currency: string;
@@ -70,14 +90,15 @@ const toMinor = (value: string) => {
   if (!match) throw new Error('FINANCE_AMOUNT_INVALID');
   return String(BigInt(match[1]!) * 100n + BigInt((match[2] ?? '').padEnd(2, '0')));
 };
-const decimal = (amount: string) => {
+const decimal = (amount: string, grouped = false) => {
   const minor = BigInt(amount);
   const abs = minor < 0n ? -minor : minor;
-  return (minor < 0n ? '-' : '') + String(abs / 100n) + '.' + String(abs % 100n).padStart(2, '0');
+  const whole = grouped ? groupedAmount.format(abs / 100n) : String(abs / 100n);
+  return (minor < 0n ? '-' : '') + whole + '.' + String(abs % 100n).padStart(2, '0');
 };
 const money = (amount: string, currency: string) => (
   <bdi dir="ltr">
-    {decimal(amount)} {currency}
+    {decimal(amount, true)} {currency}
   </bdi>
 );
 const isCollectibleOrder = (order: FinanceOrder): order is CollectibleOrder =>
@@ -163,11 +184,15 @@ export function FinanceWorkspace({
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [setupLoading, setSetupLoading] = useState(true);
   const [error, setError] = useState<Key | null>(null);
   const [accounts, setAccounts] = useState<FinanceAccount[]>([]);
   const [employees, setEmployees] = useState<FinanceEmployee[]>([]);
   const [summary, setSummary] = useState<FinanceSummary[]>([]);
   const [categories, setCategories] = useState<CategoryTotal[]>([]);
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [categoriesLoading, setCategoriesLoading] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [entries, setEntries] = useState<Page<FinanceEntry>>(emptyPage);
   const [orders, setOrders] = useState<Page<FinanceOrder>>(emptyPage);
   const [selection, setSelection] = useState<CollectibleOrder[]>([]);
@@ -183,11 +208,14 @@ export function FinanceWorkspace({
     setLocked(true);
     setPin('');
     setAccounts([]);
+    setSetupLoading(true);
     setEmployees([]);
     setEntries(emptyPage);
     setOrders(emptyPage);
     setSummary([]);
     setCategories([]);
+    setCategoriesOpen(false);
+    setDetailsOpen(false);
     setSelection([]);
     setEditor(null);
     setDetail(null);
@@ -248,29 +276,40 @@ export function FinanceWorkspace({
     if (locked) return;
     const controller = new AbortController();
     const { signal } = controller;
+    void api('setup', undefined, signal)
+      .then(
+        (response) =>
+          response.json() as Promise<{ accounts: FinanceAccount[]; employees: FinanceEmployee[] }>,
+      )
+      .then((setup) => {
+        if (signal.aborted) return;
+        setAccounts(setup.accounts);
+        setEmployees(setup.employees);
+        touch();
+      })
+      .catch((failure: unknown) => {
+        if (!signal.aborted) failed(failure);
+      })
+      .finally(() => {
+        if (!signal.aborted) setSetupLoading(false);
+      });
+    return () => controller.abort();
+  }, [locked, revision]);
+
+  useEffect(() => {
+    if (locked) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     const resource = tab === 'orders' ? 'orders' : tab === 'overview' ? 'summary' : 'entries';
     setLoading(true);
     setError(null);
     setEntries(emptyPage);
     setOrders(emptyPage);
-    setSummary([]);
-    void Promise.all([
-      api('setup', undefined, signal).then(
-        (response) =>
-          response.json() as Promise<{ accounts: FinanceAccount[]; employees: FinanceEmployee[] }>,
-      ),
-      api(resource + '?' + params(), undefined, signal).then((response) => response.json()),
-      tab === 'overview'
-        ? api('categories?' + params(), undefined, signal).then(
-            (response) => response.json() as Promise<CategoryTotal[]>,
-          )
-        : Promise.resolve([]),
-    ])
-      .then(([setup, result, breakdown]) => {
+    if (tab === 'overview') setSummary([]);
+    void api(resource + '?' + params(), undefined, signal)
+      .then((response) => response.json())
+      .then((result: unknown) => {
         if (signal.aborted) return;
-        setAccounts(setup.accounts);
-        setEmployees(setup.employees);
-        setCategories(breakdown);
         if (tab === 'orders') setOrders(result as Page<FinanceOrder>);
         else if (tab === 'overview') setSummary(result as FinanceSummary[]);
         else setEntries(result as Page<FinanceEntry>);
@@ -284,6 +323,28 @@ export function FinanceWorkspace({
       });
     return () => controller.abort();
   }, [locked, tab, applied, orderMetric, revision]);
+
+  useEffect(() => {
+    if (locked || tab !== 'overview' || !categoriesOpen) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setCategoriesLoading(true);
+    setCategories([]);
+    void api('categories?' + params(), undefined, signal)
+      .then((response) => response.json() as Promise<CategoryTotal[]>)
+      .then((result) => {
+        if (signal.aborted) return;
+        setCategories(result);
+        touch();
+      })
+      .catch((failure: unknown) => {
+        if (!signal.aborted) failed(failure);
+      })
+      .finally(() => {
+        if (!signal.aborted) setCategoriesLoading(false);
+      });
+    return () => controller.abort();
+  }, [locked, tab, applied, revision, categoriesOpen]);
   const run = async (operation: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -397,20 +458,7 @@ export function FinanceWorkspace({
       ...(category === undefined ? {} : { category }),
     });
   };
-  const metrics = [
-    'balance',
-    'income',
-    'expenses',
-    'wooSales',
-    'manualSales',
-    'refunds',
-    'outstanding',
-    'collected',
-    'fees',
-    'variance',
-    'payroll',
-  ] as const;
-  const openMetric = (key: (typeof metrics)[number], total: FinanceSummary) => {
+  const openMetric = (key: SummaryMetric, total: FinanceSummary) => {
     if (key === 'wooSales' || key === 'manualSales' || key === 'refunds' || key === 'outstanding') {
       const next = {
         ...applied,
@@ -430,12 +478,47 @@ export function FinanceWorkspace({
       (!applied.ledgerId || account.id === applied.ledgerId) &&
       (!applied.currency || account.currency === applied.currency),
   );
+  const balances = new Map<string, bigint>();
+  for (const account of displayedAccounts) {
+    const currencyBalance = balances.get(account.currency) ?? 0n;
+    balances.set(account.currency, currencyBalance + BigInt(account.balance));
+  }
+  if (tab === 'overview' && !loading && !applied.ledgerId) {
+    for (const total of summary) {
+      if (
+        (!applied.currency || total.currency === applied.currency) &&
+        !balances.has(total.currency)
+      )
+        balances.set(total.currency, BigInt(total.balance));
+    }
+  }
+  const hasTransferAccounts =
+    new Set(accounts.map((account) => account.currency)).size < accounts.length;
+  const renderMetrics = (keys: readonly SummaryMetric[], total: FinanceSummary) => (
+    <Box className="finance-metrics">
+      {keys.map((key) => (
+        <ButtonBase
+          className="finance-metric"
+          key={key}
+          aria-label={t(key)}
+          aria-describedby={'finance-metric-' + key + '-' + total.currency}
+          onClick={() => openMetric(key, total)}
+        >
+          <span className="finance-metric__label">{t(key)}</span>
+          <strong id={'finance-metric-' + key + '-' + total.currency}>
+            {money(total[key], total.currency)}
+          </strong>
+        </ButtonBase>
+      ))}
+    </Box>
+  );
   return (
-    <Box className="finance-workspace">
-      <Box className="finance-toolbar">
+    <Box className="finance-workspace" data-testid="finance-workspace">
+      <Box className="finance-toolbar finance-heading">
         {title}
         <Button
           variant="outlined"
+          startIcon={<LockOutlined />}
           disabled={busy}
           onClick={() =>
             void run(async () => {
@@ -447,7 +530,109 @@ export function FinanceWorkspace({
           {t('lock')}
         </Button>
       </Box>
-      <Paper variant="outlined">
+      <Box className="finance-overview-header" data-testid="finance-overview-header">
+        <Paper
+          className="finance-balance-panel finance-surface"
+          variant="outlined"
+          component="section"
+          aria-labelledby="finance-balance-title"
+          data-testid="finance-balances"
+        >
+          <Box className="finance-card-heading">
+            <span className="finance-heading-icon">
+              <AccountBalanceWalletOutlined fontSize="small" />
+            </span>
+            <Typography id="finance-balance-title" variant="h6" component="h2">
+              {t('balance')}
+            </Typography>
+          </Box>
+          {setupLoading ? (
+            <CircularProgress size={20} aria-label={t('loading')} />
+          ) : balances.size > 0 ? (
+            <Box className="finance-balance-values">
+              {Array.from(balances, ([currency, amount]) => (
+                <ButtonBase
+                  key={currency}
+                  className="finance-balance-value"
+                  onClick={() => inspectContributions('balance', currency, String(amount))}
+                >
+                  <strong>
+                    <bdi>{decimal(String(amount), true)}</bdi>
+                  </strong>{' '}
+                  <span className="finance-balance-value__currency">
+                    <bdi>{currency}</bdi>
+                  </span>
+                  <ChevronRight fontSize="small" aria-hidden="true" />
+                </ButtonBase>
+              ))}
+            </Box>
+          ) : (
+            <Typography color="text.secondary" variant="body2">
+              {t('noBalance')}
+            </Typography>
+          )}
+          <Typography color="text.secondary" variant="body2">
+            {t('postedBalanceHint')}
+          </Typography>
+        </Paper>
+        <Paper
+          className="finance-quick-panel finance-surface"
+          variant="outlined"
+          component="section"
+          aria-labelledby="finance-quick-title"
+          data-testid="finance-quick-actions"
+        >
+          <Typography id="finance-quick-title" variant="h6" component="h2">
+            {t('quickActions')}
+          </Typography>
+          <Box className="finance-quick-actions">
+            <Button
+              variant="outlined"
+              startIcon={<Add />}
+              disabled={busy}
+              onClick={() => openEditor('account')}
+            >
+              {t('newAccount')}
+            </Button>
+            <Button
+              variant="outlined"
+              startIcon={<ArrowDownward />}
+              disabled={busy || !accounts.length}
+              onClick={() => openEditor('entry', 'income')}
+            >
+              {t('recordIncome')}
+            </Button>
+            <Button
+              variant="outlined"
+              startIcon={<ArrowUpward />}
+              disabled={busy || !accounts.length}
+              onClick={() => openEditor('entry', 'expense')}
+            >
+              {t('recordExpense')}
+            </Button>
+            <Button
+              variant="outlined"
+              startIcon={<SwapHoriz />}
+              disabled={busy || !hasTransferAccounts}
+              onClick={() => openEditor('entry', 'transfer')}
+            >
+              {t('transfer')}
+            </Button>
+            <Button
+              variant="outlined"
+              startIcon={<ReceiptLongOutlined />}
+              disabled={busy}
+              onClick={() => {
+                setTab('orders');
+                setOrderMetric('outstanding');
+              }}
+            >
+              {t('reviewCollections')}
+            </Button>
+          </Box>
+        </Paper>
+      </Box>
+      <Paper className="finance-tabs finance-surface" variant="outlined" data-testid="finance-tabs">
         <Tabs
           value={tab}
           onChange={(_event, value: TabId) => {
@@ -456,6 +641,7 @@ export function FinanceWorkspace({
           }}
           variant="scrollable"
           scrollButtons="auto"
+          allowScrollButtonsMobile
           aria-label={t('title')}
         >
           {(['overview', 'entries', 'orders', 'settlements', 'payroll'] as const).map((id) => (
@@ -465,9 +651,11 @@ export function FinanceWorkspace({
       </Paper>
       {error && !editor && !detail && <Alert severity="error">{t(error)}</Alert>}
       <Paper
-        className="finance-panel"
+        className="finance-panel finance-surface"
         variant="outlined"
         component="form"
+        aria-label={t('filters')}
+        data-testid="finance-filters"
         onSubmit={(event) => {
           event.preventDefault();
           setApplied({ ...filter });
@@ -534,115 +722,176 @@ export function FinanceWorkspace({
           </Button>
         </Box>
       </Paper>
-      <Box className="finance-toolbar">
-        {(tab === 'overview' || tab === 'entries') && (
-          <Button variant="outlined" onClick={() => openEditor('account')}>
-            {t('newAccount')}
-          </Button>
-        )}
-        {tab === 'entries' && (
-          <Button
-            variant="contained"
-            disabled={!accounts.length}
-            onClick={() => openEditor('entry')}
-          >
-            {t('newEntry')}
-          </Button>
-        )}
-        {tab === 'payroll' && (
-          <>
-            <Button variant="outlined" onClick={() => openEditor('employee')}>
-              {t('newEmployee')}
-            </Button>
+      {tab !== 'overview' && (
+        <Box className="finance-toolbar">
+          {tab === 'entries' && (
             <Button
               variant="contained"
-              disabled={!accounts.length || !employees.length}
-              onClick={() => openEditor('entry', 'payroll')}
+              disabled={!accounts.length}
+              onClick={() => openEditor('entry')}
             >
-              {t('newPayroll')}
+              {t('newEntry')}
             </Button>
-          </>
-        )}
-        {(tab === 'orders' || tab === 'settlements') && (
-          <Button
-            variant="contained"
-            disabled={!selection.length || !accounts.length}
-            onClick={() => openEditor('entry', 'settlement')}
-          >
-            {t('newSettlement')} ({selection.length})
-          </Button>
-        )}
-        {tab !== 'overview' && (
+          )}
+          {tab === 'payroll' && (
+            <>
+              <Button variant="outlined" onClick={() => openEditor('employee')}>
+                {t('newEmployee')}
+              </Button>
+              <Button
+                variant="contained"
+                disabled={!accounts.length || !employees.length}
+                onClick={() => openEditor('entry', 'payroll')}
+              >
+                {t('newPayroll')}
+              </Button>
+            </>
+          )}
+          {(tab === 'orders' || tab === 'settlements') && (
+            <Button
+              variant="contained"
+              disabled={!selection.length || !accounts.length}
+              onClick={() => openEditor('entry', 'settlement')}
+            >
+              {t('newSettlement')} ({selection.length})
+            </Button>
+          )}
           <Button variant="outlined" disabled={busy || loading} onClick={download}>
             {t('excel')}
           </Button>
-        )}
-      </Box>
+        </Box>
+      )}
       {loading && <CircularProgress size={24} aria-label={t('loading')} />}
       {tab === 'overview' && !loading && (
         <>
-          <Typography variant="body2" color="text.secondary">
-            {t('summaryHint')} {t('outstandingHint')}
-          </Typography>
-          {summary.length === 0 && <Alert severity="info">{t('empty')}</Alert>}
-          {summary.map((total) => (
-            <Paper className="finance-panel" key={total.currency} variant="outlined">
-              <Typography variant="h6" component="h2">
-                {total.currency}
+          {summary.length > 0 ? (
+            <Paper
+              className="finance-panel finance-surface finance-results"
+              component="section"
+              variant="outlined"
+              aria-labelledby="finance-period-title"
+            >
+              <Typography id="finance-period-title" variant="h6" component="h2">
+                {t('periodSnapshot')}
               </Typography>
-              <Box className="finance-metrics">
-                {metrics.map((key) => (
-                  <Card className="finance-metric" variant="outlined" key={key}>
-                    <Button onClick={() => openMetric(key, total)}>{t(key)}</Button>
-                    <Typography variant="h6">{money(total[key], total.currency)}</Typography>
-                  </Card>
+              <Typography variant="body2" color="text.secondary">
+                {t('summaryHint')} {t('outstandingHint')}
+              </Typography>
+              {summary.map((total) => (
+                <Box className="finance-currency-metrics" key={total.currency}>
+                  <Typography component="h3" variant="subtitle2">
+                    <bdi>{total.currency}</bdi>
+                  </Typography>
+                  {renderMetrics(primaryMetrics, total)}
+                </Box>
+              ))}
+            </Paper>
+          ) : (
+            <Alert severity="info">{t('empty')}</Alert>
+          )}
+          {summary.length > 0 && (
+            <Paper
+              className="finance-disclosure finance-surface"
+              component="details"
+              variant="outlined"
+              open={detailsOpen}
+              onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
+              data-testid="finance-detail-metrics"
+            >
+              <summary className="finance-disclosure__toggle">
+                {t('financialBreakdown')}
+                <ExpandMore aria-hidden="true" />
+              </summary>
+              <Box className="finance-disclosure__content">
+                {summary.map((total) => (
+                  <Box className="finance-currency-metrics" key={total.currency}>
+                    <Typography component="h3" variant="subtitle2">
+                      <bdi>{total.currency}</bdi>
+                    </Typography>
+                    {renderMetrics(breakdownMetrics, total)}
+                  </Box>
                 ))}
               </Box>
             </Paper>
-          ))}
-          <FinanceTable
-            headers={[t('account'), t('type'), t('balance')]}
-            rows={displayedAccounts.map((account) => [
-              <Button
-                onClick={() =>
-                  inspectContributions('balance', account.currency, account.balance, account.id)
-                }
-              >
-                {account.name}
-              </Button>,
-              t(account.kind),
-              money(account.balance, account.currency),
-            ])}
-            empty={t('empty')}
-          />
-          {categories.length > 0 && (
-            <>
-              <Typography variant="h6" component="h2">
-                {t('categoryBreakdown')}
-              </Typography>
-              <FinanceTable
-                headers={[t('category'), t('type'), t('amount')]}
-                rows={categories.map((row) => [
-                  <Button
-                    onClick={() =>
-                      inspectContributions(
-                        row.kind === 'income' ? 'income' : 'expenses',
-                        row.currency,
-                        row.amount,
-                        applied.ledgerId,
-                        row.category,
-                      )
-                    }
-                  >
-                    {row.category}
-                  </Button>,
-                  t(row.kind),
-                  money(row.amount, row.currency),
-                ])}
-                empty={t('empty')}
-              />
-            </>
           )}
+          {displayedAccounts.length > 0 && (
+            <Paper
+              className="finance-disclosure finance-surface"
+              component="details"
+              variant="outlined"
+              open
+              data-testid="finance-account-balances"
+            >
+              <summary className="finance-disclosure__toggle">
+                {t('accountBalances')}
+                <ExpandMore aria-hidden="true" />
+              </summary>
+              <Box className="finance-disclosure__content">
+                <FinanceTable
+                  compact
+                  headers={[t('account'), t('type'), t('balance')]}
+                  rows={displayedAccounts.map((account) => [
+                    <Button
+                      onClick={() =>
+                        inspectContributions(
+                          'balance',
+                          account.currency,
+                          account.balance,
+                          account.id,
+                        )
+                      }
+                    >
+                      {account.name}
+                    </Button>,
+                    t(account.kind),
+                    money(account.balance, account.currency),
+                  ])}
+                  empty={t('empty')}
+                />
+              </Box>
+            </Paper>
+          )}
+          <Paper
+            className="finance-disclosure finance-surface"
+            component="details"
+            variant="outlined"
+            open={categoriesOpen}
+            onToggle={(event) => setCategoriesOpen(event.currentTarget.open)}
+            data-testid="finance-category-breakdown"
+          >
+            <summary className="finance-disclosure__toggle">
+              {t('categoryBreakdown')}
+              <ExpandMore aria-hidden="true" />
+            </summary>
+            <Box className="finance-disclosure__content">
+              {categoriesLoading ? (
+                <CircularProgress size={20} aria-label={t('loading')} />
+              ) : (
+                <FinanceTable
+                  compact
+                  headers={[t('category'), t('type'), t('amount')]}
+                  rows={categories.map((row) => [
+                    <Button
+                      onClick={() =>
+                        inspectContributions(
+                          row.kind === 'income' ? 'income' : 'expenses',
+                          row.currency,
+                          row.amount,
+                          applied.ledgerId,
+                          row.category,
+                        )
+                      }
+                    >
+                      {row.category}
+                    </Button>,
+                    t(row.kind),
+                    money(row.amount, row.currency),
+                  ])}
+                  empty={t('empty')}
+                />
+              )}
+            </Box>
+          </Paper>
         </>
       )}
       {tab === 'orders' && !loading && (
@@ -811,6 +1060,7 @@ export function FinanceWorkspace({
           fullWidth
           onClose={() => !busy && setDetail(null)}
           aria-labelledby="finance-detail-title"
+          className="finance-detail-dialog"
         >
           <DialogTitle id="finance-detail-title">
             {t(detail.kind)} · {t(detail.status)}
@@ -1103,15 +1353,21 @@ function FinanceTable({
   rows,
   empty,
   rowKeys,
+  compact = false,
 }: {
   headers: string[];
   rows: ReactNode[][];
   empty: string;
   rowKeys?: string[];
+  compact?: boolean;
 }) {
   if (!rows.length) return <Alert severity="info">{empty}</Alert>;
   return (
-    <TableContainer className="finance-table" component={Paper} variant="outlined">
+    <TableContainer
+      className={compact ? 'finance-table finance-table--compact' : 'finance-table'}
+      component={Paper}
+      variant="outlined"
+    >
       <Table size="small">
         <TableHead>
           <TableRow>
