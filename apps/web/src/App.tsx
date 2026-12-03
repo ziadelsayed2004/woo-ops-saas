@@ -1442,7 +1442,8 @@ function OrderDetail({
   const [cancellation, setCancellation] = useState<'closed' | 'open' | 'saving' | 'failed'>(
     'closed',
   );
-  const [timeline, setTimeline] = useState<JsonRecord[]>([]);
+  const [timeline, setTimeline] = useState<JsonRecord[] | null>(null);
+  const [historyVisited, setHistoryVisited] = useState(false);
   const currency = valueText(order.currency, '');
   const amounts = asRecord(order.amounts);
   const payment = asRecord(order.payment);
@@ -1454,10 +1455,12 @@ function OrderDetail({
   const tabLabels = [t.summary, t.items, t.customer, t.finance, t.history, t.raw];
 
   useEffect(() => {
-    setWorkflowMessage('');
-    let active = true;
+    if (!historyVisited) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     void fetch(`/api/v1/orders/${encodeURIComponent(order.id)}/timeline`, {
       credentials: 'include',
+      signal,
     })
       .then(async (response) =>
         response.ok
@@ -1466,15 +1469,13 @@ function OrderDetail({
           : [],
       )
       .then((items) => {
-        if (active) setTimeline(items);
+        if (!signal.aborted) setTimeline(items);
       })
       .catch(() => {
-        if (active) setTimeline([]);
+        if (!signal.aborted) setTimeline([]);
       });
-    return () => {
-      active = false;
-    };
-  }, [order.id]);
+    return () => controller.abort();
+  }, [order.id, historyVisited]);
 
   const requestResync = async () => {
     try {
@@ -1556,7 +1557,10 @@ function OrderDetail({
       </Stack>
       <Tabs
         value={tab}
-        onChange={(_event, nextTab: number) => setTab(nextTab)}
+        onChange={(_event, nextTab: number) => {
+          setTab(nextTab);
+          if (nextTab === 4) setHistoryVisited(true);
+        }}
         variant="scrollable"
         scrollButtons="auto"
         aria-label={t.details}
@@ -1801,7 +1805,11 @@ function OrderDetail({
             <HistoryList title={t.exports} entries={exports} empty={t.noData} />
             <HistoryList title={t.documents} entries={documents} empty={t.noData} />
             <HistoryList title={t.audit} entries={auditEvents} empty={t.noData} />
-            <HistoryList title={t.timeline} entries={timeline} empty={t.noData} />
+            {timeline === null ? (
+              <CircularProgress size={22} aria-label={t.loading} />
+            ) : (
+              <HistoryList title={t.timeline} entries={timeline} empty={t.noData} />
+            )}
           </Stack>
         )}
         {tab === 5 && <Alert severity="warning">{t.restricted}</Alert>}
@@ -5666,7 +5674,11 @@ export function App({
         open={Boolean(selected)}
         onClose={() => setSelected(null)}
         aria-labelledby="order-detail-title"
-        PaperProps={{ className: 'order-detail-drawer__paper', dir: direction }}
+        slotProps={{
+          paper: { className: 'order-detail-drawer__paper', dir: direction },
+          // The paper anchor is physical, while the default MUI slide mirrors in RTL.
+          transition: { direction: direction === 'rtl' ? 'right' : 'left' },
+        }}
       >
         {selected && (
           <OrderDetail

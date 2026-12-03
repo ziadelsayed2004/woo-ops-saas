@@ -50,6 +50,7 @@ import {
 } from '@woo-ops/domain';
 import { translate, type AppLocale } from './i18n';
 import { manualStatusLabel } from './manualOrderStatus';
+import { FinancePin, FinanceTrial } from './FinanceAccess';
 
 type Key = keyof (typeof import('./locales/en.json'))['finance'];
 type Label = (key: Key) => string;
@@ -185,6 +186,8 @@ export function FinanceWorkspace({
 }) {
   const t: Label = (key) => translate(locale, ('finance.' + key) as `finance.${Key}`);
   const [locked, setLocked] = useState(true);
+  const [accessChecking, setAccessChecking] = useState(true);
+  const [trial, setTrial] = useState(false);
   const [configured, setConfigured] = useState(true);
   const [pin, setPin] = useState('');
   const [tab, setTab] = useState<TabId>('overview');
@@ -267,6 +270,9 @@ export function FinanceWorkspace({
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) failed(failure);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAccessChecking(false);
       });
     return () => {
       controller.abort();
@@ -399,6 +405,7 @@ export function FinanceWorkspace({
   };
   const unlock = (event: FormEvent) => {
     event.preventDefault();
+    if (accessChecking || !configured || !/^\d{6}$/u.test(pin)) return;
     void run(async () => {
       await api('unlock', { pin });
       setPin('');
@@ -437,31 +444,30 @@ export function FinanceWorkspace({
       {t('title')}
     </Typography>
   );
-  if (locked)
+  if (locked) {
+    if (trial) return <FinanceTrial locale={locale} onClose={() => setTrial(false)} />;
     return (
-      <Paper className="finance-lock" variant="outlined" component="form" onSubmit={unlock}>
-        {title}
-        <Typography color="text.secondary">{t('lockedHint')}</Typography>
-        {error && <Alert severity="error">{t(error)}</Alert>}
-        {!configured && <Alert severity="warning">{t('configuration')}</Alert>}
-        <TextField
-          label={t('pin')}
-          type="password"
-          autoComplete="off"
-          value={pin}
-          onChange={(event) => setPin(event.target.value.replace(/\D/gu, '').slice(0, 6))}
-          slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 6, dir: 'ltr' } }}
-          required
-        />
-        <Button
-          variant="contained"
-          type="submit"
-          disabled={busy || !configured || pin.length !== 6}
-        >
-          {t('unlock')}
-        </Button>
-      </Paper>
+      <FinancePin
+        locale={locale}
+        pin={pin}
+        invalid={error === 'invalidPin'}
+        checking={accessChecking}
+        busy={busy}
+        configured={configured}
+        error={error ? t(error) : undefined}
+        onPinChange={(next) => {
+          setPin(next);
+          if (error === 'invalidPin') setError(null);
+        }}
+        onUnlock={unlock}
+        onTrial={() => {
+          setPin('');
+          setError(null);
+          setTrial(true);
+        }}
+      />
     );
+  }
 
   const accountName = (id: string) => accounts.find((account) => account.id === id)?.name ?? id;
   const employeeName = (id: string) => employees.find((employee) => employee.id === id)?.name ?? id;

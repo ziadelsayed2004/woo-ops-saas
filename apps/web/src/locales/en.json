@@ -1,5 +1,33 @@
 {
   "theme": { "light": "Switch to light theme", "dark": "Switch to dark theme" },
+  "financeAccess": {
+    "checkingPin": "Checking PIN…",
+    "trialHint": "Take a look around with sample data.",
+    "startTrial": "Try for free",
+    "backToPin": "Back to PIN",
+    "demoNotice": "Free preview · Sample data. Choose a plan to record transactions or download reports.",
+    "downloadReport": "Download report",
+    "viewPlans": "View plans",
+    "plansTitle": "Finance plans",
+    "plansHint": "Choose a plan to use Finance with your store. Orders and payment are arranged through WhatsApp.",
+    "plans": {
+      "monthly": {
+        "title": "Monthly",
+        "term": "Billed monthly"
+      },
+      "annual": {
+        "title": "Annual",
+        "term": "Billed annually"
+      },
+      "lifetime": {
+        "title": "Lifetime",
+        "term": "One-time payment"
+      }
+    },
+    "checkout": "Continue on WhatsApp",
+    "checkoutLabel": "Continue with the {{plan}} plan on WhatsApp",
+    "checkoutMessage": "Hi, I'd like the CodzHub OPS Finance {{plan}} plan for {{price}} USD."
+  },
   "finance": {
     "contributions": "Contributing movements",
     "contributionAmount": "Contribution",

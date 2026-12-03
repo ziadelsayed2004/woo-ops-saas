@@ -1,5 +1,4 @@
 .finance-workspace,
-.finance-lock,
 .finance-dialog.MuiDialogContent-root {
   display: grid;
   gap: 16px;
@@ -10,12 +9,6 @@
 .finance-workspace {
   --finance-spacing: clamp(12px, 1.35vw, 22px);
   gap: var(--finance-spacing);
-}
-
-.finance-lock {
-  max-width: 480px;
-  margin: 32px auto;
-  padding: 24px;
 }
 
 .finance-toolbar {
@@ -416,11 +409,6 @@
 }
 
 @media (max-width: 600px) {
-  .finance-lock {
-    margin: 12px auto;
-    padding: 16px;
-  }
-
   .finance-tabs .MuiTab-root {
     padding-inline: 10px;
   }

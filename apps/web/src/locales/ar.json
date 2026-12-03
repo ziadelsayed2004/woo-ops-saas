@@ -1,5 +1,33 @@
 {
   "theme": { "light": "المظهر الفاتح", "dark": "المظهر الداكن" },
+  "financeAccess": {
+    "checkingPin": "جاري التحقق من الـPIN…",
+    "trialHint": "جرّب المالية ببيانات تجريبية.",
+    "startTrial": "جرّب مجانًا",
+    "backToPin": "الرجوع لإدخال الـPIN",
+    "demoNotice": "تجربة مجانية ببيانات تجريبية. اختار باقة عشان تسجّل عمليات أو تنزّل التقارير.",
+    "downloadReport": "تنزيل التقرير",
+    "viewPlans": "عرض الباقات",
+    "plansTitle": "باقات المالية",
+    "plansHint": "اختار باقة لاستخدام المالية مع متجرك. الاشتراك والدفع بالتنسيق على واتساب.",
+    "plans": {
+      "monthly": {
+        "title": "شهري",
+        "term": "دفعة كل شهر"
+      },
+      "annual": {
+        "title": "سنوي",
+        "term": "دفعة كل سنة"
+      },
+      "lifetime": {
+        "title": "مدى الحياة",
+        "term": "دفعة واحدة"
+      }
+    },
+    "checkout": "كمّل على واتساب",
+    "checkoutLabel": "كمّل اشتراك {{plan}} على واتساب",
+    "checkoutMessage": "أهلًا، عاوز أشترك في باقة المالية {{plan}} من CodzHub OPS بسعر {{price}} دولار أمريكي."
+  },
   "finance": {
     "contributions": "الحركات المكوّنة للإجمالي",
     "contributionAmount": "الأثر على الإجمالي",
