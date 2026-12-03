@@ -80,10 +80,22 @@ test('owner unlocks Finance, records a draft movement, and can lock it again', a
   await expect(page.getByRole('button', { name: 'Finance', exact: true })).toBeVisible();
   expect(requests).toBe(0);
   const pin = page.getByLabel('Finance PIN');
+  const cells = page.locator('.finance-pin__cell');
+  await expect(cells).toHaveCount(6);
+  await pin.pressSequentially('123');
+  await expect(cells.filter({ has: page.locator('.finance-pin__dot') })).toHaveCount(3);
+  await expect(cells.first().locator('.finance-pin__dot')).toHaveCSS(
+    'animation-name',
+    'finance-pin-fill',
+  );
+  await expect(page.getByRole('button', { name: 'Unlock' })).toBeDisabled();
   await pin.fill('000000');
   await page.getByRole('button', { name: 'Unlock' }).click();
   await expect(page.getByText('Incorrect finance PIN.')).toBeVisible();
-  await pin.fill('573921');
+  await expect(pin).toHaveAttribute('aria-invalid', 'true');
+  await pin.fill('٥٧٣ ٩٢١');
+  await expect(pin).toHaveValue('573921');
+  await expect(pin).toHaveAttribute('aria-invalid', 'false');
   await page.getByRole('button', { name: 'Unlock' }).click();
   const accounts = page.getByTestId('finance-account-balances');
   await expect(accounts.getByRole('button', { name: 'Main cash', exact: true })).toBeVisible();
@@ -346,4 +358,57 @@ test('finance overview traces category totals and filters order reports in both 
   await page.getByRole('button', { name: 'العربية', exact: true }).click();
   await expect(page.getByText('تحصيل جزئي', { exact: true })).toBeVisible();
   await expect(cancelled.getByText('غير مؤهل للتحصيل')).toBeVisible();
+});
+
+test('finance trial keeps every action in the preview and opens the three WhatsApp plans', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/api/v1/auth/session', (route) =>
+    route.fulfill({
+      json: {
+        user: { id: 'owner', accountId: 'shop', email: 'owner@example.test', role: 'owner' },
+      },
+    }),
+  );
+  const financeRequests: string[] = [];
+  await page.route('**/api/v1/finance/**', (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    financeRequests.push(request.method() + ' ' + path);
+    return path.endsWith('/status')
+      ? route.fulfill({ json: { unlocked: false, configured: true, idleMs: 900000 } })
+      : route.fulfill({ status: 403 });
+  });
+  await page.goto('/finance');
+  await page.getByRole('button', { name: 'جرّب مجانًا' }).click();
+  await expect(page.getByText(/تجربة مجانية ببيانات تجريبية/)).toBeVisible();
+  await page.getByRole('button', { name: 'تسجيل مصروف' }).click();
+  const plans = page.getByRole('dialog', { name: 'باقات المالية' });
+  await expect(plans).toBeVisible();
+  for (const [plan, price] of [
+    ['شهري', '$30'],
+    ['سنوي', '$300'],
+    ['مدى الحياة', '$1,200'],
+  ]) {
+    const card = plans
+      .getByRole('article')
+      .filter({ has: page.getByRole('heading', { name: plan, exact: true }) });
+    await expect(card.getByText(price!, { exact: true })).toBeVisible();
+    const link = card.getByRole('link');
+    const destination = new URL((await link.getAttribute('href'))!);
+    expect(destination.origin + destination.pathname).toBe('https://wa.me/201043355777');
+    expect(destination.searchParams.get('text')).toContain(price);
+    expect(destination.searchParams.get('text')).toContain(plan);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.keyboard.press('Escape');
+  await expect(plans).toBeHidden();
+  await page.getByRole('button', { name: 'تنزيل التقرير' }).click();
+  await expect(plans).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'الرجوع لإدخال الـPIN' }).click();
+  await expect(page.locator('#finance-pin')).toBeVisible();
+  expect([...new Set(financeRequests)]).toEqual(['GET /api/v1/finance/status']);
 });

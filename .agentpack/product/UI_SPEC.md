@@ -116,6 +116,10 @@ custom profiles that intentionally retain the legacy name columns.
 
 ## Finance workspace
 
+The lock screen presents a masked six-digit PIN with visible entry and validation states. The
+authenticated owner can open a free sample workspace from this screen. Sample actions open plan
+options and WhatsApp checkout. The preview uses local sample values and opens no finance session.
+
 An unlocked finance workspace shows the all-time sales balance by currency and actions for accounts,
 income, expenses, transfers and settlement review. The sales balance uses net WooCommerce and confirmed
 manual sales less posted spending. A separate gateway card lets the owner record total collections per

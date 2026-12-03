@@ -1225,3 +1225,43 @@ test('keeps a deterministic visual baseline for the Arabic workspace @visual @or
   await expect(page.getByTestId('orders-table')).toBeVisible();
   await expect(page).toHaveScreenshot('orders-workspace.png', { animations: 'disabled' });
 });
+
+test('the RTL order drawer slides from its own edge and reads the timeline on demand @orders', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await mockOrderApi(page);
+  let timelineRequests = 0;
+  await page.route('**/api/v1/orders/order-1/timeline', (route) => {
+    timelineRequests += 1;
+    return route.fulfill({ json: { timeline: { items: [] } } });
+  });
+  await page.goto('/');
+  const row = page.getByTestId('order-row-order-1');
+  await expect(row).toBeVisible();
+  await page.evaluate(() => {
+    document.addEventListener('transitionrun', (event) => {
+      const element = event.target;
+      if (
+        event.propertyName !== 'transform' ||
+        !(element instanceof HTMLElement) ||
+        !element.classList.contains('order-detail-drawer__paper')
+      )
+        return;
+      const computed = getComputedStyle(element).transform;
+      element.dataset.enterOffset = String(new DOMMatrixReadOnly(computed).m41);
+    });
+  });
+
+  await row.press('Enter');
+  const drawer = page.locator('.order-detail-drawer__paper');
+  await expect(drawer).toBeVisible();
+  await expect
+    .poll(async () => Number(await drawer.getAttribute('data-enter-offset')))
+    .toBeLessThan(-1);
+  expect(timelineRequests).toBe(0);
+  await drawer.getByRole('tab', { name: 'المزامنة والتدقيق', exact: true }).click();
+  await expect.poll(() => timelineRequests).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+});

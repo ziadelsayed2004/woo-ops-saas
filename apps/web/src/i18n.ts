@@ -43,3 +43,6 @@ export const getAdminCopy = (locale: AppLocale): Catalog['admin'] => catalogs[lo
 export const getShellCopy = (locale: AppLocale): Catalog['shell'] => catalogs[locale].shell;
 export const getOutputDialogCopy = (locale: AppLocale): Catalog['outputDialog'] =>
   catalogs[locale].outputDialog;
+
+export const getFinanceAccessCopy = (locale: AppLocale): Catalog['financeAccess'] =>
+  catalogs[locale].financeAccess;
