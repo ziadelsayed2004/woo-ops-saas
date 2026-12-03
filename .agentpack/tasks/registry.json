@@ -3710,5 +3710,20 @@
       "acceptance": ["Show balances, working quick actions and structured detail with bilingual responsive layouts","Keep tab selection inside its strip and fields transparent on focus and autofill","Verify finance query results, performance and Playwright layouts"],
       "validation": ["npm run typecheck","npm run test:integration","npm run test:tenant-isolation","npm run test:e2e"]
     }
+    ,{
+      "id": "T0971",
+      "epic": "E09",
+      "title": "Count sales in finance and track gateway collections",
+      "type": "fix",
+      "phase": 9,
+      "priority": "P1",
+      "estimate": "M",
+      "parallelGroup": "finance-workspace",
+      "dependencies": ["T0970"],
+      "references": ["AGENTS.md",".agentpack/product/UI_SPEC.md",".agentpack/architecture/TESTING.md","docs/finance-workspace-plan.md"],
+      "scope": ["Calculate the current sales balance and record cumulative gateway collections locally","Fix clipped labels in finance dialogs"],
+      "acceptance": ["Net sales minus posted spending are visible by currency","Gateway collections are capped by net WooCommerce sales and do not double count revenue","Finance dialogs show floating labels on desktop and mobile"],
+      "validation": ["npm run typecheck","npm run styles:check","npm run test:integration","npm run test:tenant-isolation","npm run test:e2e"]
+    }
   ]
 }

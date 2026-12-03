@@ -116,10 +116,12 @@ custom profiles that intentionally retain the legacy name columns.
 
 ## Finance workspace
 
-An unlocked finance workspace shows current balances by currency and actions for accounts, income,
-expenses, transfers and pending collections. The period summary can be filtered independently from
-the date-independent balance. Detailed metrics, per-account balances and category totals have separate
-sections. Money uses Western digits, comma-separated thousands and two decimal places.
+An unlocked finance workspace shows the all-time sales balance by currency and actions for accounts,
+income, expenses, transfers and settlement review. The sales balance uses net WooCommerce and confirmed
+manual sales less posted spending. A separate gateway card lets the owner record total collections per
+currency up to net WooCommerce sales. Period filters apply to the reports below these cards. Detailed
+metrics, ledger balances and category totals have separate sections. Money uses Western digits,
+comma-separated thousands and two decimal places.
 
 The selected section is highlighted inside the horizontal tab strip. Tables contain their own
 horizontal scrolling on narrow screens. The finance navigation outline honors reduced-motion

@@ -29,6 +29,7 @@ import Add from '@mui/icons-material/Add';
 import ArrowDownward from '@mui/icons-material/ArrowDownward';
 import ArrowUpward from '@mui/icons-material/ArrowUpward';
 import ChevronRight from '@mui/icons-material/ChevronRight';
+import CreditCardOutlined from '@mui/icons-material/CreditCardOutlined';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import LockOutlined from '@mui/icons-material/LockOutlined';
 import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
@@ -44,6 +45,7 @@ import {
   type FinanceLine,
   type FinanceOrder,
   type FinanceOrderMetric,
+  type FinanceSalesBalance,
   type FinanceSummary,
 } from '@woo-ops/domain';
 import { translate, type AppLocale } from './i18n';
@@ -55,6 +57,7 @@ type TabId = 'overview' | 'entries' | 'orders' | 'settlements' | 'payroll';
 type Editor = 'account' | 'employee' | 'entry';
 type CollectibleOrder = FinanceOrder & { outstanding: string };
 type Page<T> = { rows: T[]; nextCursor: string | null };
+type SalesBalances = { balances: FinanceSalesBalance[] };
 const emptyPage = { rows: [], nextCursor: null };
 const blankFilters = { from: '', to: '', currency: '', source: '', ledgerId: '', category: '' };
 const primaryMetrics = ['income', 'expenses', 'outstanding', 'collected'] as const;
@@ -85,10 +88,15 @@ type CategoryTotal = {
 };
 const csrf = () => document.cookie.match(/(?:^|;\s*)woo_ops_csrf=([^;]+)/u)?.[1] ?? '';
 const dateNow = () => new Date().toISOString().slice(0, 10);
-const toMinor = (value: string) => {
-  const match = /^(\d{1,11})(?:\.(\d{1,2}))?$/u.exec(value.trim());
-  if (!match) throw new Error('FINANCE_AMOUNT_INVALID');
+const parseMinor = (value: string, maxWholeDigits = 11) => {
+  const match = /^(\d{1,17})(?:\.(\d{1,2}))?$/u.exec(value.trim());
+  if (!match || match[1]!.length > maxWholeDigits) return null;
   return String(BigInt(match[1]!) * 100n + BigInt((match[2] ?? '').padEnd(2, '0')));
+};
+const toMinor = (value: string) => {
+  const result = parseMinor(value);
+  if (result === null) throw new Error('FINANCE_AMOUNT_INVALID');
+  return result;
 };
 const decimal = (amount: string, grouped = false) => {
   const minor = BigInt(amount);
@@ -142,6 +150,8 @@ const errorKey = (error: unknown): Key => {
       return 'invalidAmount';
     case 'FINANCE_ALLOCATION_CONFLICT':
       return 'allocationConflict';
+    case 'FINANCE_GATEWAY_LIMIT':
+      return 'gatewayLimit';
     case 'FINANCE_CONFLICT':
       return 'conflict';
     case 'FINANCE_REPORT_LIMIT':
@@ -187,6 +197,10 @@ export function FinanceWorkspace({
   const [setupLoading, setSetupLoading] = useState(true);
   const [error, setError] = useState<Key | null>(null);
   const [accounts, setAccounts] = useState<FinanceAccount[]>([]);
+  const [salesBalances, setSalesBalances] = useState<FinanceSalesBalance[] | null>(null);
+  const [balancesUnavailable, setBalancesUnavailable] = useState(false);
+  const [balanceRetry, retryBalances] = useState(0);
+  const [gatewayCurrency, setGatewayCurrency] = useState<string | null>(null);
   const [employees, setEmployees] = useState<FinanceEmployee[]>([]);
   const [summary, setSummary] = useState<FinanceSummary[]>([]);
   const [categories, setCategories] = useState<CategoryTotal[]>([]);
@@ -203,11 +217,16 @@ export function FinanceWorkspace({
   const [reason, setReason] = useState('');
   const idle = useRef<number | undefined>(undefined);
   const idleMs = useRef(15 * 60_000);
+  const gatewayRequest = useRef<AbortController | null>(null);
   const lockScreen = () => {
     window.clearTimeout(idle.current);
     setLocked(true);
     setPin('');
     setAccounts([]);
+    setSalesBalances(null);
+    setBalancesUnavailable(false);
+    setGatewayCurrency(null);
+    gatewayRequest.current?.abort();
     setSetupLoading(true);
     setEmployees([]);
     setEntries(emptyPage);
@@ -251,6 +270,7 @@ export function FinanceWorkspace({
       });
     return () => {
       controller.abort();
+      gatewayRequest.current?.abort();
       window.clearTimeout(idle.current);
     };
   }, []);
@@ -295,6 +315,26 @@ export function FinanceWorkspace({
       });
     return () => controller.abort();
   }, [locked, revision]);
+
+  useEffect(() => {
+    if (locked) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setBalancesUnavailable(false);
+    void api('balances', undefined, signal)
+      .then((response) => response.json() as Promise<SalesBalances>)
+      .then(({ balances: result }) => {
+        if (signal.aborted) return;
+        setSalesBalances(result);
+        touch();
+      })
+      .catch((failure: unknown) => {
+        if (signal.aborted) return;
+        if (needsUnlock(failure)) lockScreen();
+        else setBalancesUnavailable(true);
+      });
+    return () => controller.abort();
+  }, [locked, revision, balanceRetry]);
 
   useEffect(() => {
     if (locked) return;
@@ -430,6 +470,25 @@ export function FinanceWorkspace({
     setDraftKind(kind);
     setEditor(next);
   };
+  const saveGateway = (currency: string, amount: string) =>
+    void run(async () => {
+      const controller = new AbortController();
+      gatewayRequest.current = controller;
+      try {
+        const response = await api('payment-gateway', { currency, amount }, controller.signal);
+        const result = (await response.json()) as SalesBalances;
+        if (controller.signal.aborted) return;
+        setSalesBalances(result.balances);
+        setGatewayCurrency(null);
+        touch();
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        if (errorKey(failure) === 'gatewayLimit') retryBalances((value) => value + 1);
+        throw failure;
+      } finally {
+        gatewayRequest.current = null;
+      }
+    });
   const transition = (id: string, action: 'post' | 'discard' | 'reverse') =>
     void run(async () => {
       await api('entries/' + encodeURIComponent(id), {
@@ -478,20 +537,21 @@ export function FinanceWorkspace({
       (!applied.ledgerId || account.id === applied.ledgerId) &&
       (!applied.currency || account.currency === applied.currency),
   );
-  const balances = new Map<string, bigint>();
+  const accountBalances = new Map<string, bigint>();
   for (const account of displayedAccounts) {
-    const currencyBalance = balances.get(account.currency) ?? 0n;
-    balances.set(account.currency, currencyBalance + BigInt(account.balance));
+    const currencyBalance = accountBalances.get(account.currency) ?? 0n;
+    accountBalances.set(account.currency, currencyBalance + BigInt(account.balance));
   }
   if (tab === 'overview' && !loading && !applied.ledgerId) {
     for (const total of summary) {
       if (
         (!applied.currency || total.currency === applied.currency) &&
-        !balances.has(total.currency)
+        !accountBalances.has(total.currency)
       )
-        balances.set(total.currency, BigInt(total.balance));
+        accountBalances.set(total.currency, BigInt(total.balance));
     }
   }
+  const editingGateway = salesBalances?.find((row) => row.currency === gatewayCurrency);
   const hasTransferAccounts =
     new Set(accounts.map((account) => account.currency)).size < accounts.length;
   const renderMetrics = (keys: readonly SummaryMetric[], total: FinanceSummary) => (
@@ -531,50 +591,17 @@ export function FinanceWorkspace({
         </Button>
       </Box>
       <Box className="finance-overview-header" data-testid="finance-overview-header">
-        <Paper
-          className="finance-balance-panel finance-surface"
-          variant="outlined"
-          component="section"
-          aria-labelledby="finance-balance-title"
-          data-testid="finance-balances"
-        >
-          <Box className="finance-card-heading">
-            <span className="finance-heading-icon">
-              <AccountBalanceWalletOutlined fontSize="small" />
-            </span>
-            <Typography id="finance-balance-title" variant="h6" component="h2">
-              {t('balance')}
-            </Typography>
-          </Box>
-          {setupLoading ? (
-            <CircularProgress size={20} aria-label={t('loading')} />
-          ) : balances.size > 0 ? (
-            <Box className="finance-balance-values">
-              {Array.from(balances, ([currency, amount]) => (
-                <ButtonBase
-                  key={currency}
-                  className="finance-balance-value"
-                  onClick={() => inspectContributions('balance', currency, String(amount))}
-                >
-                  <strong>
-                    <bdi>{decimal(String(amount), true)}</bdi>
-                  </strong>{' '}
-                  <span className="finance-balance-value__currency">
-                    <bdi>{currency}</bdi>
-                  </span>
-                  <ChevronRight fontSize="small" aria-hidden="true" />
-                </ButtonBase>
-              ))}
-            </Box>
-          ) : (
-            <Typography color="text.secondary" variant="body2">
-              {t('noBalance')}
-            </Typography>
-          )}
-          <Typography color="text.secondary" variant="body2">
-            {t('postedBalanceHint')}
-          </Typography>
-        </Paper>
+        <FinanceBalanceCards
+          t={t}
+          balances={salesBalances}
+          unavailable={balancesUnavailable}
+          busy={busy}
+          onRetry={() => retryBalances((value) => value + 1)}
+          onRecord={(currency) => {
+            setError(null);
+            setGatewayCurrency(currency);
+          }}
+        />
         <Paper
           className="finance-quick-panel finance-surface"
           variant="outlined"
@@ -649,7 +676,7 @@ export function FinanceWorkspace({
           ))}
         </Tabs>
       </Paper>
-      {error && !editor && !detail && <Alert severity="error">{t(error)}</Alert>}
+      {error && !editor && !detail && !editingGateway && <Alert severity="error">{t(error)}</Alert>}
       <Paper
         className="finance-panel finance-surface"
         variant="outlined"
@@ -814,7 +841,7 @@ export function FinanceWorkspace({
               </Box>
             </Paper>
           )}
-          {displayedAccounts.length > 0 && (
+          {accountBalances.size > 0 && !setupLoading && (
             <Paper
               className="finance-disclosure finance-surface"
               component="details"
@@ -827,27 +854,44 @@ export function FinanceWorkspace({
                 <ExpandMore aria-hidden="true" />
               </summary>
               <Box className="finance-disclosure__content">
-                <FinanceTable
-                  compact
-                  headers={[t('account'), t('type'), t('balance')]}
-                  rows={displayedAccounts.map((account) => [
-                    <Button
-                      onClick={() =>
-                        inspectContributions(
-                          'balance',
-                          account.currency,
-                          account.balance,
-                          account.id,
-                        )
-                      }
+                <Typography color="text.secondary" variant="body2">
+                  {t('postedBalanceHint')}
+                </Typography>
+                <Box className="finance-balance-values">
+                  {Array.from(accountBalances, ([currency, amount]) => (
+                    <ButtonBase
+                      key={currency}
+                      className="finance-balance-value"
+                      onClick={() => inspectContributions('balance', currency, String(amount))}
                     >
-                      {account.name}
-                    </Button>,
-                    t(account.kind),
-                    money(account.balance, account.currency),
-                  ])}
-                  empty={t('empty')}
-                />
+                      <strong>{money(String(amount), currency)}</strong>
+                      <ChevronRight fontSize="small" aria-hidden="true" />
+                    </ButtonBase>
+                  ))}
+                </Box>
+                {displayedAccounts.length > 0 && (
+                  <FinanceTable
+                    compact
+                    headers={[t('account'), t('type'), t('accountBalance')]}
+                    rows={displayedAccounts.map((account) => [
+                      <Button
+                        onClick={() =>
+                          inspectContributions(
+                            'balance',
+                            account.currency,
+                            account.balance,
+                            account.id,
+                          )
+                        }
+                      >
+                        {account.name}
+                      </Button>,
+                      t(account.kind),
+                      money(account.balance, account.currency),
+                    ])}
+                    empty={t('empty')}
+                  />
+                )}
               </Box>
             </Paper>
           )}
@@ -1011,6 +1055,21 @@ export function FinanceWorkspace({
         <Button disabled={busy} onClick={loadMore}>
           {t('more')}
         </Button>
+      )}
+      {editingGateway && (
+        <FinanceGatewayDialog
+          key={editingGateway.currency}
+          t={t}
+          balance={editingGateway}
+          busy={busy}
+          error={error}
+          onClose={() => {
+            setGatewayCurrency(null);
+            setError(null);
+          }}
+          onEdit={() => setError(null)}
+          onSave={(amount) => saveGateway(editingGateway.currency, amount)}
+        />
       )}
       {editor && (
         <FinanceEditor
@@ -1180,6 +1239,220 @@ export function FinanceWorkspace({
   );
 }
 
+function FinanceBalanceCards({
+  t,
+  balances,
+  unavailable,
+  busy,
+  onRetry,
+  onRecord,
+}: {
+  t: Label;
+  balances: FinanceSalesBalance[] | null;
+  unavailable: boolean;
+  busy: boolean;
+  onRetry: () => void;
+  onRecord: (currency: string) => void;
+}) {
+  const gatewayBalances = balances?.filter(
+    ({ wooSales, gatewayRecorded }) => BigInt(wooSales) > 0n || BigInt(gatewayRecorded) > 0n,
+  );
+  return (
+    <>
+      <Paper
+        className="finance-balance-panel finance-surface"
+        variant="outlined"
+        component="section"
+        aria-labelledby="finance-balance-title"
+        data-testid="finance-balances"
+      >
+        <Box className="finance-card-heading">
+          <span className="finance-heading-icon">
+            <AccountBalanceWalletOutlined fontSize="small" />
+          </span>
+          <Typography id="finance-balance-title" variant="h6" component="h2">
+            {t('balance')}
+          </Typography>
+        </Box>
+        <Typography color="text.secondary" variant="body2">
+          {t('salesBalanceHint')}
+        </Typography>
+        {unavailable ? (
+          <Box className="finance-toolbar">
+            <Alert severity="error">{t('balanceUnavailable')}</Alert>
+            <Button onClick={onRetry}>{t('retry')}</Button>
+          </Box>
+        ) : balances === null ? (
+          <CircularProgress size={20} aria-label={t('loading')} />
+        ) : balances.length === 0 ? (
+          <Typography color="text.secondary" variant="body2">
+            {t('salesBalanceEmpty')}
+          </Typography>
+        ) : (
+          balances.map(({ currency, balance, wooSales, manualSales, spent }) => (
+            <Box
+              className="finance-sales-balance"
+              key={currency}
+              data-testid={'finance-operating-balance-' + currency}
+            >
+              <strong className="finance-sales-balance__total">{money(balance, currency)}</strong>
+              <dl className="finance-amount-breakdown">
+                <div>
+                  <dt>{t('wooSales')}</dt>
+                  <dd>{money(wooSales, currency)}</dd>
+                </div>
+                <div>
+                  <dt>{t('manualSales')}</dt>
+                  <dd>{money(manualSales, currency)}</dd>
+                </div>
+                <div>
+                  <dt>{t('spent')}</dt>
+                  <dd>{money(spent, currency)}</dd>
+                </div>
+              </dl>
+            </Box>
+          ))
+        )}
+      </Paper>
+      <Paper
+        className="finance-balance-panel finance-surface"
+        variant="outlined"
+        component="section"
+        aria-labelledby="finance-gateway-title"
+        data-testid="finance-gateway"
+      >
+        <Box className="finance-card-heading">
+          <span className="finance-heading-icon">
+            <CreditCardOutlined fontSize="small" />
+          </span>
+          <Typography id="finance-gateway-title" variant="h6" component="h2">
+            {t('gatewayCollections')}
+          </Typography>
+        </Box>
+        <Typography color="text.secondary" variant="body2">
+          {t('gatewayHint')}
+        </Typography>
+        {!unavailable && gatewayBalances?.length === 0 && (
+          <Typography color="text.secondary" variant="body2">
+            {t('gatewayEmpty')}
+          </Typography>
+        )}
+        {!unavailable &&
+          gatewayBalances?.map(({ currency, wooSales, gatewayCollected, gatewayRecorded }) => (
+            <Box
+              className="finance-sales-balance"
+              key={currency}
+              data-testid={'finance-gateway-' + currency}
+            >
+              <Box className="finance-gateway-balance__header">
+                <strong className="finance-sales-balance__total">
+                  {money(gatewayCollected, currency)}
+                </strong>
+                <Button variant="outlined" disabled={busy} onClick={() => onRecord(currency)}>
+                  {t('gatewayRecord')}
+                </Button>
+              </Box>
+              <dl className="finance-amount-breakdown">
+                <div>
+                  <dt>{t('gatewayMax')}</dt>
+                  <dd>{money(wooSales, currency)}</dd>
+                </div>
+              </dl>
+              {BigInt(gatewayRecorded) > BigInt(gatewayCollected) && (
+                <Alert severity="warning">
+                  {t('gatewayOverage')} {money(gatewayRecorded, currency)}
+                </Alert>
+              )}
+            </Box>
+          ))}
+      </Paper>
+    </>
+  );
+}
+
+function FinanceGatewayDialog({
+  t,
+  balance,
+  busy,
+  error,
+  onClose,
+  onEdit,
+  onSave,
+}: {
+  t: Label;
+  balance: FinanceSalesBalance;
+  busy: boolean;
+  error: Key | null;
+  onClose: () => void;
+  onEdit: () => void;
+  onSave: (amount: string) => void;
+}) {
+  const [draft, setDraft] = useState(() => decimal(balance.gatewayRecorded));
+  const amount = parseMinor(draft, 17);
+  const ceiling = balance.wooSales;
+  const exceedsCeiling = amount !== null && BigInt(amount) > BigInt(ceiling);
+  const fieldError = exceedsCeiling
+    ? 'gatewayLimit'
+    : draft.trim() && amount === null
+      ? 'gatewayInvalidAmount'
+      : error === 'gatewayLimit'
+        ? error
+        : null;
+  return (
+    <Dialog
+      open
+      fullWidth
+      className="finance-editor"
+      data-testid="finance-gateway-dialog"
+      aria-labelledby="finance-gateway-editor-title"
+      onClose={() => !busy && onClose()}
+    >
+      <Box
+        component="form"
+        className="finance-dialog-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (amount !== null && !exceedsCeiling && !busy) onSave(amount);
+        }}
+      >
+        <DialogTitle id="finance-gateway-editor-title">{t('gatewayRecord')}</DialogTitle>
+        <DialogContent className="finance-dialog">
+          {error && error !== 'gatewayLimit' && <Alert severity="error">{t(error)}</Alert>}
+          <TextField
+            autoFocus
+            required
+            label={t('gatewayAmount')}
+            value={draft}
+            disabled={busy}
+            error={Boolean(fieldError)}
+            helperText={fieldError && t(fieldError)}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              onEdit();
+            }}
+            slotProps={{ htmlInput: { inputMode: 'decimal', dir: 'ltr', autoComplete: 'off' } }}
+          />
+          <Typography color="text.secondary" variant="body2">
+            {t('gatewayMax')} {money(ceiling, balance.currency)}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={onClose} disabled={busy}>
+            {t('close')}
+          </Button>
+          <Button
+            variant="contained"
+            type="submit"
+            disabled={busy || amount === null || exceedsCeiling}
+          >
+            {t('save')}
+          </Button>
+        </DialogActions>
+      </Box>
+    </Dialog>
+  );
+}
+
 function FinanceContributionDialog({
   report,
   accountName,
@@ -1270,7 +1543,7 @@ function FinanceContributionDialog({
       aria-labelledby="finance-contribution-title"
     >
       <DialogTitle id="finance-contribution-title">
-        {t('contributions')} · {t(report.metric)}
+        {t('contributions')} · {t(report.metric === 'balance' ? 'accountBalance' : report.metric)}
       </DialogTitle>
       <DialogContent className="finance-dialog">
         <Box className="finance-toolbar">
@@ -1478,7 +1751,7 @@ function FinanceEditor({
       onClose={() => !busy && onClose()}
       aria-labelledby="finance-editor-title"
     >
-      <Box component="form" onSubmit={submit}>
+      <Box className="finance-dialog-form" component="form" onSubmit={submit}>
         <DialogTitle id="finance-editor-title">
           {t(
             editor === 'account'

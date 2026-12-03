@@ -1,5 +1,9 @@
 import { SqliteDatabase } from './sqlite.js';
-import { financeLookupMigration, financeMigration } from './finance-schema.js';
+import {
+  financeGatewayMigration,
+  financeLookupMigration,
+  financeMigration,
+} from './finance-schema.js';
 export { FinanceRepository } from './finance.js';
 import {
   listRecovery,
@@ -1859,7 +1863,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = 31;
+export const schemaVersion = 32;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2589,6 +2593,7 @@ const migrations: readonly Migration[] = [
     `,
   },
   financeLookupMigration,
+  financeGatewayMigration,
 ];
 
 const MAX_SELECTION_IDS = 5_000;
@@ -3748,6 +3753,7 @@ export class SqliteStore {
       if (running.count > 0) throw new Error('ACCOUNT_RESET_BUSY');
       this.db.pragma('defer_foreign_keys = ON');
       const tables = [
+        'finance_gateway_collections',
         'manual_import_orders',
         'manual_imports',
         'customer_recovery_snapshots',

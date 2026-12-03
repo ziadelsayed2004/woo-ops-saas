@@ -333,6 +333,26 @@ exposed, not “not exported”; protected extension metadata may require a sepa
 WordPress endpoint. Paymob identifiers are never inferred as export status. Local `exportState`
 remains independent and is never overwritten by remote synchronization.
 
+## Finance dashboard balances
+
+```text
+GET    /finance/balances
+POST   /finance/payment-gateway
+```
+
+These routes require an owner session with Finance unlocked. The write additionally requires CSRF
+and takes the ISO currency and the cumulative amount in integer minor units as a string. It replaces
+the amount for that currency, accepts zero, and returns `409 FINANCE_GATEWAY_LIMIT` above current
+net WooCommerce sales.
+
+Both routes return `{ balances }` with `currency`, `wooSales`, `manualSales`, `spent`,
+`balance`, `gatewayCollected`, and `gatewayRecorded`. All amounts are integer minor-unit
+strings. The all-time balance uses eligible local order sales after refunds and deducts posted
+expenses, payroll, outward adjustments, and settlement fees. The gateway figure is part of
+WooCommerce sales and is capped at current net WooCommerce sales even when refunds reduce the
+cap after a save. The reported input stays available for review. Per-account cash balances and
+settlement allocation reports retain their own posted-movement calculations.
+
 ## Operations
 
 ```text

@@ -36,6 +36,8 @@ test('owner unlocks Finance, records a draft movement, and can lock it again', a
             employees: [],
           },
         });
+      case 'balances':
+        return route.fulfill({ json: { balances: [] } });
       case 'summary':
       case 'categories':
         return route.fulfill({ json: [] });
@@ -83,7 +85,8 @@ test('owner unlocks Finance, records a draft movement, and can lock it again', a
   await expect(page.getByText('Incorrect finance PIN.')).toBeVisible();
   await pin.fill('573921');
   await page.getByRole('button', { name: 'Unlock' }).click();
-  await expect(page.getByText('Main cash')).toBeVisible();
+  const accounts = page.getByTestId('finance-account-balances');
+  await expect(accounts.getByRole('button', { name: 'Main cash', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Movements' }).click();
   await page.getByRole('button', { name: 'Add movement' }).click();
   const editor = page.getByRole('dialog');
@@ -188,6 +191,22 @@ test('finance overview traces category totals and filters order reports in both 
             employees: [],
           },
         });
+      case 'balances':
+        return route.fulfill({
+          json: {
+            balances: [
+              {
+                currency: 'EGP',
+                wooSales: '2500',
+                manualSales: '3000',
+                spent: '725',
+                balance: '4775',
+                gatewayCollected: '0',
+                gatewayRecorded: '0',
+              },
+            ],
+          },
+        });
       case 'summary':
         return route.fulfill({
           json: [
@@ -262,12 +281,16 @@ test('finance overview traces category totals and filters order reports in both 
     page.getByRole('button', { name: 'المصروفات التشغيلية', exact: true }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'English', exact: true }).click();
+  const balance = page.getByTestId('finance-operating-balance-EGP');
+  await expect(balance).toContainText('47.75');
+  await expect(page.getByRole('button', { name: 'Other ledger', exact: true })).toBeVisible();
   await page.getByLabel('From', { exact: true }).fill(day);
   await page.getByLabel('To', { exact: true }).fill(day);
   await page.getByRole('combobox', { name: 'Account' }).click();
   await page.getByRole('option', { name: 'Main cash' }).click();
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Other ledger', exact: true })).toHaveCount(0);
+  await expect(balance).toContainText('47.75');
 
   await page.getByTestId('finance-category-breakdown').locator('summary').click();
   const expenseCategory = page.getByRole('row').filter({

@@ -94,3 +94,13 @@ export type FinanceSummary = {
   outstanding: string;
   variance: string;
 };
+
+export type FinanceSalesBalance = {
+  currency: string;
+  wooSales: string;
+  manualSales: string;
+  spent: string;
+  balance: string;
+  gatewayCollected: string;
+  gatewayRecorded: string;
+};

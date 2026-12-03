@@ -7,6 +7,9 @@ const amount = z
   .refine((value) => /^\d{1,13}$/u.test(value) && BigInt(value) <= 1_000_000_000_000n);
 const currency = z.string().regex(/^[A-Z]{3}$/u);
 export const financePinSchema = z.object({ pin: z.string().regex(/^\d{6}$/u) }).strict();
+export const financePaymentGatewaySchema = z
+  .object({ currency, amount: z.string().regex(/^\d{1,19}$/u) })
+  .strict();
 export const financeAccountSchema = z
   .object({ name: text(100).min(1), kind: z.enum(['cash', 'bank', 'wallet']), currency })
   .strict();

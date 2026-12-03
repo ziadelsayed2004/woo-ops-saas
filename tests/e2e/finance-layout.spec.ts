@@ -9,6 +9,8 @@ const copies = {
     currency: 'العملة',
     source: 'المصدر',
     menu: 'فتح القائمة',
+    newAccount: 'إضافة حساب مالي',
+    accountName: 'الاسم',
   },
   en: {
     overview: 'Overview',
@@ -17,6 +19,8 @@ const copies = {
     currency: 'Currency',
     source: 'Source',
     menu: 'Open menu',
+    newAccount: 'Add financial account',
+    accountName: 'Name',
   },
 };
 
@@ -33,7 +37,29 @@ const summary = {
   payroll: '12000',
 };
 
+const salesBalances = [
+  {
+    currency: 'EGP',
+    wooSales: '3240345',
+    manualSales: '501235',
+    spent: '65125',
+    balance: '3676455',
+    gatewayCollected: '120000',
+    gatewayRecorded: '120000',
+  },
+  {
+    currency: 'USD',
+    wooSales: '8500',
+    manualSales: '6800',
+    spent: '29374',
+    balance: '-14074',
+    gatewayCollected: '0',
+    gatewayRecorded: '0',
+  },
+];
+
 async function openFinance(page: Page, locale: 'ar' | 'en', theme: 'dark' | 'light') {
+  const balances = salesBalances.map((balance) => ({ ...balance }));
   await page.addInitScript(
     ({ locale, theme }) => {
       localStorage.setItem('woo-ops-locale', locale);
@@ -75,6 +101,20 @@ async function openFinance(page: Page, locale: 'ar' | 'en', theme: 'dark' | 'lig
             employees: [],
           },
         });
+      case 'balances':
+        return route.fulfill({ json: { balances } });
+      case 'payment-gateway': {
+        const { currency, amount } = route.request().postDataJSON() as {
+          currency: string;
+          amount: string;
+        };
+        const balance = balances.find((entry) => entry.currency === currency);
+        if (!balance || BigInt(amount) > BigInt(balance.wooSales))
+          return route.fulfill({ status: 409, json: { error: { code: 'FINANCE_GATEWAY_LIMIT' } } });
+        balance.gatewayCollected = amount;
+        balance.gatewayRecorded = amount;
+        return route.fulfill({ json: { balances } });
+      }
       case 'summary':
         return route.fulfill({
           json: [
@@ -121,6 +161,7 @@ async function openFinance(page: Page, locale: 'ar' | 'en', theme: 'dark' | 'lig
   await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
   await expect(page.getByRole('tab', { name: copies[locale].overview })).toBeVisible();
+  return balances;
 }
 
 async function expectViewportWidth(page: Page, width: number, sections: Locator[]) {
@@ -148,6 +189,31 @@ async function expectSeparatedControls(controls: Locator) {
       expect(Math.max(inlineGap, blockGap)).toBeGreaterThanOrEqual(7);
     }
   }
+}
+
+async function expectUnclippedFloatingLabel(field: Locator) {
+  await field.focus();
+  await expect(field).toBeFocused();
+  await expect
+    .poll(() =>
+      field.evaluate((node: HTMLInputElement) => {
+        const label = node.labels?.[0];
+        const content = node.closest('.MuiDialogContent-root');
+        if (!label || !content) return false;
+        const labelBox = label.getBoundingClientRect();
+        const fieldBox = node.getBoundingClientRect();
+        const contentBox = content.getBoundingClientRect();
+        return (
+          labelBox.height > 0 &&
+          labelBox.top < fieldBox.top &&
+          labelBox.top >= contentBox.top - 1 &&
+          labelBox.bottom <= contentBox.bottom + 1 &&
+          labelBox.left >= contentBox.left - 1 &&
+          labelBox.right <= contentBox.right + 1
+        );
+      }),
+    )
+    .toBe(true);
 }
 
 async function expectActiveTabInsideStrip(tab: Locator) {
@@ -187,14 +253,16 @@ for (const viewport of [
     await expect(filters.getByRole('textbox', { name: copy.currency })).toBeVisible();
     await expect(filters.getByRole('combobox', { name: copy.source })).toBeVisible();
     const balances = page.getByTestId('finance-balances');
-    await expect(balances.getByText(/17,412\.34 EGP/u)).toBeVisible();
-    await expect(balances.getByText(/-140\.75 USD/u)).toBeVisible();
+    await expect(balances.getByTestId('finance-operating-balance-EGP')).toContainText('36,764.55');
+    await expect(balances.getByTestId('finance-operating-balance-USD')).toContainText('-140.74');
+    const gateway = page.getByTestId('finance-gateway');
     await expect(page.getByText('875,001.23 EGP')).toBeVisible();
     await expect(page.locator('html')).toHaveCSS('background-image', 'none');
     await expectSeparatedControls(page.locator('.finance-results .finance-metric'));
     await expectViewportWidth(page, viewport.width, [
       page.getByTestId('finance-overview-header'),
       balances,
+      gateway,
       actions,
       filters,
       tabs,
@@ -205,6 +273,15 @@ for (const viewport of [
         fullPage: true,
         animations: 'disabled',
       });
+      await actions.getByRole('button', { name: copy.newAccount, exact: true }).click();
+      const editor = page.getByRole('dialog', { name: copy.newAccount });
+      await expectUnclippedFloatingLabel(editor.getByRole('textbox', { name: copy.accountName }));
+      await page.screenshot({
+        path: testInfo.outputPath('finance-account-editor.png'),
+        animations: 'disabled',
+      });
+      await page.keyboard.press('Escape');
+      await expect(editor).toBeHidden();
     }
     await expectSeparatedControls(actions.getByRole('button'));
     await expectSeparatedControls(filters.locator('.MuiFormControl-root, button[type="submit"]'));
@@ -262,6 +339,66 @@ test('Finance quick actions open the requested movement and the collections tab'
   const orders = page.getByRole('tab', { name: 'Order sales' });
   await expectActiveTabInsideStrip(orders);
   await expect(page.getByRole('button', { name: 'MAN-001' })).toBeVisible();
+});
+
+test('Finance records cumulative gateway collections without changing the sales balance', async ({
+  page,
+}) => {
+  const [egp] = await openFinance(page, 'en', 'light');
+  const operatingBalance = page.getByTestId('finance-operating-balance-EGP');
+  const gateway = page.getByTestId('finance-gateway-EGP');
+  const usd = page.getByTestId('finance-gateway-USD');
+  await expect(operatingBalance).toContainText('36,764.55');
+  await expect(gateway).toContainText('1,200.00');
+  const originalUsd = await usd.innerText();
+
+  const record = gateway.getByRole('button', { name: 'Record gateway collection' });
+  await record.click();
+  const editor = page.getByTestId('finance-gateway-dialog');
+  const amount = editor.getByRole('textbox', { name: 'Total collected' });
+  const save = editor.getByRole('button', { name: 'Save', exact: true });
+  await expectUnclippedFloatingLabel(amount);
+
+  await amount.fill('32403.46');
+  await expect(
+    editor.getByText('The total collected cannot exceed net WooCommerce sales for this currency.'),
+  ).toBeVisible();
+  await expect(save).toBeDisabled();
+
+  await amount.fill('10250.25');
+  const submitted = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/finance/payment-gateway'),
+  );
+  await save.click();
+  expect((await submitted).postDataJSON()).toEqual({ currency: 'EGP', amount: '1025025' });
+  await expect(editor).toBeHidden();
+  await expect(gateway).toContainText('10,250.25');
+  await expect(operatingBalance).toContainText('36,764.55');
+  expect(await usd.innerText()).toBe(originalUsd);
+
+  await page.reload();
+  await expect(gateway).toContainText('10,250.25');
+
+  await record.click();
+  await amount.fill('10251.00');
+  await expect(save).toBeEnabled();
+
+  // A refund can lower the cap while the form is open.
+  Object.assign(egp!, { wooSales: '1025000', balance: '1461110', gatewayCollected: '1025000' });
+  const rejected = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && response.url().endsWith('/finance/payment-gateway'),
+  );
+  await save.click();
+  expect((await rejected).status()).toBe(409);
+  await expect(
+    editor.getByText('The total collected cannot exceed net WooCommerce sales for this currency.'),
+  ).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(editor).toContainText('10,250.00');
+  await editor.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(gateway).toContainText('10,250.00');
+  await expect(operatingBalance).toContainText('14,611.10');
 });
 
 async function backgroundPixels(page: Page, field: Locator) {
