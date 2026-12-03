@@ -114,6 +114,17 @@ custom profiles that intentionally retain the legacy name columns.
 - Legal invoice wording and numbering remain disabled until the local policy records an explicit
   external approval reference; the UI does not claim tax or legal compliance.
 
+## Finance workspace
+
+An unlocked finance workspace shows current balances by currency and actions for accounts, income,
+expenses, transfers and pending collections. The period summary can be filtered independently from
+the date-independent balance. Detailed metrics, per-account balances and category totals have separate
+sections. Money uses Western digits, comma-separated thousands and two decimal places.
+
+The selected section is highlighted inside the horizontal tab strip. Tables contain their own
+horizontal scrolling on narrow screens. The finance navigation outline honors reduced-motion
+preferences.
+
 ## Accessibility and RTL
 
 - All actions have visible names and keyboard shortcuts must be discoverable.

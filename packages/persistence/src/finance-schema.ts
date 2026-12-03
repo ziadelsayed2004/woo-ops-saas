@@ -54,3 +54,12 @@ export const financeMigration = {
     attempts INTEGER NOT NULL, locked_until INTEGER NOT NULL, PRIMARY KEY(account_id,user_id)
   );`,
 } as const;
+
+export const financeLookupMigration = {
+  version: 31,
+  name: 'finance-order-date-lookup',
+  sql: `CREATE INDEX finance_orders_date ON orders(
+    account_id, substr(COALESCE(remote_created_at,created_at),1,10) DESC, id DESC,
+    currency, origin, remote_status, local_status, grand_total_minor, refund_minor
+  ) WHERE remote_deleted_at IS NULL;`,
+} as const;

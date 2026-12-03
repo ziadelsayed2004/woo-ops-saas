@@ -21,6 +21,19 @@ html .MuiOutlinedInput-root {
   background-color: var(--surface-soft);
 }
 
+html[data-theme='dark'] .MuiOutlinedInput-root,
+html .MuiOutlinedInput-root.Mui-focused,
+html .MuiOutlinedInput-root .MuiSelect-select:focus {
+  background-color: transparent;
+}
+
+html :is(.MuiInputBase-input, input, textarea):is(:autofill, :-webkit-autofill) {
+  background-clip: text;
+  box-shadow: none;
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+}
+
 html
   .MuiOutlinedInput-root:not(.Mui-focused, .Mui-error, .Mui-disabled)
   .MuiOutlinedInput-notchedOutline {
@@ -53,6 +66,12 @@ html .MuiMenu-paper {
   background-color: var(--surface-raised);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
+}
+
+html[data-theme='dark'] :is(.MuiMenu-paper, .MuiAutocomplete-paper) {
+  background-color: var(--ops-surface-dialog);
+  background-image: none;
+  backdrop-filter: blur(var(--glass-blur));
 }
 
 html .MuiTabs-indicator {

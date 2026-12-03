@@ -269,6 +269,7 @@ test('finance overview traces category totals and filters order reports in both 
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Other ledger', exact: true })).toHaveCount(0);
 
+  await page.getByTestId('finance-category-breakdown').locator('summary').click();
   const expenseCategory = page.getByRole('row').filter({
     has: page.getByRole('cell', { name: 'Expense', exact: true }),
   });
@@ -291,6 +292,7 @@ test('finance overview traces category totals and filters order reports in both 
   await expect(details.getByText(original.reversalReason, { exact: false })).toBeVisible();
   await details.getByRole('button', { name: 'Close' }).click();
 
+  await page.getByTestId('finance-detail-metrics').locator('summary').click();
   await page.getByRole('button', { name: 'Refunds', exact: true }).click();
   await expect(page.getByText('Partially collected', { exact: true })).toBeVisible();
   expect(orderQueries.at(-1)?.get('orderMetric')).toBe('refunds');
@@ -300,6 +302,9 @@ test('finance overview traces category totals and filters order reports in both 
   expect((await downloadPromise).suggestedFilename()).toBe('finance-orders.xlsx');
   expect(Object.fromEntries(excelQueries[0]!)).toEqual(Object.fromEntries(orderQueries.at(-1)!));
   await page.getByRole('tab', { name: 'Overview' }).click();
+  const manualSales = page.getByRole('button', { name: 'Net manual sales' });
+  if (!(await manualSales.isVisible()))
+    await page.getByTestId('finance-detail-metrics').locator('summary').click();
   await page.getByRole('button', { name: 'Net manual sales' }).click();
   await expect(page.getByText('Orders included in sales')).toBeVisible();
   await expect(page.getByRole('button', { name: confirmedOrder.orderNumber })).toBeVisible();

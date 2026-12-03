@@ -132,7 +132,7 @@ export function WorkspaceShell({
                           onNavigate(item.id);
                           if (mobile) setMobileOpen(false);
                         }}
-                        className={`workspace-shell__navigation-item ${collapsed && !mobile ? 'workspace-shell__navigation-item--collapsed' : ''}`}
+                        className={`workspace-shell__navigation-item ${item.id === 'finance' ? 'workspace-shell__navigation-item--finance' : ''} ${collapsed && !mobile ? 'workspace-shell__navigation-item--collapsed' : ''}`}
                       >
                         <ListItemIcon
                           data-testid={`navigation-${item.id}-icon`}
