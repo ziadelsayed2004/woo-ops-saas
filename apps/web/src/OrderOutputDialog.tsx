@@ -27,6 +27,7 @@ type Props = {
   canExport?: boolean;
   canPrint?: boolean;
   canReadHistory?: boolean;
+  exportVisibleColumns?: boolean;
 };
 
 export function OrderOutputDialog({
@@ -40,6 +41,7 @@ export function OrderOutputDialog({
   canExport = true,
   canPrint = true,
   canReadHistory = true,
+  exportVisibleColumns = false,
 }: Props) {
   const [mode, setMode] = useState<'download' | 'print'>('download');
   const copy = getOutputDialogCopy(locale);
@@ -107,6 +109,11 @@ export function OrderOutputDialog({
               <Typography className="order-output-dialog__option-title">
                 {copy.excelTables}
               </Typography>
+              {exportVisibleColumns && canExport && (
+                <Typography variant="body2" className="order-output-dialog__description">
+                  {copy.visibleColumnsHint}
+                </Typography>
+              )}
               <Stack className="order-output-dialog__excel-actions">
                 <Button
                   variant="outlined"

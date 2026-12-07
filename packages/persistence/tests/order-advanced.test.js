@@ -172,6 +172,154 @@ test('local workflow, tags, notes and resync are audited and never mutate remote
   );
 });
 
+test('catalog stock filters classify Woo orders and carry through to paged selections', () => {
+  const addConnection = store.db.prepare(
+    'INSERT INTO connections (id, account_id, platform, store_url, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  );
+  const otherAccountId = randomUUID();
+  const otherConnectionId = randomUUID();
+  const previousConnectionId = randomUUID();
+  const otherContext = { accountId: otherAccountId, correlationId: randomUUID() };
+  store.db
+    .prepare('INSERT INTO accounts (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
+    .run(otherAccountId, 'Other account', now, now);
+  addConnection.run(
+    otherConnectionId,
+    otherAccountId,
+    'woocommerce',
+    'https://other.test',
+    'active',
+    now,
+    now,
+  );
+  addConnection.run(
+    previousConnectionId,
+    accountId,
+    'woocommerce',
+    'https://previous.test',
+    'active',
+    now,
+    now,
+  );
+  const catalogItem = (id, status, parent = null) => {
+    const facts = { stock_status: status, backorders: 'yes', price: '1.00' };
+    return {
+      identity: parent ? `product:${parent}:variation:${id}` : `product:${id}:variation:base`,
+      kind: parent ? 'variation' : 'product',
+      externalId: String(id),
+      parentExternalId: parent && String(parent),
+      name: 'Catalog product ' + id,
+      sku: null,
+      sourceJson: JSON.stringify(parent ? facts : { source: facts }),
+    };
+  };
+  const sync = (context, connectionId, items) =>
+    store.upsertCatalogPage(context, { connectionId, items, cursor: 'products:1', pages: 1 });
+  const deletedItem = catalogItem(17, 'instock');
+  sync(context, connectionId, [
+    catalogItem(11, 'instock'),
+    catalogItem(12, 'onbackorder'),
+    catalogItem(13, 'outofstock'),
+    catalogItem(14, 'onbackorder', 11),
+    catalogItem(15, 'instock', 12),
+    deletedItem,
+  ]);
+  sync(context, previousConnectionId, [catalogItem(19, 'onbackorder')]);
+  sync(otherContext, otherConnectionId, [catalogItem(19, 'instock')]);
+  store.markCatalogDeleted(context, connectionId, [
+    `${accountId}:${connectionId}:${deletedItem.identity}`,
+  ]);
+  const line = (productId, variationId = 0) => ({ ...input.lines[0], productId, variationId });
+  const addOrder = (name, lines, owner = context, connection = connectionId) =>
+    store.upsertRemoteOrder(owner, connection, {
+      ...input,
+      externalOrderId: name,
+      orderNumber: name,
+      lines,
+    });
+  const available = addOrder('stock-available', [line(11), line(12, 15)]);
+  const mixed = addOrder('stock-mixed', [line(11), line(12)]);
+  const variation = addOrder('stock-variation', [line(11, 14)]);
+  addOrder('stock-missing', [line(11), line(99)]);
+  addOrder('stock-out', [line(11), line(13)]);
+  addOrder('stock-empty', []);
+  addOrder('stock-previous-connection', [line(19)]);
+  addOrder('stock-stale', [line(17)]);
+  addOrder('stock-missing-variation', [line(11, 99)]);
+  addOrder('stock-mismatched-parent', [line(12, 14)]);
+  const otherOrder = addOrder('stock-other-account', [line(19)], otherContext, otherConnectionId);
+  store.createManualOrder(context, {
+    currency: 'EGP',
+    lines: [{ name: 'Catalog product 11', productId: '11', quantity: 1, unitPriceMinor: '100' }],
+  });
+
+  const query = (value) => ({
+    filter: {
+      op: 'and',
+      children: [
+        { field: 'productStockStatus', operator: 'equals', value },
+        { field: 'remoteStatus', operator: 'equals', value: 'processing' },
+      ],
+    },
+    sort: { field: 'orderNumber', direction: 'asc' },
+  });
+  const stocked = query('instock');
+  const preorders = query('onbackorder');
+  assert.deepEqual(
+    store.queryOrders(context, { filter: stocked.filter.children[0] }).items.map((item) => item.id),
+    [available],
+  );
+  assert.deepEqual(
+    store.queryOrders(context, stocked).items.map((item) => item.id),
+    [available],
+  );
+  assert.deepEqual(
+    store.queryOrders(otherContext, stocked).items.map((item) => item.id),
+    [otherOrder],
+  );
+  const firstPage = store.queryOrders(context, { ...preorders, limit: 1 });
+  assert.equal(firstPage.totalCount, 2);
+  const equivalent = store.queryOrders(context, {
+    filter: { field: 'orderNumber', operator: 'in', value: ['stock-mixed', 'stock-variation'] },
+  });
+  assert.deepEqual(firstPage.facets, equivalent.facets);
+  assert.deepEqual(
+    firstPage.items.map((item) => item.id),
+    [mixed],
+  );
+  assert.ok(firstPage.nextCursor);
+  assert.deepEqual(
+    store
+      .queryOrders(context, { ...preorders, cursor: firstPage.nextCursor, limit: 1 })
+      .items.map((item) => item.id),
+    [variation],
+  );
+  const saved = store.createSavedView(context, { name: 'Preorders', query: preorders });
+  const selection = store.createSelection(context, { mode: 'query', query: saved.query });
+  assert.equal(selection.estimatedCount, 2);
+  assert.deepEqual(store.resolveSelection(context, selection.id).items.sort(), [mixed, variation]);
+  for (const value of ['outofstock', '', ['instock'], null]) {
+    assert.throws(() => store.queryOrders(context, query(value)), /ORDER_FILTER_VALUE_INVALID/);
+  }
+  assert.throws(
+    () =>
+      store.queryOrders(context, {
+        filter: { field: 'productStockStatus', operator: 'not-equals', value: 'instock' },
+      }),
+    /ORDER_FILTER_NOT_ALLOWED/,
+  );
+
+  sync(context, connectionId, [catalogItem(12, 'instock')]);
+  assert.deepEqual(
+    store.queryOrders(context, stocked).items.map((item) => item.id),
+    [available, mixed],
+  );
+  assert.deepEqual(
+    store.queryOrders(context, preorders).items.map((item) => item.id),
+    [variation],
+  );
+});
+
 test.after(() => {
   store.db.close();
   rmSync(directory, { recursive: true, force: true });

@@ -524,22 +524,49 @@ test('manual select-all output keeps the manual query and thermal printing opens
   await popup.close();
 });
 
-test('creates the Woo-layout XLSX and offers repeat download in orders @orders @exports', async ({
+test('exports the filtered Woo result set and nine visible default columns, then downloads from history @orders @exports', async ({
   page,
 }) => {
+  const gridQueries: Record<string, unknown>[] = [];
   await mockOrderApi(page);
+  const backordered = { ...order, id: 'woo-backordered', orderNumber: '1002' };
+  await page.route('**/api/v1/orders/query', async (route) => {
+    const query = route.request().postDataJSON() as Record<string, unknown>;
+    gridQueries.push(query);
+    const filter = JSON.stringify(query.filter ?? null);
+    const manual = filter.includes('"value":"manual"');
+    const backorder = filter.includes('"value":"onbackorder"');
+    await route.fulfill({
+      json: {
+        items: [manual ? manualOrder : backorder ? backordered : order],
+        totalCount: manual ? 1 : 51,
+        hasMore: !manual,
+        nextCursor: manual ? null : 'more-woo',
+        facets: [],
+      },
+    });
+  });
+  let selection: Record<string, unknown> | null = null;
   let createdVersion: Record<string, unknown> | null = null;
   let batchCreated = false;
+  let versionCreations = 0;
   await page.route('**/api/v1/export-profiles', async (route: Route) => {
     await route.fulfill({
       json:
         route.request().method() === 'POST'
-          ? { profile: { id: 'profile-woo', name: 'Woo Orders XLSX v2', active: true } }
+          ? {
+              profile: {
+                id: 'profile-woo',
+                name: route.request().postDataJSON().name,
+                active: true,
+              },
+            }
           : { items: [] },
     });
   });
   await page.route('**/api/v1/export-profiles/profile-woo/versions', async (route: Route) => {
     if (route.request().method() === 'POST') {
+      versionCreations += 1;
       createdVersion = JSON.parse(route.request().postData() ?? '{}') as Record<string, unknown>;
       await route.fulfill({
         json: { version: { id: 'version-woo', profileId: 'profile-woo', ...createdVersion } },
@@ -559,9 +586,9 @@ test('creates the Woo-layout XLSX and offers repeat download in orders @orders @
                   id: 'batch-woo',
                   status: 'completed',
                   format: 'xlsx',
-                  rowMode: 'line',
-                  orderCount: 1,
-                  rowCount: 1,
+                  rowMode: 'order',
+                  orderCount: 51,
+                  rowCount: 51,
                   filename: 'orders-export-xlsx.xlsx',
                 },
               ]
@@ -573,7 +600,8 @@ test('creates the Woo-layout XLSX and offers repeat download in orders @orders @
     await route.fulfill({ json: { items: [] } });
   });
   await page.route('**/api/v1/selections', async (route: Route) => {
-    await route.fulfill({ json: { selection: { id: 'selection-woo', estimatedCount: 1 } } });
+    selection = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({ json: { selection: { id: 'selection-woo', estimatedCount: 51 } } });
   });
   await page.route('**/api/v1/export-batches/batch-woo', (route) =>
     route.fulfill({
@@ -590,8 +618,37 @@ test('creates the Woo-layout XLSX and offers repeat download in orders @orders @
     });
   });
   await page.goto('/');
+  const grid = page.getByTestId('orders-table');
+  const arabicStock = page.getByRole('combobox', { name: 'مخزون المنتجات' });
+  await arabicStock.click();
+  await expect(page.getByRole('option', { name: 'حجز مسبق', exact: true })).toBeVisible();
+  await page.getByRole('option', { name: 'متوفر', exact: true }).click();
+  await page.getByRole('button', { name: 'بحث', exact: true }).click();
+  await expect
+    .poll(() => JSON.stringify(gridQueries.at(-1)?.filter))
+    .toContain('"field":"productStockStatus","operator":"equals","value":"instock"');
+  await expect(grid.getByTestId('order-row-order-1')).toBeVisible();
+  const headers = (await grid.getByRole('columnheader').allTextContents())
+    .map((header) => header.trim())
+    .filter(Boolean);
+  expect(headers).toHaveLength(9);
+  await page.getByTestId('orders-tab-manual').click();
+  await expect(grid.getByTestId('order-row-manual-order-1')).toBeVisible();
+  await expect(arabicStock).toHaveCount(0);
+  expect(JSON.stringify(gridQueries.at(-1)?.filter)).not.toContain('productStockStatus');
+  await page.getByTestId('orders-tab-woo').click();
   await page.getByRole('button', { name: 'English' }).click();
-  await page.getByTestId('order-row-order-1').getByRole('checkbox').check();
+  await page.getByRole('combobox', { name: 'Product stock status' }).click();
+  await expect(page.getByRole('option', { name: 'In stock', exact: true })).toBeVisible();
+  await page.getByRole('option', { name: 'On backorder', exact: true }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect
+    .poll(() => JSON.stringify(gridQueries.at(-1)?.filter))
+    .toContain('"field":"productStockStatus","operator":"equals","value":"onbackorder"');
+  const backorderedRow = grid.getByTestId('order-row-woo-backordered');
+  await backorderedRow.getByRole('checkbox').check();
+  await expect(grid.getByTestId('order-row-order-1')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Select all matching results (51)' }).click();
   await page.getByRole('button', { name: 'Export & print', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('tab', { name: 'Print', exact: true }).click();
@@ -605,22 +662,20 @@ test('creates the Woo-layout XLSX and offers repeat download in orders @orders @
   await expect(
     page.getByText(/Export command added and will download automatically/u),
   ).toBeVisible();
-  await expect(page.getByTestId('order-row-order-1').getByRole('checkbox')).toBeChecked();
+  await expect(backorderedRow.getByRole('checkbox')).toBeChecked();
+  expect(selection).toMatchObject({ mode: 'query', query: { filter: gridQueries.at(-1)?.filter } });
   const columns = (createdVersion?.columns ?? []) as Array<{ key: string; label: string }>;
   expect(createdVersion?.filenameTemplate).toBe('orders-{date}-{format}');
-  expect(createdVersion?.rowMode).toBe('line');
-  expect(columns).toHaveLength(15);
-  expect(columns).toContainEqual({
-    key: 'woo.billingFullName',
-    label: 'الاسم بالكامل',
-    type: 'text',
-  });
-  expect(columns.map((column) => column.label).slice(0, 3)).toEqual([
-    'رقم الطلب',
-    'حالة الطلب',
-    'تاريخ الطلب',
-  ]);
-  expect(columns.map((column) => column.label)).toContain('المحافظة');
+  expect(createdVersion?.rowMode).toBe('order');
+  expect(columns.map((column) => column.label)).toEqual(headers);
+  await page.getByRole('combobox', { name: 'Columns' }).click();
+  const columnMenu = page.getByRole('listbox');
+  const paymentColumn = columnMenu.locator('[data-value="paymentMethod"]');
+  await expect(paymentColumn).toHaveAttribute('aria-selected', 'true');
+  await paymentColumn.click();
+  await page.keyboard.press('Escape');
+  await expect(columnMenu).toBeHidden();
+  await expect(grid.getByRole('columnheader', { name: 'Payment', exact: true })).toHaveCount(0);
   await page.route('**/api/v1/export-batches?*', (route) =>
     route.fulfill({
       json: {
@@ -639,161 +694,307 @@ test('creates the Woo-layout XLSX and offers repeat download in orders @orders @
       },
     }),
   );
-  await page.locator('[data-testid="navigation-exports"]:visible').click();
   await page.getByRole('button', { name: 'Previous files', exact: true }).click();
   const repeatDownload = page.waitForEvent('download');
   await page.getByRole('dialog').getByRole('button', { name: 'Download', exact: true }).click();
   expect((await repeatDownload).suggestedFilename()).toBe('orders-export-xlsx.xlsx');
-  const historyBox = await page.getByTestId('exports-workspace').boundingBox();
-  expect(historyBox).not.toBeNull();
+  expect(versionCreations).toBe(1);
+  await expect(grid).toBeVisible();
 });
 
-for (const source of ['woo', 'manual'] as const) {
-  for (const preset of ['orders', 'shipping'] as const) {
-    test(`${source} ${preset} upgrades a legacy preset and downloads using the current columns @exports`, async ({
-      page,
-    }, testInfo) => {
-      await mockOrderApi(page);
-      const columns = preset === 'shipping' ? wooShippingExportColumns : wooOrderExportColumns;
-      const nameKey = preset === 'shipping' ? 'shipping' : 'billing';
-      const profileName =
-        source === 'manual'
-          ? preset === 'shipping'
-            ? 'Manual shipping orders XLSX v1'
-            : 'Manual orders XLSX v1'
-          : preset === 'shipping'
-            ? 'Shipping orders XLSX v2'
-            : 'Woo orders XLSX v4';
-      const oldColumns = columns
-        .filter((column) => column.key !== 'woo.sku')
-        .flatMap((column) =>
-          preset === 'orders' && column.key === `woo.${nameKey}FullName`
-            ? [
-                { key: `woo.${nameKey}FirstName`, label: 'الاسم الأول', type: 'text' },
-                { key: `woo.${nameKey}LastName`, label: 'اسم العائلة', type: 'text' },
-              ]
-            : [column],
-        );
-      const versions: Record<string, unknown>[] = [
-        { id: 'old-version', format: 'xlsx', rowMode: 'line', columns: oldColumns },
-      ];
-      let versionsCreated = 0;
-      const { generateExport } = await import('@woo-ops/exports');
-      let artifact: ExportResult | undefined;
-      let batchCreated = false;
-      await page.route('**/api/v1/export-profiles', (route) =>
-        route.fulfill({
-          json: { items: [{ id: 'full-name-profile', name: profileName, active: true }] },
-        }),
-      );
-      await page.route('**/api/v1/export-profiles/full-name-profile/versions', async (route) => {
-        if (route.request().method() === 'GET') return route.fulfill({ json: { items: versions } });
-        const version = {
-          ...(route.request().postDataJSON() as ExportProfile),
-          id: 'full-name-version',
-          version: 2,
-          name: profileName,
-        };
-        artifact = await generateExport({
-          profile: version,
-          orders: [
-            {
-              ...(source === 'manual' ? manualOrder : order),
-              billing: { ...order.billing, first_name: ' أحمد  محمد ', last_name: ' علي ' },
-              shipping: { ...order.shipping, first_name: ' مريم ', last_name: 'حسن' },
-              lines: [
-                { ...order.lines[0], name: 'Product A', sku: '00123', quantity: 2 },
-                { ...order.lines[0], name: 'Product B', sku: 'VAR-B-02', quantity: 1 },
-                { ...order.lines[0], name: 'Product without SKU', sku: '', quantity: 1 },
-              ],
-            },
-          ],
-        });
-        versionsCreated += 1;
-        versions.unshift(version);
-        return route.fulfill({ json: { version } });
-      });
-      await page.route('**/api/v1/selections', (route) =>
-        route.fulfill({ json: { selection: { id: 'name-selection', estimatedCount: 1 } } }),
-      );
-      await page.route('**/api/v1/export-batches', (route) => {
-        if (route.request().method() === 'POST') {
-          expect(route.request().postDataJSON().profileVersionId).toBe('full-name-version');
-          batchCreated = true;
-          return route.fulfill({ json: { batch: { id: 'name-batch' } } });
-        }
-        return route.fulfill({
-          json: {
-            items: batchCreated
-              ? [{ id: 'name-batch', status: 'completed', filename: artifact?.filename }]
-              : [],
-          },
-        });
-      });
-      await page.route('**/api/v1/export-batches/name-batch', (route) =>
-        route.fulfill({
-          json: { batch: { id: 'name-batch', status: 'completed', filename: artifact?.filename } },
-        }),
-      );
-      await page.context().route('**/api/v1/export-batches/name-batch/download', (route) =>
-        route.fulfill({
-          body: Buffer.from(artifact!.bytes),
-          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          headers: { 'content-disposition': `attachment; filename="${artifact!.filename}"` },
-        }),
-      );
-      await page.goto(source === 'manual' ? '/manual' : '/');
-      await page.getByRole('button', { name: 'English' }).click();
-      const checkbox = page
-        .getByTestId(`order-row-${source === 'manual' ? 'manual-order-1' : 'order-1'}`)
-        .getByRole('checkbox');
-      await checkbox.check();
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        await page.getByRole('button', { name: 'Export & print', exact: true }).click();
-        const downloadPromise = page.waitForEvent('download');
-        await page
-          .getByRole('button', {
-            name: preset === 'shipping' ? 'Shipping sheet' : 'Export Excel',
-            exact: true,
-          })
-          .click();
-        const download = await downloadPromise;
-        expect(download.url()).toContain('/api/v1/export-batches/name-batch/download');
-        // Validate bytes generated from the actual browser-submitted profile. The real HTTP
-        // download and private job pipeline are covered in exports.e2e.test.js; intercepted
-        // browser attachment bodies are not reliable across local Chromium revisions.
-        await writeFile(testInfo.outputPath('full-name-export.xlsx'), artifact!.bytes);
-        const workbook = new ExcelJS.Workbook();
-        await workbook.xlsx.load(Buffer.from(artifact!.bytes));
-        const sheet = workbook.worksheets[0]!;
-        const headers = sheet.getRow(1).values as string[];
-        expect(headers.filter((header) => header === 'الاسم بالكامل')).toHaveLength(1);
-        expect(headers).not.toContain('الاسم الأول');
-        expect(headers).not.toContain('اسم العائلة');
-        const nameColumn = headers.indexOf('الاسم بالكامل');
-        expect(sheet.getCell(2, nameColumn).value).toBe(
-          preset === 'shipping' ? 'مريم حسن' : 'أحمد محمد علي',
-        );
-        expect(sheet.views[0]?.rightToLeft).toBe(true);
-        const skuColumn = headers.indexOf('كود المنتج (SKU)');
-        const productColumn = headers.indexOf('المنتج');
-        expect(skuColumn).toBe(productColumn + 1);
-        expect(sheet.rowCount).toBe(4);
-        for (const [index, [name, sku]] of [
-          ['Product A', '00123'],
-          ['Product B', 'VAR-B-02'],
-          ['Product without SKU', ''],
-        ].entries()) {
-          expect(sheet.getCell(index + 2, productColumn).value).toBe(name);
-          expect(sheet.getCell(index + 2, skuColumn).value ?? '').toBe(sku);
-          expect(sheet.getCell(index + 2, skuColumn).numFmt).toBe('@');
-        }
-        await expect(checkbox).toBeChecked();
-      }
-      expect(versionsCreated).toBe(1);
-      expect(versions.at(-1)?.columns).toEqual(oldColumns);
+test('Woo order and shipping workbooks follow custom grid columns and use product rows @orders @exports', async ({
+  page,
+}, testInfo) => {
+  await mockOrderApi(page);
+  const { generateExport } = await import('@woo-ops/exports');
+  const profileNames = ['طلبات WooCommerce بالأعمدة الظاهرة', 'شحن WooCommerce بالأعمدة الظاهرة'];
+  const legacyProfile = { id: 'legacy-profile', name: 'Woo orders XLSX v4', active: true };
+  const createdProfiles: string[] = [];
+  const versions = new Map<string, ExportProfile>();
+  const workbooks = new Map<string, ExportResult>();
+  const fixtureOrder = {
+    ...order,
+    billing: { ...order.billing, first_name: ' أحمد  محمد ', last_name: ' علي ' },
+    shipping: {
+      ...order.shipping,
+      first_name: 'مريم',
+      last_name: 'حسن',
+      state: 'EGC',
+      address_1: '14 Nile Street',
+      city: 'Cairo',
+    },
+    lines: [
+      { ...order.lines[0], name: 'Product A', sku: '00123', quantity: 2 },
+      { ...order.lines[0], name: 'Product B', sku: 'VAR-B-02', quantity: 1 },
+    ],
+  };
+  await page.route('**/api/v1/orders/query', (route) =>
+    route.fulfill({
+      json: { items: [fixtureOrder], totalCount: 1, hasMore: false, nextCursor: null },
+    }),
+  );
+  await page.route('**/api/v1/export-profiles', (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { items: [legacyProfile] } });
+    const name = route.request().postDataJSON().name as string;
+    createdProfiles.push(name);
+    return route.fulfill({
+      json: { profile: { id: String(createdProfiles.length), name, active: true } },
     });
+  });
+  await page.route('**/api/v1/export-profiles/*/versions', (route) => {
+    const profileId = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    expect(profileId).not.toBe(legacyProfile.id);
+    if (route.request().method() === 'GET') return route.fulfill({ json: { items: [] } });
+    const version = {
+      ...(route.request().postDataJSON() as ExportProfile),
+      id: profileId,
+      version: 1,
+      name: createdProfiles[Number(profileId) - 1]!,
+    };
+    versions.set(version.id, version);
+    return route.fulfill({ json: { version } });
+  });
+  await page.route('**/api/v1/selections', (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      mode: 'explicit',
+      orderIds: [fixtureOrder.id],
+    });
+    return route.fulfill({ json: { selection: { id: 'custom-selection', estimatedCount: 1 } } });
+  });
+  await page.route('**/api/v1/export-batches', async (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { items: [] } });
+    const { profileVersionId } = route.request().postDataJSON() as { profileVersionId: string };
+    const version = versions.get(profileVersionId)!;
+    const artifact = await generateExport({ profile: version, orders: [fixtureOrder] });
+    workbooks.set(profileVersionId, artifact);
+    return route.fulfill({ json: { batch: { id: profileVersionId } } });
+  });
+  await page.route('**/api/v1/export-batches/*', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    return route.fulfill({
+      json: { batch: { id, status: 'completed', filename: workbooks.get(id)?.filename } },
+    });
+  });
+  await page.context().route('**/api/v1/export-batches/*/download', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    const { bytes, filename } = workbooks.get(id)!;
+    return route.fulfill({
+      body: Buffer.from(bytes),
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      headers: { 'content-disposition': 'attachment; filename="' + filename + '"' },
+    });
+  });
+
+  await page.goto('/');
+  const grid = page.getByTestId('orders-table');
+  const picker = page.getByRole('combobox', { name: 'الأعمدة' });
+  await picker.click();
+  const menu = page.getByRole('listbox');
+  const extraColumns = [
+    ['shippingAddress', 'عنوان الشحن'],
+    ['shippingGovernorate', 'المحافظة'],
+    ['shippingCity', 'المدينة / المنطقة'],
+    ['shippingAmount', 'تكلفة الشحن'],
+    ['itemName', 'المنتج'],
+    ['sku', 'كود المنتج (SKU)'],
+    ['itemQuantity', 'كمية المنتج'],
+  ] as const;
+  for (const [column, label] of extraColumns) {
+    const option = menu.locator('[data-value="' + column + '"]');
+    await expect(option).toHaveAttribute('aria-selected', 'false');
+    await expect(option).toHaveText(label);
+    await option.click();
+    await expect(option).toHaveAttribute('aria-selected', 'true');
   }
+  await menu.locator('[data-value="orderNumber"]').click();
+  await menu.locator('[data-value="paymentMethod"]').click();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  const headers = (await grid.getByRole('columnheader').allTextContents())
+    .map((header) => header.trim())
+    .filter(Boolean);
+  expect(headers).toHaveLength(14);
+  expect(headers).not.toContain('رقم الطلب');
+  expect(headers).not.toContain('الدفع');
+  for (const [, label] of extraColumns) expect(headers).toContain(label);
+
+  await page.getByRole('button', { name: 'English' }).click();
+  const checkbox = grid.getByTestId('order-row-order-1').getByRole('checkbox');
+  await checkbox.check();
+  for (const [index, button] of ['Export Excel', 'Shipping sheet'].entries()) {
+    await page.getByRole('button', { name: 'Export & print', exact: true }).click();
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: button, exact: true }).click();
+    const download = await downloadPromise;
+    const id = String(index + 1);
+    expect(versions.get(id)?.rowMode).toBe('line');
+    expect(versions.get(id)?.filenameTemplate).toBe(
+      index === 0 ? 'orders-{date}-{format}' : 'shipping-orders-{date}-{format}',
+    );
+    const artifact = workbooks.get(id)!;
+    expect(download.suggestedFilename()).toBe(artifact.filename);
+    await writeFile(testInfo.outputPath(artifact.filename), artifact.bytes);
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(Buffer.from(artifact.bytes));
+    const sheet = workbook.worksheets[0]!;
+    expect((sheet.getRow(1).values as string[]).slice(1)).toEqual(headers);
+    expect(sheet.views[0]?.rightToLeft).toBe(true);
+    expect(sheet.rowCount).toBe(3);
+    const value = (row: number, label: string) => sheet.getCell(row, headers.indexOf(label) + 1);
+    expect(value(2, 'الاسم بالكامل').value).toBe('أحمد محمد علي');
+    expect(value(2, 'عنوان الشحن').value).toContain('14 Nile Street');
+    expect(value(2, 'المدينة / المنطقة').value).toBe('Cairo');
+    expect(value(2, 'تكلفة الشحن').value).toBe('100.00');
+    expect(value(2, 'المنتج').value).toBe('Product A');
+    expect(value(3, 'المنتج').value).toBe('Product B');
+    expect(value(2, 'كمية المنتج').value).toBe(2);
+    expect(value(3, 'كمية المنتج').value).toBe(1);
+    expect(value(2, 'كود المنتج (SKU)').value).toBe('00123');
+    expect(value(2, 'كود المنتج (SKU)').numFmt).toBe('@');
+    expect(value(3, 'كود المنتج (SKU)').value).toBe('VAR-B-02');
+    await expect(checkbox).toBeChecked();
+  }
+  expect(createdProfiles).toEqual(profileNames);
+});
+
+for (const preset of ['orders', 'shipping'] as const) {
+  test(`manual ${preset} upgrades a legacy preset and downloads using the current columns @exports`, async ({
+    page,
+  }, testInfo) => {
+    await mockOrderApi(page);
+    const columns = preset === 'shipping' ? wooShippingExportColumns : wooOrderExportColumns;
+    const nameKey = preset === 'shipping' ? 'shipping' : 'billing';
+    const profileName =
+      preset === 'shipping' ? 'Manual shipping orders XLSX v1' : 'Manual orders XLSX v1';
+    const oldColumns = columns
+      .filter((column) => column.key !== 'woo.sku')
+      .flatMap((column) =>
+        preset === 'orders' && column.key === `woo.${nameKey}FullName`
+          ? [
+              { key: `woo.${nameKey}FirstName`, label: 'الاسم الأول', type: 'text' },
+              { key: `woo.${nameKey}LastName`, label: 'اسم العائلة', type: 'text' },
+            ]
+          : [column],
+      );
+    const versions: Record<string, unknown>[] = [
+      { id: 'old-version', format: 'xlsx', rowMode: 'line', columns: oldColumns },
+    ];
+    let versionsCreated = 0;
+    const { generateExport } = await import('@woo-ops/exports');
+    let artifact: ExportResult | undefined;
+    let batchCreated = false;
+    await page.route('**/api/v1/export-profiles', (route) =>
+      route.fulfill({
+        json: { items: [{ id: 'full-name-profile', name: profileName, active: true }] },
+      }),
+    );
+    await page.route('**/api/v1/export-profiles/full-name-profile/versions', async (route) => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { items: versions } });
+      const version = {
+        ...(route.request().postDataJSON() as ExportProfile),
+        id: 'full-name-version',
+        version: 2,
+        name: profileName,
+      };
+      artifact = await generateExport({
+        profile: version,
+        orders: [
+          {
+            ...manualOrder,
+            billing: { ...order.billing, first_name: ' أحمد  محمد ', last_name: ' علي ' },
+            shipping: { ...order.shipping, first_name: ' مريم ', last_name: 'حسن' },
+            lines: [
+              { ...order.lines[0], name: 'Product A', sku: '00123', quantity: 2 },
+              { ...order.lines[0], name: 'Product B', sku: 'VAR-B-02', quantity: 1 },
+              { ...order.lines[0], name: 'Product without SKU', sku: '', quantity: 1 },
+            ],
+          },
+        ],
+      });
+      versionsCreated += 1;
+      versions.unshift(version);
+      return route.fulfill({ json: { version } });
+    });
+    await page.route('**/api/v1/selections', (route) =>
+      route.fulfill({ json: { selection: { id: 'name-selection', estimatedCount: 1 } } }),
+    );
+    await page.route('**/api/v1/export-batches', (route) => {
+      if (route.request().method() === 'POST') {
+        expect(route.request().postDataJSON().profileVersionId).toBe('full-name-version');
+        batchCreated = true;
+        return route.fulfill({ json: { batch: { id: 'name-batch' } } });
+      }
+      return route.fulfill({
+        json: {
+          items: batchCreated
+            ? [{ id: 'name-batch', status: 'completed', filename: artifact?.filename }]
+            : [],
+        },
+      });
+    });
+    await page.route('**/api/v1/export-batches/name-batch', (route) =>
+      route.fulfill({
+        json: { batch: { id: 'name-batch', status: 'completed', filename: artifact?.filename } },
+      }),
+    );
+    await page.context().route('**/api/v1/export-batches/name-batch/download', (route) =>
+      route.fulfill({
+        body: Buffer.from(artifact!.bytes),
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers: { 'content-disposition': `attachment; filename="${artifact!.filename}"` },
+      }),
+    );
+    await page.goto('/manual');
+    await page.getByRole('button', { name: 'English' }).click();
+    const checkbox = page.getByTestId('order-row-manual-order-1').getByRole('checkbox');
+    await checkbox.check();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await page.getByRole('button', { name: 'Export & print', exact: true }).click();
+      const downloadPromise = page.waitForEvent('download');
+      await page
+        .getByRole('button', {
+          name: preset === 'shipping' ? 'Shipping sheet' : 'Export Excel',
+          exact: true,
+        })
+        .click();
+      const download = await downloadPromise;
+      expect(download.url()).toContain('/api/v1/export-batches/name-batch/download');
+      // Validate bytes generated from the actual browser-submitted profile. The real HTTP
+      // download and private job pipeline are covered in exports.e2e.test.js; intercepted
+      // browser attachment bodies are not reliable across local Chromium revisions.
+      await writeFile(testInfo.outputPath('full-name-export.xlsx'), artifact!.bytes);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(Buffer.from(artifact!.bytes));
+      const sheet = workbook.worksheets[0]!;
+      const headers = sheet.getRow(1).values as string[];
+      expect(headers.filter((header) => header === 'الاسم بالكامل')).toHaveLength(1);
+      expect(headers).not.toContain('الاسم الأول');
+      expect(headers).not.toContain('اسم العائلة');
+      const nameColumn = headers.indexOf('الاسم بالكامل');
+      expect(sheet.getCell(2, nameColumn).value).toBe(
+        preset === 'shipping' ? 'مريم حسن' : 'أحمد محمد علي',
+      );
+      expect(sheet.views[0]?.rightToLeft).toBe(true);
+      const skuColumn = headers.indexOf('كود المنتج (SKU)');
+      const productColumn = headers.indexOf('المنتج');
+      expect(skuColumn).toBe(productColumn + 1);
+      expect(sheet.rowCount).toBe(4);
+      for (const [index, [name, sku]] of [
+        ['Product A', '00123'],
+        ['Product B', 'VAR-B-02'],
+        ['Product without SKU', ''],
+      ].entries()) {
+        expect(sheet.getCell(index + 2, productColumn).value).toBe(name);
+        expect(sheet.getCell(index + 2, skuColumn).value ?? '').toBe(sku);
+        expect(sheet.getCell(index + 2, skuColumn).numFmt).toBe('@');
+      }
+      await expect(checkbox).toBeChecked();
+    }
+    expect(versionsCreated).toBe(1);
+    expect(versions.at(-1)?.columns).toEqual(oldColumns);
+  });
 }
 
 test('shows an export job failure with retry instead of claiming a download @orders @exports', async ({

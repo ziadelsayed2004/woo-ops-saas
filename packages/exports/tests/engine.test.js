@@ -426,3 +426,79 @@ test('profile defaults, transforms, required fields, and preview stay bounded', 
     /EXPORT_PREVIEW_LIMIT_INVALID/,
   );
 });
+
+test('Woo order projections export only selected headers and resolve canonical and legacy fields', async () => {
+  const sample = {
+    ...order,
+    origin: 'woo',
+    orderNumber: '001001',
+    customerName: 'أحمد علي',
+    customerPhone: '01000000002',
+    customerEmail: 'projected@example.test',
+    shipping: { address_1: 'Street 01', address_2: 'Floor 2', state: 'EGC' },
+  };
+  const orderColumns = [
+    { key: 'woo.source', label: 'المصدر' },
+    { key: 'woo.customerName', label: 'الاسم بالكامل' },
+    { key: 'woo.customerPhone', label: 'الهاتف', type: 'text' },
+    { key: 'woo.customerEmail', label: 'البريد الإلكتروني' },
+    { key: 'woo.shippingAddress', label: 'عنوان الشحن' },
+    { key: 'woo.shippingStateName', label: 'المحافظة' },
+    { key: 'woo.orderTotal', label: 'الإجمالي', type: 'money' },
+  ];
+  const result = await generateExport({
+    profile: { ...profile('xlsx'), rowMode: 'order', columns: orderColumns },
+    orders: [
+      sample,
+      {
+        ...order,
+        origin: 'woo',
+        billing: { ...order.billing, first_name: ' سلمى ', last_name: ' حسن ' },
+      },
+    ],
+  });
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Buffer.from(result.bytes));
+  const sheet = workbook.worksheets[0];
+  assert.equal(sheet.views[0].rightToLeft, true);
+  assert.deepEqual(
+    sheet.getRow(1).values.slice(1),
+    orderColumns.map(({ label }) => label),
+  );
+  assert.deepEqual(sheet.getRow(2).values.slice(1), [
+    'WooCommerce',
+    'أحمد علي',
+    '01000000002',
+    'projected@example.test',
+    'Street 01 Floor 2',
+    'القاهرة',
+    '1250.50',
+  ]);
+  assert.equal(sheet.getCell('C2').numFmt, '@');
+  assert.deepEqual(sheet.getRow(3).values.slice(1, 5), [
+    'WooCommerce',
+    'سلمى حسن',
+    '01001234567',
+    'buyer@example.test',
+  ]);
+  assert.equal(sheet.rowCount, 3);
+
+  const lineResult = await generateExport({
+    profile: {
+      ...profile('xlsx'),
+      columns: [
+        { key: 'woo.orderNumber', label: 'رقم الطلب', type: 'text' },
+        { key: 'woo.sku', label: 'كود المنتج (SKU)', type: 'text' },
+        { key: 'woo.quantity', label: 'كمية المنتج', type: 'number' },
+      ],
+    },
+    orders: [sample],
+  });
+  const lineWorkbook = new ExcelJS.Workbook();
+  await lineWorkbook.xlsx.load(Buffer.from(lineResult.bytes));
+  const lineSheet = lineWorkbook.worksheets[0];
+  assert.deepEqual(lineSheet.getRow(2).values.slice(1), ['001001', '00123', 2]);
+  assert.equal(lineSheet.getCell('A2').numFmt, '@');
+  assert.equal(lineSheet.getCell('B2').numFmt, '@');
+  assert.equal(lineSheet.rowCount, 3);
+});

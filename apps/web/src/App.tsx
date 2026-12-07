@@ -63,7 +63,13 @@ import { manualStatusLabel } from './manualOrderStatus';
 import { SpreadsheetHistoryDialog } from './SpreadsheetHistoryDialog';
 import { downloadWhenSpreadsheetReady } from './exportDownloads';
 import { getAppCopy, translate as tr, type TranslationKey } from './i18n';
-import { wooOrderExportColumns, wooShippingExportColumns } from './wooExportColumns';
+import {
+  getWooVisibleExport,
+  isWooVisibleOrderColumn,
+  wooOrderExportColumns,
+  wooShippingExportColumns,
+  wooVisibleOrderColumns,
+} from './wooExportColumns';
 import { hasAdminPermission, type AdminPermission } from '@woo-ops/domain';
 import {
   EGYPTIAN_GOVERNORATES,
@@ -360,6 +366,17 @@ const columns = [
   'createdAt',
   'updatedAt',
 ] as const;
+const wooExtraColumns = [
+  'shippingAddress',
+  'shippingGovernorate',
+  'shippingCity',
+  'shippingAmount',
+  'itemName',
+  'sku',
+  'itemQuantity',
+] as const;
+const productStockStatuses = ['instock', 'onbackorder'] as const;
+type ProductStockStatus = (typeof productStockStatuses)[number];
 const standardWooOrderStatuses = [
   'pending',
   'processing',
@@ -400,6 +417,7 @@ type OrderFilters = {
   governorate: string;
   posLocation: string;
   product: string;
+  productStockStatus: ProductStockStatus | '';
   category: string;
   author: string;
   from: string;
@@ -414,6 +432,7 @@ const emptyOrderFilters = (): OrderFilters => ({
   governorate: '',
   posLocation: '',
   product: '',
+  productStockStatus: '',
   category: '',
   author: '',
   from: '',
@@ -427,6 +446,24 @@ const scopeQueryToOrderSource = (query: JsonRecord, source: 'woo' | 'manual'): J
     ...query,
     filter: filter === undefined ? sourceFilter : { op: 'and', children: [sourceFilter, filter] },
   };
+};
+
+const readProductStockFilter = (filter: unknown): ProductStockStatus | '' => {
+  const node = asRecord(filter);
+  if (
+    node.field === 'productStockStatus' &&
+    node.operator === 'equals' &&
+    (node.value === 'instock' || node.value === 'onbackorder')
+  ) {
+    return node.value;
+  }
+  if (node.op === 'and' && Array.isArray(node.children)) {
+    for (const child of node.children) {
+      const status = readProductStockFilter(child);
+      if (status) return status;
+    }
+  }
+  return '';
 };
 
 const normalizeSavedManualStatus = (filter: unknown): unknown => {
@@ -4074,6 +4111,7 @@ export function App({
   const [savedViews, setSavedViews] = useState<SavedOrderView[]>([]);
   const [selectedSavedViewId, setSelectedSavedViewId] = useState('');
   const [activeSavedQuery, setActiveSavedQuery] = useState<JsonRecord | null>(null);
+  const [appliedOrderQuery, setAppliedOrderQuery] = useState<JsonRecord | null>(null);
   const [visibleColumns, setVisibleColumns] = useState<string[]>(() =>
     viewFromPath(window.location.pathname) === 'manual'
       ? [...defaultManualOrderColumns]
@@ -4105,6 +4143,7 @@ export function App({
     setSearch('');
     setFilters(emptyOrderFilters());
     setActiveSavedQuery(null);
+    setAppliedOrderQuery(null);
     setSelectedSavedViewId('');
     setVisibleColumns(
       source === 'manual' ? [...defaultManualOrderColumns] : [...defaultOrderColumns],
@@ -4228,6 +4267,12 @@ export function App({
       leaves.push({ field: 'posLocation', operator: 'contains', value: filters.posLocation });
     if (filters.product)
       leaves.push({ field: 'product', operator: 'contains', value: filters.product });
+    if (orderSource === 'woo' && filters.productStockStatus)
+      leaves.push({
+        field: 'productStockStatus',
+        operator: 'equals',
+        value: filters.productStockStatus,
+      });
     if (filters.category)
       leaves.push({ field: 'category', operator: 'contains-any', value: [filters.category] });
     if (filters.author)
@@ -4244,29 +4289,21 @@ export function App({
     if (leaves.length === 0) return undefined;
     return leaves.length === 1 ? leaves[0] : { op: 'and', children: leaves };
   }, [filters, status, orderSource]);
-  const currentOrderQuery = useMemo<JsonRecord>(
-    () =>
-      scopeQueryToOrderSource(
-        activeSavedQuery ?? {
-          search: search || undefined,
-          filter: orderFilter,
-          sort: {
-            field: orderSource === 'manual' ? 'createdAt' : 'remoteCreatedAt',
-            direction: 'desc',
-          },
-        },
-        orderSource,
-      ),
-    [activeSavedQuery, orderFilter, search, orderSource],
-  );
+  const orderSort = {
+    field: orderSource === 'manual' ? 'createdAt' : 'remoteCreatedAt',
+    direction: 'desc',
+  };
+  const draftOrderQuery = { search: search || undefined, filter: orderFilter };
+  const currentOrderQuery =
+    appliedOrderQuery ??
+    scopeQueryToOrderSource({ ...draftOrderQuery, sort: orderSort }, orderSource);
 
   const loadOrders = async (append = false, queryOverride?: JsonRecord) => {
     const requestSequence = ++orderRequestSequence.current;
     const source = orderSource;
-    const query = scopeQueryToOrderSource(
-      queryOverride ?? activeSavedQuery ?? { search: search || undefined, filter: orderFilter },
-      source,
-    );
+    const query = queryOverride
+      ? scopeQueryToOrderSource({ ...queryOverride, sort: orderSort }, source)
+      : currentOrderQuery;
     setLoading(true);
     setError(false);
     setAuthRequired(false);
@@ -4278,10 +4315,10 @@ export function App({
         body: JSON.stringify({
           search: query.search,
           filter: query.filter,
-          includeFacets: true,
+          includeFacets: !append,
           cursor: append ? cursor : null,
           limit: 50,
-          sort: { field: source === 'manual' ? 'createdAt' : 'remoteCreatedAt', direction: 'desc' },
+          sort: query.sort,
         }),
       });
       if (!response.ok) {
@@ -4297,6 +4334,7 @@ export function App({
       );
       setTotalCount(body.totalCount ?? body.items.length);
       if (!append) {
+        setAppliedOrderQuery(query);
         setOrderFacets(body.facets ?? []);
         setSelectedIds(new Set());
         setSelectAllMatching(false);
@@ -4378,7 +4416,7 @@ export function App({
     const saved = savedViews.find((item) => item.id === viewId);
     if (!saved) {
       setActiveSavedQuery(null);
-      void loadOrders(false, { search: search || undefined, filter: orderFilter });
+      void loadOrders(false, draftOrderQuery);
       return;
     }
     const query =
@@ -4387,7 +4425,13 @@ export function App({
         : saved.query;
     setActiveSavedQuery(query);
     setSearch(typeof query.search === 'string' ? query.search : '');
-    setVisibleColumns(saved.columns.length > 0 ? saved.columns : [...columns]);
+    setFilters((current) => ({
+      ...current,
+      productStockStatus: readProductStockFilter(query.filter),
+    }));
+    const savedColumns = availableColumns.filter((column) => saved.columns.includes(column));
+    const fallback = orderSource === 'woo' ? defaultOrderColumns : availableColumns;
+    setVisibleColumns(savedColumns.length ? savedColumns : [...fallback]);
     void loadOrders(false, query);
   };
 
@@ -4472,6 +4516,16 @@ export function App({
     format: 'xlsx',
     preset: 'orders' | 'shipping' = 'orders',
   ): Promise<ExportVersionSummary> => {
+    const isWoo = orderSource === 'woo';
+    const isShipping = preset === 'shipping';
+    const { columns: exportColumns, rowMode } = isWoo
+      ? getWooVisibleExport(renderedColumns)
+      : {
+          columns: isShipping ? wooShippingExportColumns : wooOrderExportColumns,
+          rowMode: 'line',
+        };
+    const filenameTemplate =
+      (isWoo ? '' : 'manual-') + (isShipping ? 'shipping-' : '') + 'orders-{date}-{format}';
     const failed = async (response: Response, fallback: string): Promise<never> => {
       const body = (await response.json().catch(() => null)) as {
         error?: { code?: string };
@@ -4482,22 +4536,17 @@ export function App({
     if (!profilesResponse.ok) return failed(profilesResponse, 'EXPORT_PROFILES_LOAD_FAILED');
     const profiles =
       ((await profilesResponse.json()) as { items?: ExportProfileSummary[] }).items ?? [];
-    const profileName =
-      preset === 'shipping'
-        ? tr(
-            locale,
-            orderSource === 'manual'
-              ? 'labels.exportProfile.manualShippingOrders'
-              : 'labels.exportProfile.shippingOrders',
-          )
-        : tr(
-            locale,
-            orderSource === 'manual'
-              ? 'labels.exportProfile.manualOrders'
-              : 'labels.exportProfile.wooOrders',
-            { format: format.toUpperCase() },
-          );
-    const exportColumns = preset === 'shipping' ? wooShippingExportColumns : wooOrderExportColumns;
+    const profileName = isWoo
+      ? isShipping
+        ? 'شحن WooCommerce بالأعمدة الظاهرة'
+        : 'طلبات WooCommerce بالأعمدة الظاهرة'
+      : tr(
+          locale,
+          isShipping
+            ? 'labels.exportProfile.manualShippingOrders'
+            : 'labels.exportProfile.manualOrders',
+          { format: format.toUpperCase() },
+        );
     let profile = profiles.find((item) => item.name === profileName);
     if (!profile) {
       const createProfileResponse = await fetch('/api/v1/export-profiles', {
@@ -4506,8 +4555,9 @@ export function App({
         headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() },
         body: JSON.stringify({
           name: profileName,
-          description:
-            preset === 'shipping'
+          description: isWoo
+            ? 'Columns selected in the WooCommerce order workspace'
+            : isShipping
               ? 'Ready-to-use shipping order sheet'
               : 'Compact operational order sheet with readable addresses',
         }),
@@ -4526,12 +4576,14 @@ export function App({
     const existing = versions.find(
       (item) =>
         item.format === format &&
-        item.rowMode === 'line' &&
+        item.rowMode === rowMode &&
+        (!isWoo || item.filenameTemplate === filenameTemplate) &&
         item.columns?.length === exportColumns.length &&
         item.columns.every(
           (column, index) =>
             column.key === exportColumns[index]?.key &&
-            column.label === exportColumns[index]?.label,
+            column.label === exportColumns[index]?.label &&
+            (column.type ?? 'text') === (exportColumns[index]?.type ?? 'text'),
         ),
     );
     if (existing) return existing;
@@ -4543,16 +4595,9 @@ export function App({
         headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() },
         body: JSON.stringify({
           format,
-          rowMode: 'line',
+          rowMode,
           columns: exportColumns,
-          filenameTemplate:
-            orderSource === 'manual'
-              ? preset === 'shipping'
-                ? 'manual-shipping-orders-{date}-{format}'
-                : 'manual-orders-{date}-{format}'
-              : preset === 'shipping'
-                ? 'shipping-orders-{date}-{format}'
-                : 'orders-{date}-{format}',
+          filenameTemplate,
           config: { required: ['woo.orderNumber'] },
         }),
       },
@@ -4796,7 +4841,7 @@ export function App({
 
   useEffect(() => {
     if (authStatus !== 'authenticated' || (view !== 'orders' && view !== 'manual')) return;
-    void loadOrders();
+    void loadOrders(false, activeSavedQuery ?? draftOrderQuery);
     return () => {
       orderRequestSequence.current += 1;
     };
@@ -4809,11 +4854,9 @@ export function App({
 
   const availableColumns = useMemo(
     () =>
-      columns.filter((column) =>
-        orderSource === 'woo'
-          ? column !== 'localStatus'
-          : column !== 'remoteStatus' && column !== 'remoteExportStatus',
-      ),
+      orderSource === 'woo'
+        ? [...columns.filter((column) => column !== 'localStatus'), ...wooExtraColumns]
+        : columns.filter((column) => column !== 'remoteStatus' && column !== 'remoteExportStatus'),
     [orderSource],
   );
   const renderedColumns = useMemo(
@@ -4834,27 +4877,66 @@ export function App({
     ],
     [orderFacets],
   );
-  const labelFor = (column: string) =>
-    ({
-      orderNumber: t.orderNumber,
-      source: t.source,
-      remoteStatus: t.remoteStatus,
-      localStatus: t.localStatus,
-      total: t.total,
-      exportState: t.exportState,
-      remoteExportStatus: tr(locale, 'inline.app.wooExportStatus'),
-      customerName: t.customerName,
-      customerEmail: t.email,
-      customerPhone: t.phone,
-      paymentMethod: t.payment,
-      shippingMethod: t.shippingMethod,
-      posLocation: t.pos,
-      quantityTotal: t.quantity,
-      createdAt: t.created,
-      updatedAt: t.updated,
-    })[column] ?? column;
-  const display = (order: Order, column: string): string =>
-    column === 'localStatus'
+  const labelFor = (column: string) => {
+    if (orderSource === 'woo' && locale === 'ar' && isWooVisibleOrderColumn(column))
+      return wooVisibleOrderColumns[column].label;
+    return (
+      {
+        orderNumber: t.orderNumber,
+        source: t.source,
+        remoteStatus: t.remoteStatus,
+        localStatus: t.localStatus,
+        total: t.total,
+        exportState: t.exportState,
+        remoteExportStatus: tr(locale, 'inline.app.wooExportStatus'),
+        customerName: t.customerName,
+        customerEmail: t.email,
+        customerPhone: t.phone,
+        paymentMethod: t.payment,
+        shippingMethod: t.shippingMethod,
+        posLocation: t.pos,
+        quantityTotal: t.quantity,
+        createdAt: t.created,
+        updatedAt: t.updated,
+        shippingAddress: t.shippingAddress,
+        shippingGovernorate: t.governorateFilter,
+        shippingCity: t.shippingCity,
+        shippingAmount: t.shippingCost,
+        itemName: t.productFilterOrders,
+        sku: t.productSku,
+        itemQuantity: t.itemQuantity,
+      }[column] ?? column
+    );
+  };
+  const display = (order: Order, column: string): string => {
+    switch (column) {
+      case 'shippingAddress': {
+        const shipping = asRecord(order.shipping);
+        const address = [shipping.address_1, shipping.address_2]
+          .map((part) => valueText(part, '').trim())
+          .filter(Boolean)
+          .join(' ');
+        return valueText(address);
+      }
+      case 'shippingGovernorate':
+        return valueText(egyptianGovernorateName(asRecord(order.shipping).state, locale));
+      case 'shippingCity':
+        return valueText(asRecord(order.shipping).city);
+      case 'shippingAmount':
+        return formatMinor(
+          asRecord(order.amounts).shippingCollectedMinor,
+          valueText(order.currency, ''),
+          locale,
+        );
+      case 'itemName':
+      case 'sku':
+      case 'itemQuantity': {
+        const field =
+          column === 'itemName' ? 'name' : column === 'itemQuantity' ? 'quantity' : 'sku';
+        return valueText(order.lines?.map((line) => valueText(line[field])).join(' · '));
+      }
+    }
+    return column === 'localStatus'
       ? manualStatusLabel(order.localStatus, locale)
       : column === 'source'
         ? order.origin === 'manual'
@@ -4903,6 +4985,7 @@ export function App({
                                       ? t.changedAfterExport
                                       : valueText(order.exportState)
                                 : valueText(order[column]);
+  };
 
   if (authStatus === 'checking') return <CodzHubBoot label={t.loading} />;
   if (!authUser || authStatus === 'unauthenticated')
@@ -5173,14 +5256,26 @@ export function App({
                   <InputLabel id="orders-columns-label">{t.columns}</InputLabel>
                   <Select
                     multiple
-                    value={visibleColumns}
+                    value={renderedColumns}
                     labelId="orders-columns-label"
                     label={t.columns}
-                    onChange={(event) => setVisibleColumns(event.target.value as string[])}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      if (Array.isArray(next) && (next.length || orderSource === 'manual'))
+                        setVisibleColumns(next);
+                    }}
                     renderValue={() => `${renderedColumns.length}/${availableColumns.length}`}
                   >
                     {availableColumns.map((column) => (
-                      <MenuItem key={column} value={column}>
+                      <MenuItem
+                        key={column}
+                        value={column}
+                        disabled={
+                          orderSource === 'woo' &&
+                          renderedColumns.length === 1 &&
+                          renderedColumns[0] === column
+                        }
+                      >
                         {labelFor(column)}
                       </MenuItem>
                     ))}
@@ -5195,7 +5290,7 @@ export function App({
                 event.preventDefault();
                 setSelectedSavedViewId('');
                 setActiveSavedQuery(null);
-                void loadOrders(false, { search: search || undefined, filter: orderFilter });
+                void loadOrders(false, draftOrderQuery);
               }}
               className="app-l4559c13"
             >
@@ -5265,6 +5360,36 @@ export function App({
                   }
                   renderInput={(params) => <TextField {...params} label={t.productFilterOrders} />}
                 />
+                {orderSource === 'woo' && (
+                  <FormControl className="order-product-stock" size="small">
+                    <InputLabel id="orders-product-stock-label">{t.productStockStatus}</InputLabel>
+                    <Select<ProductStockStatus | ''>
+                      value={filters.productStockStatus}
+                      labelId="orders-product-stock-label"
+                      label={t.productStockStatus}
+                      SelectDisplayProps={{ 'aria-describedby': 'orders-product-stock-hint' }}
+                      onChange={(event) =>
+                        setFilters((current) => ({
+                          ...current,
+                          productStockStatus: event.target.value,
+                        }))
+                      }
+                    >
+                      <MenuItem value="">{t.all}</MenuItem>
+                      {productStockStatuses.map((value) => (
+                        <MenuItem key={value} value={value}>
+                          {tr(
+                            locale,
+                            value === 'instock' ? 'inline.app.inStock' : 'inline.app.onBackorder',
+                          )}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                    <FormHelperText id="orders-product-stock-hint">
+                      {t.productStockStatusHint}
+                    </FormHelperText>
+                  </FormControl>
+                )}
                 <FormControl size="small">
                   <InputLabel id="orders-export-quick-label">{t.exportFilter}</InputLabel>
                   <Select
@@ -5444,6 +5569,7 @@ export function App({
                 {' '}
                 <OrderOutputDialog
                   open={outputDialogOpen}
+                  exportVisibleColumns={orderSource === 'woo'}
                   canExport={
                     authUser.role !== 'viewer' && hasAdminPermission(authUser, 'exports:write')
                   }
@@ -5640,7 +5766,11 @@ export function App({
                                 }
                               />
                             ) : (
-                              <span dir={column === 'orderNumber' ? 'ltr' : undefined}>
+                              <span
+                                dir={
+                                  column === 'orderNumber' || column === 'sku' ? 'ltr' : undefined
+                                }
+                              >
                                 {display(order, column)}
                               </span>
                             )}
