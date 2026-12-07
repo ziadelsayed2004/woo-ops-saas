@@ -107,6 +107,11 @@ POST   /manual-orders/:orderId/archive
 
 Imported order commerce fields have no PATCH endpoint.
 
+Use the `productStockStatus` filter with the `equals` operator for the latest locally synchronized
+WooCommerce stock status. It uses the matching variation when present. `instock` requires
+every line to have confirmed stock. `onbackorder` matches any backordered line. Saved views
+and query selections use the same predicate as the order list.
+
 ### Automatic tax for local manual orders
 
 `GET /manual-orders/config` includes `taxes: { status, enabled, pricesIncludeTax, syncedAt,

@@ -1290,6 +1290,10 @@
   }
 }
 
+.order-product-stock .MuiFormHelperText-root {
+  text-align: start;
+}
+
 #root .app-l4591c17 {
   min-width: 170px;
 }

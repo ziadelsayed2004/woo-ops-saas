@@ -156,8 +156,12 @@ const wooColumnValue = (row: ExportOrder, key: string): unknown => {
   const coupon = Array.isArray(row.couponLines) ? row.couponLines[0] : undefined;
   const fields: Record<string, () => unknown> = {
     orderNumber: () => row.orderNumber,
+    source: () => (row.origin === 'woo' ? 'WooCommerce' : row.origin),
     orderStatus: () => (row.origin === 'manual' ? row.localStatus : row.remoteStatus),
     orderDate: () => row.createdAt,
+    customerName: () => row.customerName ?? fullName(row, 'billing'),
+    customerEmail: () => row.customerEmail ?? pathValue(row, 'billing.email'),
+    customerPhone: () => row.customerPhone ?? pathValue(row, 'billing.phone'),
     customerNote: () => row.customerNote,
     billingFullName: () => fullName(row, 'billing'),
     billingFirstName: () => pathValue(row, 'billing.first_name'),

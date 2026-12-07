@@ -368,6 +368,7 @@ export type OrderFilterField =
   | 'shipping.amount'
   | 'product'
   | 'productId'
+  | 'productStockStatus'
   | 'variation'
   | 'variationId'
   | 'sku'
@@ -1589,6 +1590,35 @@ const wooCustomerKeyExpression = `CASE
     THEN 'phone:' || REPLACE(REPLACE(REPLACE(REPLACE(TRIM(o.customer_phone), ' ', ''), '-', ''), '(', ''), ')', '')
   ELSE 'order:' || o.id END`;
 
+// A variable product's parent stock status cannot describe the purchased variation.
+const productStockStatusExpression = `(CASE WHEN o.origin = 'woo' THEN (
+  WITH order_products AS (
+    SELECT
+      CASE WHEN line.type = 'object' THEN
+        NULLIF(NULLIF(CAST(COALESCE(json_extract(line.value, '$.productId'),
+          json_extract(line.value, '$.product_id')) AS TEXT), ''), '0') END AS product_id,
+      CASE WHEN line.type = 'object' THEN
+        NULLIF(NULLIF(CAST(COALESCE(json_extract(line.value, '$.variationId'),
+          json_extract(line.value, '$.variation_id')) AS TEXT), ''), '0') END AS variation_id
+    FROM json_each(o.normalized_json, '$.lines') AS line
+  ), line_stock AS (
+    SELECT CASE WHEN json_valid(item.source_json) THEN
+      COALESCE(json_extract(item.source_json, '$.source.stock_status'),
+        json_extract(item.source_json, '$.stock_status')) END AS stock_status
+    FROM order_products AS line
+    LEFT JOIN catalog_items AS item
+      ON item.account_id = o.account_id AND item.connection_id = o.connection_id
+      AND item.kind = CASE WHEN line.variation_id IS NULL THEN 'product' ELSE 'variation' END
+      AND item.external_id = COALESCE(line.variation_id, line.product_id)
+      AND (line.variation_id IS NULL OR line.product_id IS NULL OR item.parent_external_id = line.product_id)
+      AND item.remote_deleted_at IS NULL
+  )
+  SELECT CASE
+    WHEN COUNT(*) FILTER (WHERE stock_status = 'onbackorder') > 0 THEN 'onbackorder'
+    WHEN COUNT(*) > 0 AND COUNT(*) FILTER (WHERE stock_status = 'instock') = COUNT(*) THEN 'instock'
+  END FROM line_stock
+) END)`;
+
 const filterDefinitions: Record<OrderFilterField, FilterDefinition> = {
   orderNumber: textDefinition('o.order_number'),
   externalOrderId: textDefinition('o.external_order_id'),
@@ -1625,6 +1655,11 @@ const filterDefinitions: Record<OrderFilterField, FilterDefinition> = {
   'shipping.amount': numberDefinition('o.shipping_collected_minor'),
   product: textDefinition('o.search_text'),
   productId: collectionDefinition('o.product_ids_json'),
+  productStockStatus: {
+    expression: productStockStatusExpression,
+    kind: 'enum',
+    operators: ['equals'],
+  },
   variation: collectionDefinition('o.variation_ids_json'),
   variationId: collectionDefinition('o.variation_ids_json'),
   sku: collectionDefinition('o.skus_json'),
@@ -1732,7 +1767,7 @@ const decodedCursor = (value: string): { sortValue: string; id: string } => {
 const compileFilter = (
   filter: OrderFilter,
   depth = 0,
-): { sql: string; params: (string | number)[] } => {
+): { sql: string; params: (string | number)[]; materializeFacets?: boolean } => {
   if (depth > 10) throw new Error('ORDER_FILTER_TOO_DEEP');
   if (!filter || typeof filter !== 'object') throw new Error('ORDER_FILTER_INVALID');
   if ('op' in filter) {
@@ -1744,6 +1779,7 @@ const compileFilter = (
     return {
       sql: `(${children.map((child) => child.sql).join(` ${filter.op.toUpperCase()} `)})`,
       params: children.flatMap((child) => child.params),
+      materializeFacets: children.some((child) => child.materializeFacets),
     };
   }
   const definition = filterDefinitions[filter.field];
@@ -1753,6 +1789,11 @@ const compileFilter = (
   const operator = filter.operator;
   const column = definition.expression;
   const collectionColumn = definition.collectionColumn;
+  if (filter.field === 'productStockStatus') {
+    if (filter.value !== 'instock' && filter.value !== 'onbackorder')
+      throw new Error('ORDER_FILTER_VALUE_INVALID');
+    return { sql: `${column} = ?`, params: [filter.value], materializeFacets: true };
+  }
   if (operator === 'is-empty') {
     if (collectionColumn)
       return {
@@ -9183,30 +9224,49 @@ export class SqliteStore {
     });
   }
 
-  private orderFacets(where: string, params: readonly (string | number)[]): readonly OrderFacet[] {
-    return orderFacetDefinitions.map((definition) => {
-      const rows = definition.collectionColumn
-        ? (this.db
-            .prepare(
-              `SELECT CAST(item.value AS TEXT) AS value, COUNT(DISTINCT o.id) AS count
-               FROM orders o JOIN json_each(COALESCE(${definition.collectionColumn}, '[]')) AS item
-               WHERE ${where} AND item.value IS NOT NULL AND CAST(item.value AS TEXT) <> ''
-               GROUP BY item.value ORDER BY count DESC, value ASC LIMIT 100`,
-            )
-            .all(...params) as Array<{ value: string; count: number }>)
-        : (this.db
-            .prepare(
-              `SELECT CAST(${definition.expression} AS TEXT) AS value, COUNT(*) AS count
-               FROM orders o WHERE ${where} AND ${definition.expression} IS NOT NULL
-                 AND CAST(${definition.expression} AS TEXT) <> ''
-               GROUP BY ${definition.expression} ORDER BY count DESC, value ASC LIMIT 100`,
-            )
-            .all(...params) as Array<{ value: string; count: number }>);
-      return {
-        field: definition.field,
-        values: rows.map((row) => ({ value: row.value, count: Number(row.count) })),
-      };
-    });
+  private orderFacets(
+    where: string,
+    params: readonly (string | number)[],
+    materializeMatches: boolean,
+  ): readonly OrderFacet[] {
+    type FacetValue = { value: string; count: number };
+    const from = materializeMatches
+      ? 'matching_orders AS matched JOIN orders o ON o.id = matched.id'
+      : 'orders o';
+    const restrict = materializeMatches ? '' : where + ' AND ';
+    const facets = orderFacetDefinitions.map(({ field, collectionColumn, expression }) => ({
+      field,
+      sql: collectionColumn
+        ? `SELECT CAST(item.value AS TEXT) AS value, COUNT(DISTINCT o.id) AS count
+           FROM ${from} JOIN json_each(COALESCE(${collectionColumn}, '[]')) AS item
+           WHERE ${restrict}item.value IS NOT NULL AND CAST(item.value AS TEXT) <> ''
+           GROUP BY item.value ORDER BY count DESC, value ASC LIMIT 100`
+        : `SELECT CAST(${expression} AS TEXT) AS value, COUNT(*) AS count
+           FROM ${from} WHERE ${restrict}${expression} IS NOT NULL
+             AND CAST(${expression} AS TEXT) <> ''
+           GROUP BY ${expression} ORDER BY count DESC, value ASC LIMIT 100`,
+    }));
+    if (!materializeMatches) {
+      return facets.map(({ field, sql }) => {
+        const rows = this.db.prepare(sql).all(...params) as FacetValue[];
+        return { field, values: rows.map(({ value, count }) => ({ value, count: Number(count) })) };
+      });
+    }
+    // Reuse the stock filter's matching IDs in every aggregate without duplicating order JSON.
+    const grouped = facets.map(
+      ({ sql }, index) => `SELECT ${index} AS facet_index, value, count FROM (${sql})`,
+    );
+    const rows = this.db
+      .prepare(
+        `WITH matching_orders AS MATERIALIZED (SELECT o.id FROM orders o WHERE ${where})
+         ${grouped.join(' UNION ALL ')} ORDER BY facet_index, count DESC, value ASC`,
+      )
+      .all(...params) as Array<FacetValue & { facet_index: number }>;
+    const results = facets.map(({ field }) => ({ field, values: [] as FacetValue[] }));
+    for (const { facet_index, value, count } of rows) {
+      results[facet_index]!.values.push({ value, count: Number(count) });
+    }
+    return results;
   }
 
   retryBulkFailures(context: AccountContext, jobId: string): BulkJobSummary {
@@ -9789,10 +9849,12 @@ export class SqliteStore {
       );
       params.push(search, search);
     }
+    let materializeFacets = false;
     if (input.filter) {
       const compiled = compileFilter(input.filter);
       clauses.push(compiled.sql);
       params.push(...compiled.params);
+      materializeFacets = compiled.materializeFacets ?? false;
     }
     const facetClauses = [...clauses];
     const facetParams = [...params];
@@ -9822,7 +9884,7 @@ export class SqliteStore {
     const facets =
       input.includeFacets === false
         ? []
-        : this.orderFacets(facetClauses.join(' AND '), facetParams);
+        : this.orderFacets(facetClauses.join(' AND '), facetParams, materializeFacets);
     return {
       items,
       hasMore,
