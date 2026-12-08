@@ -117,8 +117,9 @@ import { readPaymentProof, writePaymentProof } from './payment-proof-files.js';
 import { resolveRuntimePaths } from './runtime-paths.js';
 import { migrateLegacyHostingerDatabase } from './legacy-hostinger-migration.js';
 import { purgeAccountPrivateFiles } from './account-reset-files.js';
-import { FinanceRepository } from '@woo-ops/persistence';
+import { FinanceRepository, InventoryRepository } from '@woo-ops/persistence';
 import { readFinancePin, registerFinanceRoutes } from './finance.js';
+import { readInventoryBridge, registerInventoryRoutes } from './inventory.js';
 
 const port = Number(process.env.PORT ?? 3000);
 const runtimePaths = resolveRuntimePaths();
@@ -531,6 +532,15 @@ const financeAccess = registerFinanceRoutes(app, {
   context: operationContext,
   binding: (request) => auth.sessionBinding(request),
   active: (request) => auth.current(request)?.role === 'owner',
+  csrf: (request) => auth.csrfValid(request),
+  error: sendApiError,
+});
+registerInventoryRoutes(app, {
+  repo: new InventoryRepository(store.db),
+  store,
+  bridge: readInventoryBridge(),
+  user: authenticatedUser,
+  context: operationContext,
   csrf: (request) => auth.csrfValid(request),
   error: sendApiError,
 });

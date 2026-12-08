@@ -346,7 +346,7 @@ test('upgrading legacy manual statuses preserves cancellations, payment and Woo 
     database.db.close();
 
     database = new SqliteStore(path);
-    assert.equal(database.healthSnapshot().schemaVersion, 32);
+    assert.equal(database.healthSnapshot().schemaVersion, 33);
     for (const { order, expectedStatus } of orders) {
       const migrated = database.getOrder(context, order.id);
       assert.equal(migrated.localStatus, expectedStatus);
