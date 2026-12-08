@@ -11,7 +11,8 @@ WooCommerce -> read-only REST v3/webhook endpoints -> durable local records
 
 The supported deployment is one Node process per merchant installation. The process serves the API,
 the built web application and a bounded in-process job runner. Hostinger Cron can trigger job draining
-and backups. No remote commerce mutation capability exists.
+and backups. The optional inventory bridge accepts owner-confirmed stock receipts and withdrawals.
+It sends only stock movements to a separately paired WordPress plugin over its restricted API.
 
 ## Package boundaries
 

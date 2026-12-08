@@ -1,4 +1,6 @@
 import { SqliteDatabase } from './sqlite.js';
+import { inventoryMigration } from './inventory.js';
+export { InventoryRepository } from './inventory.js';
 import {
   financeGatewayMigration,
   financeLookupMigration,
@@ -1904,7 +1906,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = 32;
+export const schemaVersion = 33;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2635,6 +2637,7 @@ const migrations: readonly Migration[] = [
   },
   financeLookupMigration,
   financeGatewayMigration,
+  inventoryMigration,
 ];
 
 const MAX_SELECTION_IDS = 5_000;

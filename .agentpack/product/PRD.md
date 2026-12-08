@@ -21,7 +21,8 @@ platforms without changing order-facing application modules.
 | Local workflow, assignee, tags, notes, saved views | SaaS | Local only |
 | Invoices, labels, generated files | SaaS | Local only |
 | Manual orders | SaaS | Local only; never inventory-aware remotely |
-| Remote product, stock, customer, or order mutation | Not supported | Forbidden |
+| Stock receipts and withdrawals | WooCommerce | Owner-confirmed quantity changes through the dedicated WordPress plugin |
+| Other remote product, customer, or order changes | WooCommerce | Platform to SaaS |
 
 ## 3. Personas
 
@@ -64,7 +65,7 @@ Can inspect allowed orders, documents, dashboards, and audit history.
 
 ## 5. Out of scope for v1
 
-- Writing order status, stock, products, or customers back to WooCommerce.
+- Writing order status, product details, or customer data back to WooCommerce.
 - Full warehouse inventory management or procurement.
 - Purchasing shipping labels from carriers; v1 generates labels and carrier export files.
 - Marketplace settlement reconciliation.

@@ -6,6 +6,7 @@ of WooCommerce data for search, filtering, exports, invoices, labels, printing a
 ## Product boundary
 
 - WooCommerce connectivity is read-only; `exported` and export history are local.
+- The optional stock movements plugin applies owner-confirmed receipts and withdrawals in WooCommerce.
 - Manual orders are local-only and never affect WooCommerce inventory.
 - SQLite is the operational database. PDF/XLSX files and backups live in a private data directory.
 - Arabic RTL is the default interface; English and LTR are supported.
@@ -68,6 +69,23 @@ in Woo Ops invalidates the old one, so update all three webhooks together. Test 
 WooCommerce and inspect Operations for errors. Otherwise run incremental sync/reconciliation
 periodically. WordPress login is used only to approve the connection; Woo Ops members log in with
 their own local accounts.
+
+## Stock receipts and withdrawals
+
+1. Upload the stock movements ZIP from **Plugins → Add New Plugin → Upload Plugin** in WordPress,
+   then activate **Woo Ops Stock Movements**.
+2. Generate a separate random token of at least 32 characters. Put it in the
+   `WOO_OPS_INVENTORY_TOKEN` constant in WordPress's `wp-config.php` and in the
+   `WOO_OPS_INVENTORY_TOKEN` environment variable for the OPS server. Set
+   `WOO_OPS_INVENTORY_STORE_URL` on OPS to the exact connected WordPress URL and restart OPS.
+3. Sign in as the OPS account owner. In **Products & stock**, check the plugin connection, then
+   start a receipt or withdrawal from a product row or select multiple products. Review the
+   quantities before applying. The movement history shows what WooCommerce confirmed.
+
+WooCommerce must manage inventory for the products. For variations using their parent's stock,
+the plugin applies the total change to that shared quantity. Withdrawals use available stock after
+checkout reservations. If any line fails validation, the entire movement is rejected. If the
+connection drops during confirmation, retry the same movement from its reference.
 
 ## Customer directory API
 

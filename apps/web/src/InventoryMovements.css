@@ -1,0 +1,108 @@
+.catalog-inventory-actions,
+.catalog-inventory-selection,
+.inventory-line__amounts,
+.inventory-history-entry__summary,
+.inventory-history-entry__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.catalog-inventory-selection {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.inventory-dialog .MuiDialogContent-root {
+  display: grid;
+  gap: 12px;
+  max-block-size: min(58dvh, 620px);
+  padding-block: 12px 18px;
+}
+
+.inventory-dialog__actions.MuiDialogActions-root {
+  gap: 6px;
+  padding: 12px 20px;
+  flex-wrap: wrap;
+  border-block-start: 1px solid var(--border);
+}
+
+.inventory-lines {
+  display: grid;
+  gap: 8px;
+}
+
+.inventory-line,
+.inventory-history-entry {
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.inventory-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(106px, auto);
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.inventory-line__name,
+.inventory-history-entry__content {
+  overflow-wrap: anywhere;
+}
+
+.inventory-line__title.MuiTypography-root {
+  font-weight: 700;
+}
+
+.inventory-line__amounts {
+  align-self: center;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.inventory-history-entry__summary {
+  cursor: pointer;
+  padding: 10px 12px;
+}
+
+.inventory-history-entry__summary::before {
+  content: '▸';
+}
+
+.inventory-history-entry[open] .inventory-history-entry__summary::before {
+  transform: rotate(90deg);
+}
+
+.inventory-history-entry__content {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-block-start: 1px solid var(--border);
+}
+
+.inventory-history-entry__lines {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.inventory-history-entry__line + .inventory-history-entry__line {
+  margin-block-start: 8px;
+}
+
+@media (max-width: 600px) {
+  .inventory-dialog.MuiDialog-paper {
+    margin: 12px;
+    inline-size: calc(100% - 24px);
+    max-block-size: calc(100% - 24px);
+  }
+
+  .inventory-line {
+    grid-template-columns: 1fr;
+  }
+}
