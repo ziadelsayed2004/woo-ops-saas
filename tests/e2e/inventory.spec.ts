@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test('owner receives stock from a row and the card, retries a withdrawal and filters history', async ({
+test('owner records stock from the card and scrolls the catalog in Arabic on mobile', async ({
   page,
 }, testInfo) => {
   const products = [
@@ -98,9 +98,20 @@ test('owner receives stock from a row and the card, retries a withdrawal and fil
   await page.goto('/');
   await page.getByRole('button', { name: 'English' }).click();
   await page.getByRole('button', { name: 'Products & stock' }).click();
-  const row = page.getByRole('row').filter({ hasText: 'Algebra book' });
-  await row.getByRole('button', { name: 'Receive stock' }).click();
+  const table = page.getByRole('table', { name: 'Product catalog' });
+  const row = table.getByRole('row').filter({ hasText: 'Algebra book' });
+  await expect(row).toBeVisible();
+  await expect(table.getByRole('columnheader')).toHaveCount(7);
+  await expect(table.getByRole('button')).toHaveCount(0);
+  await expect(table.getByRole('checkbox')).toHaveCount(0);
+
+  const stockCard = page.getByRole('region', { name: 'Stock management' });
+  await expect(stockCard.getByText('Connected', { exact: true })).toBeVisible();
+  await stockCard.getByRole('button', { name: 'Record receipt' }).click();
   const dialog = page.getByRole('dialog');
+  const picker = dialog.getByRole('combobox', { name: 'Search products by name or SKU' });
+  await picker.fill('A01');
+  await page.getByRole('option', { name: 'Algebra book · SKU A01' }).click();
   await dialog.getByRole('button', { name: 'Review movement' }).click();
   await expect(dialog.getByText('Enter a whole number between 1 and 100,000.')).toBeVisible();
   await dialog.getByRole('textbox', { name: 'Copies for Algebra book' }).fill('٣');
@@ -116,12 +127,11 @@ test('owner receives stock from a row and the card, retries a withdrawal and fil
     reason: 'Delivery 72',
   });
 
-  await page.getByRole('checkbox', { name: 'Select Algebra book for a stock movement' }).check();
-  await page.getByRole('checkbox', { name: 'Select Biology book for a stock movement' }).check();
-  await page
-    .locator('.catalog-inventory-selection')
-    .getByRole('button', { name: 'Withdraw stock' })
-    .click();
+  await stockCard.getByRole('button', { name: 'Record withdrawal' }).click();
+  await picker.fill('Algebra');
+  await page.getByRole('option', { name: 'Algebra book · SKU A01' }).click();
+  await picker.fill('Biology');
+  await page.getByRole('option', { name: 'Biology book · SKU B01' }).click();
   await dialog.getByRole('textbox', { name: 'Copies for Algebra book' }).fill('2');
   await dialog.getByRole('textbox', { name: 'Copies for Biology book' }).fill('4');
   await dialog.getByRole('button', { name: 'Review movement' }).click();
@@ -138,31 +148,6 @@ test('owner receives stock from a row and the card, retries a withdrawal and fil
     ],
   });
 
-  const stockCard = page.getByRole('region', { name: 'Stock management' });
-  await expect(stockCard.getByText('Connected', { exact: true })).toBeVisible();
-  await stockCard.getByRole('button', { name: 'Record receipt' }).click();
-  const picker = dialog.getByRole('combobox', { name: 'Search products by name or SKU' });
-  await picker.fill('A01');
-  await page.getByRole('option', { name: 'Algebra book · SKU A01' }).click();
-  await picker.fill('Biology');
-  await page.getByRole('option', { name: 'Biology book · SKU B01' }).click();
-  await dialog.getByRole('textbox', { name: 'Copies for Algebra book' }).fill('4');
-  await dialog.getByRole('textbox', { name: 'Copies for Biology book' }).fill('1');
-  await dialog.getByRole('textbox', { name: 'Reason or reference' }).fill('Delivery 73');
-  await dialog.getByRole('button', { name: 'Review movement' }).click();
-  await expect(dialog.getByText('After 10')).toBeVisible();
-  await expect(dialog.getByText('After 9')).toBeVisible();
-  await dialog.getByRole('button', { name: 'Apply movement' }).click();
-  await expect(row.getByText('instock · 10')).toBeVisible();
-  expect(attempts[3]).toMatchObject({
-    kind: 'receipt',
-    lines: [
-      { catalogItemId: 'book-1', quantity: 4 },
-      { catalogItemId: 'book-2', quantity: 1 },
-    ],
-    reason: 'Delivery 73',
-  });
-
   await stockCard.getByRole('button', { name: 'Stock movement history' }).click();
   await expect(dialog.getByRole('tab', { name: 'Receipts', exact: true })).toHaveAttribute(
     'aria-selected',
@@ -170,10 +155,10 @@ test('owner receives stock from a row and the card, retries a withdrawal and fil
   );
   const receipts = dialog.locator('summary').filter({ hasText: 'Receive stock' });
   const withdrawals = dialog.locator('summary').filter({ hasText: 'Withdraw stock' });
-  await expect(receipts).toHaveCount(2);
+  await expect(receipts).toHaveCount(1);
   await expect(withdrawals).toHaveCount(0);
-  await receipts.first().click();
-  await expect(dialog.getByText('Delivery 73')).toBeVisible();
+  await receipts.click();
+  await expect(dialog.getByText('Delivery 72')).toBeVisible();
   await dialog.getByRole('tab', { name: 'Withdrawals', exact: true }).click();
   await withdrawals.click();
   await expect(receipts).toHaveCount(0);
@@ -181,12 +166,41 @@ test('owner receives stock from a row and the card, retries a withdrawal and fil
   await expect(dialog.getByText('Before 12 · After 8')).toBeVisible();
   await expect(dialog.locator('details[open]').getByText('By Store owner')).toBeVisible();
   await dialog.getByRole('tab', { name: 'All movements' }).click();
-  await expect(receipts).toHaveCount(2);
+  await expect(receipts).toHaveCount(1);
   await expect(withdrawals).toHaveCount(1);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
   await page.getByRole('button', { name: 'العربية' }).click();
   await page.setViewportSize({ width: 390, height: 844 });
+  const catalogScroll = page.getByRole('region', { name: 'كتالوج المنتجات', exact: true });
+  await expect(catalogScroll).toBeVisible();
+  const layout = await catalogScroll.evaluate((scroll) => {
+    const bounds = scroll.getBoundingClientRect();
+    const card = scroll.closest('.catalog-table-card');
+    if (!card) throw new Error('Missing catalog table card');
+    const style = getComputedStyle(card);
+    return {
+      left: bounds.left,
+      right: bounds.right,
+      overflow: scroll.scrollWidth - scroll.clientWidth,
+      pageWidth: document.documentElement.scrollWidth,
+      cornerRadius: parseFloat(style.borderTopRightRadius),
+      clipsCorners: ['hidden', 'clip'].includes(style.overflowX),
+    };
+  });
+  expect(layout.left).toBeGreaterThanOrEqual(0);
+  expect(layout.right).toBeLessThanOrEqual(390);
+  expect(layout.pageWidth).toBeLessThanOrEqual(390);
+  expect(layout.overflow).toBeGreaterThan(0);
+  expect(layout.cornerRadius).toBeGreaterThan(0);
+  expect(layout.clipsCorners).toBe(true);
+
+  await catalogScroll.evaluate((scroll) => {
+    scroll.scrollLeft = -scroll.scrollWidth;
+  });
+  expect(await catalogScroll.evaluate((scroll) => scroll.scrollLeft)).toBeLessThan(0);
+  await catalogScroll.screenshot({ path: testInfo.outputPath('catalog-scroll-rtl-mobile.png') });
+
   await page.getByRole('button', { name: 'سجل المخزون' }).click();
   await expect(dialog).toBeVisible();
   const rect = await dialog.boundingBox();

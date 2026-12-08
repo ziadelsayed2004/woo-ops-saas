@@ -194,15 +194,13 @@ export function InventoryMovementDialog({
   onClose,
   onApplied,
   kind,
-  products: initialProducts,
   productPicker,
 }: LocaleProps & {
   kind: InventoryKind;
-  products: readonly InventoryProduct[];
-  productPicker?: ProductPicker | undefined;
+  productPicker: ProductPicker;
 }) {
   const t = (key: CopyKey) => translate(locale, `inventory.${key}`);
-  const [products, setProducts] = useState(initialProducts);
+  const [products, setProducts] = useState<InventoryProduct[]>([]);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [reason, setReason] = useState('');
   const [request, setRequest] = useState<MovementRequest | null>(null);
@@ -265,7 +263,7 @@ export function InventoryMovementDialog({
       slotProps={{ paper: { dir: locale === 'ar' ? 'rtl' : 'ltr', className: 'inventory-dialog' } }}
       aria-labelledby="inventory-movement-title"
     >
-      <DialogTitle id="inventory-movement-title">{t(productPicker ? openTitle : kind)}</DialogTitle>
+      <DialogTitle id="inventory-movement-title">{t(openTitle)}</DialogTitle>
       <Box
         component="form"
         onSubmit={
@@ -288,7 +286,7 @@ export function InventoryMovementDialog({
               {pending ? t('pendingNotice') : t('reviewHint')}
             </Alert>
           )}
-          {!request && productPicker && (
+          {!request && (
             <InventoryProductPicker
               locale={locale}
               picker={productPicker}
@@ -325,7 +323,7 @@ export function InventoryMovementDialog({
                         </Typography>
                       )}
                     </Box>
-                    {!request && productPicker && (
+                    {!request && (
                       <IconButton
                         type="button"
                         size="small"

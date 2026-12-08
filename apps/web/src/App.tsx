@@ -1980,15 +1980,12 @@ function CatalogWorkspace({
   const inventoryConnectionId = inventoryConnection?.ready
     ? inventoryConnection.connectionId
     : null;
-  const stockControlsVisible = canMoveStock && inventoryConnectionId !== null;
   const [inventoryChecking, setInventoryChecking] = useState(true);
   const [inventoryCheck, checkInventory] = useState(0);
-  const [stockSelection, setStockSelection] = useState<CatalogItemView[]>([]);
   const [inventoryHistoryOpen, setInventoryHistoryOpen] = useState(false);
   const [stockMovement, setStockMovement] = useState<{
     kind: InventoryKind;
-    products: readonly CatalogItemView[];
-    pickProducts: boolean;
+    connectionId: string;
   } | null>(null);
   const [inventoryApplied, setInventoryApplied] = useState(false);
   const updateInventoryStatus = () => {
@@ -2031,17 +2028,10 @@ function CatalogWorkspace({
       });
     return () => controller.abort();
   }, [canMoveStock, inventoryCheck]);
-  const selectedProducts = stockSelection.filter(
-    (item) => item.connectionId === inventoryConnectionId,
-  );
-  const selectedIds = new Set(selectedProducts.map((item) => item.id));
-  const openMovement = (
-    kind: InventoryKind,
-    products: readonly CatalogItemView[],
-    pickProducts = false,
-  ) => {
+  const openMovement = (kind: InventoryKind) => {
+    if (!inventoryConnectionId) return;
     setInventoryApplied(false);
-    setStockMovement({ kind, products, pickProducts });
+    setStockMovement({ kind, connectionId: inventoryConnectionId });
   };
   const load = async () => {
     activeCatalogRequest.current?.abort();
@@ -2065,10 +2055,7 @@ function CatalogWorkspace({
         fetchCatalogPages(new URLSearchParams({ limit: '100', kind: 'category' }), signal),
       ]);
       if (signal.aborted) return;
-      const catalog = uniqueById([...products, ...variations]);
-      const refreshed = new Map(catalog.map((item) => [item.id, item]));
-      setItems(catalog);
-      setStockSelection((selected) => selected.map((item) => refreshed.get(item.id) ?? item));
+      setItems(uniqueById([...products, ...variations]));
       setCategories(categoryItems);
       setHasAppliedFilters(
         Boolean(categoryIds.length || search.trim() || stockStatus || backorders || visibility),
@@ -2097,7 +2084,7 @@ function CatalogWorkspace({
           connection={inventoryConnection}
           checking={inventoryChecking}
           onCheck={updateInventoryStatus}
-          onMovement={(kind) => openMovement(kind, selectedProducts, true)}
+          onMovement={openMovement}
           onHistory={() => setInventoryHistoryOpen(true)}
         />
       )}
@@ -2185,26 +2172,18 @@ function CatalogWorkspace({
         </Box>
       </Paper>
       {error && <Alert severity="error">{tr(locale, 'inline.app.catalogCouldNotBeLoaded')}</Alert>}
-      {stockControlsVisible && selectedProducts.length > 0 && (
-        <Box className="catalog-inventory-selection">
-          <Typography variant="body2">
-            {tr(locale, 'inventory.selection', { count: selectedProducts.length })}
-          </Typography>
-          <Button variant="contained" onClick={() => openMovement('receipt', selectedProducts)}>
-            {tr(locale, 'inventory.receipt')}
-          </Button>
-          <Button variant="outlined" onClick={() => openMovement('withdrawal', selectedProducts)}>
-            {tr(locale, 'inventory.withdrawal')}
-          </Button>
-          <Button onClick={() => setStockSelection([])}>{tr(locale, 'inventory.clear')}</Button>
-          {selectedProducts.length >= 50 && (
-            <Typography variant="caption">{tr(locale, 'inventory.selectedLimit')}</Typography>
-          )}
-        </Box>
-      )}
-      <Paper variant="outlined">
-        <TableContainer>
-          <Table size="small" aria-label={tr(locale, 'inline.app.productCatalog')}>
+      <Paper variant="outlined" className="catalog-table-card">
+        <TableContainer
+          className="catalog-table-scroll"
+          role="region"
+          aria-label={tr(locale, 'inline.app.productCatalog')}
+          tabIndex={0}
+        >
+          <Table
+            className="catalog-table"
+            size="small"
+            aria-label={tr(locale, 'inline.app.productCatalog')}
+          >
             <TableHead>
               <TableRow>
                 <TableCell>{tr(locale, 'inline.app.product')}</TableCell>
@@ -2214,7 +2193,6 @@ function CatalogWorkspace({
                 <TableCell>{tr(locale, 'inline.app.stock')}</TableCell>
                 <TableCell>{tr(locale, 'inline.app.backorders')}</TableCell>
                 <TableCell>{tr(locale, 'inline.app.visibility')}</TableCell>
-                {stockControlsVisible && <TableCell>{tr(locale, 'inventory.movement')}</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -2253,39 +2231,6 @@ function CatalogWorkspace({
                         : tr(locale, 'inline.app.notAllowed')}
                   </TableCell>
                   <TableCell>{item.catalogVisibility ?? '—'}</TableCell>
-                  {stockControlsVisible && (
-                    <TableCell>
-                      {item.connectionId === inventoryConnectionId && (
-                        <Box className="catalog-inventory-actions">
-                          <Checkbox
-                            size="small"
-                            checked={selectedIds.has(item.id)}
-                            disabled={selectedProducts.length >= 50 && !selectedIds.has(item.id)}
-                            onChange={(_event, checked) =>
-                              setStockSelection((current) =>
-                                checked
-                                  ? [...current, item]
-                                  : current.filter((selected) => selected.id !== item.id),
-                              )
-                            }
-                            slotProps={{
-                              input: {
-                                'aria-label': tr(locale, 'inventory.selectProduct', {
-                                  name: item.name,
-                                }),
-                              },
-                            }}
-                          />
-                          <Button size="small" onClick={() => openMovement('receipt', [item])}>
-                            {tr(locale, 'inventory.receipt')}
-                          </Button>
-                          <Button size="small" onClick={() => openMovement('withdrawal', [item])}>
-                            {tr(locale, 'inventory.withdrawal')}
-                          </Button>
-                        </Box>
-                      )}
-                    </TableCell>
-                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -2314,22 +2259,16 @@ function CatalogWorkspace({
       {canMoveStock && stockMovement && (
         <InventoryMovementDialog
           kind={stockMovement.kind}
-          products={stockMovement.products}
-          productPicker={
-            stockMovement.pickProducts && inventoryConnectionId !== null
-              ? {
-                  connectionId: inventoryConnectionId,
-                  options: items.filter((item) => item.connectionId === inventoryConnectionId),
-                  search: searchInventoryProducts,
-                }
-              : undefined
-          }
+          productPicker={{
+            connectionId: stockMovement.connectionId,
+            options: items.filter((item) => item.connectionId === stockMovement.connectionId),
+            search: searchInventoryProducts,
+          }}
           locale={locale}
           csrf={csrfToken}
           onClose={() => setStockMovement(null)}
           onApplied={() => {
             setStockMovement(null);
-            setStockSelection([]);
             setInventoryApplied(true);
             void load();
           }}
@@ -2341,10 +2280,10 @@ function CatalogWorkspace({
           csrf={csrfToken}
           onClose={() => setInventoryHistoryOpen(false)}
           onRecordReceipt={
-            stockControlsVisible
+            inventoryConnectionId
               ? () => {
                   setInventoryHistoryOpen(false);
-                  openMovement('receipt', selectedProducts, true);
+                  openMovement('receipt');
                 }
               : undefined
           }

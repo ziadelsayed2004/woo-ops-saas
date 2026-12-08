@@ -488,6 +488,42 @@
   max-width: calc(100% - 8px);
 }
 
+#root .catalog-table-card {
+  min-inline-size: 0;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+
+#root .catalog-table-scroll {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--primary) 72%, var(--surface-raised)) transparent;
+}
+
+#root .catalog-table-scroll:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+#root .catalog-table {
+  min-inline-size: 760px;
+}
+
+#root .catalog-table .MuiTableCell-head {
+  white-space: nowrap;
+}
+
+#root .catalog-table .MuiTableRow-root:last-child .MuiTableCell-body {
+  border-block-end: 0;
+}
+
+@media (forced-colors: active) {
+  #root .catalog-table-scroll {
+    scrollbar-color: auto;
+  }
+}
+
 #root .catalog-empty-filtered {
   padding: 32px 16px;
   text-align: center;
