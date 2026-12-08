@@ -2,6 +2,7 @@ import './InventoryMovements.css';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Chip,
@@ -9,10 +10,14 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  IconButton,
   LinearProgress,
+  Tab,
+  Tabs,
   TextField,
   Typography,
 } from '@mui/material';
+import CloseOutlined from '@mui/icons-material/CloseOutlined';
 import { translate, type AppLocale } from './i18n';
 
 export type InventoryProduct = {
@@ -52,6 +57,96 @@ type LocaleProps = {
 type CopyKey = keyof (typeof import('./locales/en.json'))['inventory'];
 const movementUrl = '/api/v1/inventory/movements';
 const maximumQuantity = 100_000;
+const maximumProducts = 50;
+
+type ProductPicker = {
+  connectionId: string;
+  options: readonly InventoryProduct[];
+  search: (
+    search: string,
+    connectionId: string,
+    signal: AbortSignal,
+  ) => Promise<InventoryProduct[]>;
+};
+
+function InventoryProductPicker({
+  locale,
+  picker,
+  products,
+  onSelect,
+}: {
+  locale: AppLocale;
+  picker: ProductPicker;
+  products: readonly InventoryProduct[];
+  onSelect: (product: InventoryProduct) => void;
+}) {
+  const [input, setInput] = useState('');
+  const [result, setResult] = useState<{ query: string; options: InventoryProduct[] | null }>();
+  const query = input.trim();
+  const { connectionId, search } = picker;
+  useEffect(() => {
+    if (!query) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const debounce = window.setTimeout(() => {
+      void search(query, connectionId, AbortSignal.any([signal, AbortSignal.timeout(5_000)]))
+        .then((options) => {
+          if (!signal.aborted) setResult({ query, options });
+        })
+        .catch(() => {
+          if (!signal.aborted) setResult({ query, options: null });
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(debounce);
+      controller.abort();
+    };
+  }, [query, connectionId, search]);
+
+  const selectedIds = new Set(products.map((product) => product.id));
+  const current = result?.query === query ? result : undefined;
+  const options = (query ? (current?.options ?? []) : picker.options).filter(
+    (product) => !selectedIds.has(product.id),
+  );
+  return (
+    <Autocomplete
+      options={options}
+      value={null}
+      inputValue={input}
+      disabled={products.length >= maximumProducts}
+      loading={Boolean(query) && !current}
+      loadingText={translate(locale, 'inventory.productsLoading')}
+      noOptionsText={translate(
+        locale,
+        current?.options === null ? 'inventory.productSearchFailed' : 'inventory.noProducts',
+      )}
+      filterOptions={(matches) => matches.slice(0, 40)}
+      getOptionKey={(option) => option.id}
+      getOptionLabel={(option) => (option.sku ? option.name + ' · SKU ' + option.sku : option.name)}
+      onInputChange={(_event, value, reason) => {
+        if (reason === 'input' || reason === 'clear') setInput(value);
+      }}
+      onChange={(_event, product) => {
+        if (product) {
+          onSelect(product);
+          setInput('');
+        }
+      }}
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          label={translate(locale, 'inventory.searchProducts')}
+          size="small"
+          helperText={
+            products.length >= maximumProducts
+              ? translate(locale, 'inventory.selectedLimit')
+              : undefined
+          }
+        />
+      )}
+    />
+  );
+}
 
 async function submitMovement(payload: MovementRequest, csrf: () => string) {
   const response = await fetch(movementUrl, {
@@ -99,9 +194,15 @@ export function InventoryMovementDialog({
   onClose,
   onApplied,
   kind,
-  products,
-}: LocaleProps & { kind: InventoryKind; products: readonly InventoryProduct[] }) {
+  products: initialProducts,
+  productPicker,
+}: LocaleProps & {
+  kind: InventoryKind;
+  products: readonly InventoryProduct[];
+  productPicker?: ProductPicker | undefined;
+}) {
   const t = (key: CopyKey) => translate(locale, `inventory.${key}`);
+  const [products, setProducts] = useState(initialProducts);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [reason, setReason] = useState('');
   const [request, setRequest] = useState<MovementRequest | null>(null);
@@ -111,6 +212,15 @@ export function InventoryMovementDialog({
   const [attempted, setAttempted] = useState(false);
   const lineQuantities = products.map((product) => quantities[product.id] ?? '');
   const valid = lineQuantities.every(validQuantity);
+  const openTitle = kind === 'receipt' ? 'recordReceipt' : 'recordWithdrawal';
+  const removeProduct = (id: string) => {
+    setProducts((current) => current.filter((product) => product.id !== id));
+    setQuantities((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  };
   const review = (event: FormEvent) => {
     event.preventDefault();
     setAttempted(true);
@@ -155,7 +265,7 @@ export function InventoryMovementDialog({
       slotProps={{ paper: { dir: locale === 'ar' ? 'rtl' : 'ltr', className: 'inventory-dialog' } }}
       aria-labelledby="inventory-movement-title"
     >
-      <DialogTitle id="inventory-movement-title">{t(kind)}</DialogTitle>
+      <DialogTitle id="inventory-movement-title">{t(productPicker ? openTitle : kind)}</DialogTitle>
       <Box
         component="form"
         onSubmit={
@@ -178,6 +288,19 @@ export function InventoryMovementDialog({
               {pending ? t('pendingNotice') : t('reviewHint')}
             </Alert>
           )}
+          {!request && productPicker && (
+            <InventoryProductPicker
+              locale={locale}
+              picker={productPicker}
+              products={products}
+              onSelect={(product) => setProducts((current) => [...current, product])}
+            />
+          )}
+          {!request && products.length === 0 && (
+            <Typography variant="body2" color="text.secondary">
+              {t('chooseProduct')}
+            </Typography>
+          )}
           {error && <Alert severity="error">{t(error)}</Alert>}
           {pending && request && (
             <Typography variant="caption">
@@ -191,14 +314,28 @@ export function InventoryMovementDialog({
               const before = product.stockQuantity;
               return (
                 <Box className="inventory-line" key={product.id}>
-                  <Box className="inventory-line__name">
-                    <Typography variant="body2" className="inventory-line__title">
-                      {product.name}
-                    </Typography>
-                    {product.sku && (
-                      <Typography variant="caption" color="text.secondary">
-                        SKU <bdi>{product.sku}</bdi>
+                  <Box className="inventory-line__product">
+                    <Box className="inventory-line__name">
+                      <Typography variant="body2" className="inventory-line__title">
+                        {product.name}
                       </Typography>
+                      {product.sku && (
+                        <Typography variant="caption" color="text.secondary">
+                          SKU <bdi>{product.sku}</bdi>
+                        </Typography>
+                      )}
+                    </Box>
+                    {!request && productPicker && (
+                      <IconButton
+                        type="button"
+                        size="small"
+                        aria-label={translate(locale, 'inventory.removeProduct', {
+                          name: product.name,
+                        })}
+                        onClick={() => removeProduct(product.id)}
+                      >
+                        <CloseOutlined fontSize="small" />
+                      </IconButton>
                     )}
                   </Box>
                   {quantity === undefined ? (
@@ -250,7 +387,7 @@ export function InventoryMovementDialog({
               );
             })}
           </Box>
-          {!request && (
+          {!request && products.length > 0 && (
             <TextField
               size="small"
               label={t('reason')}
@@ -285,7 +422,7 @@ export function InventoryMovementDialog({
             type="submit"
             variant="contained"
             color={kind === 'withdrawal' && request && !pending ? 'warning' : 'primary'}
-            disabled={checking || Boolean(request && error)}
+            disabled={checking || products.length === 0 || Boolean(request && error)}
           >
             {t(pending ? 'retry' : request ? 'confirm' : 'preview')}
           </Button>
@@ -295,34 +432,56 @@ export function InventoryMovementDialog({
   );
 }
 
-export function InventoryHistoryDialog({ locale, csrf, onClose, onApplied }: LocaleProps) {
+type HistoryKind = InventoryKind | 'all';
+
+const historyFilters = [
+  { value: 'receipt', label: 'historyReceipts', empty: 'noReceipts' },
+  { value: 'withdrawal', label: 'historyWithdrawals', empty: 'noWithdrawals' },
+  { value: 'all', label: 'historyAll', empty: 'noHistory' },
+] as const;
+
+export function InventoryHistoryDialog({
+  locale,
+  csrf,
+  onClose,
+  onApplied,
+  onRecordReceipt,
+}: LocaleProps & { onRecordReceipt?: (() => void) | undefined }) {
   const t = (key: CopyKey) => translate(locale, `inventory.${key}`);
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<'loadFailed' | 'historyTimeout' | null>(null);
   const [loading, setLoading] = useState(true);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [pageRequest, setPageRequest] = useState<{ cursor: string | null }>({ cursor: null });
+  const [pageRequest, setPageRequest] = useState<{ cursor: string | null; kind: HistoryKind }>({
+    cursor: null,
+    kind: 'receipt',
+  });
   const [checking, setChecking] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<CopyKey | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const { cursor } = pageRequest;
-    const url = cursor ? movementUrl + '?cursor=' + encodeURIComponent(cursor) : movementUrl;
-    void fetch(url, { credentials: 'same-origin', signal })
+    const { cursor, kind } = pageRequest;
+    const query = new URLSearchParams();
+    if (cursor) query.set('cursor', cursor);
+    if (kind !== 'all') query.set('kind', kind);
+    const url = query.size ? movementUrl + '?' + query : movementUrl;
+    const timeout = AbortSignal.timeout(5_000);
+    void fetch(url, { credentials: 'same-origin', signal: AbortSignal.any([signal, timeout]) })
       .then(async (response) => {
         if (!response.ok) throw new Error('INVENTORY_HISTORY_FAILED');
         const data = (await response.json()) as {
           items: InventoryMovement[];
           nextCursor: string | null;
         };
+        if (!Array.isArray(data.items)) throw new Error('INVENTORY_HISTORY_FAILED');
         if (!signal.aborted) {
           setMovements((current) => (cursor ? [...current, ...data.items] : data.items));
           setNextCursor(data.nextCursor);
         }
       })
       .catch(() => {
-        if (!signal.aborted) setLoadError(true);
+        if (!signal.aborted) setLoadError(timeout.aborted ? 'historyTimeout' : 'loadFailed');
       })
       .finally(() => {
         if (!signal.aborted) setLoading(false);
@@ -331,8 +490,17 @@ export function InventoryHistoryDialog({ locale, csrf, onClose, onApplied }: Loc
   }, [pageRequest]);
   const changePage = (cursor: string | null) => {
     setLoading(true);
-    setLoadError(false);
-    setPageRequest({ cursor });
+    setLoadError(null);
+    setPageRequest({ cursor, kind: pageRequest.kind });
+  };
+  const changeKind = (kind: HistoryKind) => {
+    if (kind === pageRequest.kind) return;
+    setMovements([]);
+    setNextCursor(null);
+    setLoading(true);
+    setLoadError(null);
+    setRetryError(null);
+    setPageRequest({ cursor: null, kind });
   };
   const checkMovement = async (movement: InventoryMovement) => {
     setChecking(movement.movementId);
@@ -370,19 +538,55 @@ export function InventoryHistoryDialog({ locale, csrf, onClose, onApplied }: Loc
       aria-labelledby="inventory-history-title"
     >
       <DialogTitle id="inventory-history-title">{t('history')}</DialogTitle>
-      <DialogContent className="inventory-dialog__content">
+      <Tabs
+        className="inventory-history-tabs"
+        value={pageRequest.kind}
+        onChange={(_event, kind: HistoryKind) => changeKind(kind)}
+        aria-label={t('historyKind')}
+        variant="scrollable"
+        scrollButtons={false}
+      >
+        {historyFilters.map(({ value, label }) => (
+          <Tab
+            key={value}
+            id={'inventory-history-' + value}
+            aria-controls="inventory-history-results"
+            value={value}
+            label={t(label)}
+            disabled={checking !== null}
+          />
+        ))}
+      </Tabs>
+      <DialogContent
+        className="inventory-dialog__content"
+        id="inventory-history-results"
+        role="tabpanel"
+        aria-labelledby={'inventory-history-' + pageRequest.kind}
+      >
         {loading && <LinearProgress />}
         {loadError && (
           <Alert
             severity="error"
             action={<Button onClick={() => changePage(pageRequest.cursor)}>{t('tryAgain')}</Button>}
           >
-            {t('loadFailed')}
+            {t(loadError)}
           </Alert>
         )}
         {retryError && <Alert severity="warning">{t(retryError)}</Alert>}
         {!loading && !loadError && movements.length === 0 && (
-          <Typography color="text.secondary">{t('noHistory')}</Typography>
+          <Box className="inventory-history-empty">
+            <Typography color="text.secondary">
+              {t(
+                historyFilters.find(({ value }) => value === pageRequest.kind)?.empty ??
+                  'noHistory',
+              )}
+            </Typography>
+            {pageRequest.kind === 'receipt' && onRecordReceipt && (
+              <Button variant="outlined" onClick={onRecordReceipt}>
+                {t('recordReceipt')}
+              </Button>
+            )}
+          </Box>
         )}
         {movements.map((movement) => (
           <Box component="details" className="inventory-history-entry" key={movement.movementId}>

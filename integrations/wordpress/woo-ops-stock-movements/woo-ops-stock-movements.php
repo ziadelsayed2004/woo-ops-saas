@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Woo Ops Stock Movements
  * Description: Apply explicitly approved stock receipts and withdrawals from CodzHub OPS.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Requires Plugins: woocommerce
  * Requires PHP: 7.4
  * Author: Woo Ops
@@ -14,17 +14,19 @@ defined( 'ABSPATH' ) || exit;
 final class Woo_Ops_Inventory_Error extends RuntimeException {
 	public $error_code;
 	public $product_id;
+	public $reason;
 
-	public function __construct( string $error_code, string $message, int $status, ?int $product_id = null ) {
+	public function __construct( string $error_code, string $message, int $status, ?int $product_id = null, ?string $reason = null ) {
 		parent::__construct( $message, $status );
 		$this->error_code = $error_code;
 		$this->product_id = $product_id;
+		$this->reason     = $reason;
 	}
 }
 
 final class Woo_Ops_Stock_Movements {
 	private const API = 'woo-ops-inventory/v1';
-	private const VERSION = '1.0.0';
+	private const VERSION = '1.0.1';
 	private const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 	private const MAX_STOCK = 9007199254740991;
 	private const MAX_LINES = 50;
@@ -104,14 +106,20 @@ final class Woo_Ops_Stock_Movements {
 	private static function require_ready(): void {
 		global $wpdb;
 		if (
-			'wpdb' !== get_class( $wpdb )
-			|| ! class_exists( 'WC_Data_Store' )
+			! class_exists( 'WC_Data_Store' )
 			|| ! function_exists( 'wc_get_held_stock_quantity' )
 			|| ! function_exists( 'wc_update_product_stock' )
-			|| 'yes' !== get_option( 'woocommerce_manage_stock' )
+		) {
+			throw self::readiness_failure( 'woocommerce_unavailable', 'WooCommerce inventory functions are unavailable.' );
+		}
+		if ( 'yes' !== get_option( 'woocommerce_manage_stock' ) ) {
+			throw self::readiness_failure( 'stock_management_disabled', 'Enable stock management in WooCommerce settings.' );
+		}
+		if (
+			'wpdb' !== get_class( $wpdb )
 			|| 'WC_Product_Data_Store_CPT' !== WC_Data_Store::load( 'product' )->get_current_class_name()
 		) {
-			throw new Woo_Ops_Inventory_Error( 'INVENTORY_NOT_READY', 'Native WooCommerce stock management is required.', 503 );
+			throw self::readiness_failure( 'unsupported_storage', 'Native WordPress database and WooCommerce product storage are required.' );
 		}
 
 		$tables = array(
@@ -137,8 +145,12 @@ final class Woo_Ops_Stock_Movements {
 			)
 		);
 		if ( (int) $count !== count( $tables ) ) {
-			throw new Woo_Ops_Inventory_Error( 'INVENTORY_NOT_READY', 'Inventory requires transactional WooCommerce tables.', 503 );
+			throw self::readiness_failure( 'transactional_tables_unavailable', 'Inventory requires transactional WooCommerce tables.' );
 		}
+	}
+
+	private static function readiness_failure( string $reason, string $message ): Woo_Ops_Inventory_Error {
+		return new Woo_Ops_Inventory_Error( 'INVENTORY_NOT_READY', $message, 503, null, $reason );
 	}
 
 	private static function failure( Throwable $error ): WP_Error {
@@ -146,6 +158,9 @@ final class Woo_Ops_Stock_Movements {
 			$data = array( 'status' => $error->getCode() );
 			if ( null !== $error->product_id ) {
 				$data['productId'] = $error->product_id;
+			}
+			if ( null !== $error->reason ) {
+				$data['reason'] = $error->reason;
 			}
 			return new WP_Error( $error->error_code, $error->getMessage(), $data );
 		}

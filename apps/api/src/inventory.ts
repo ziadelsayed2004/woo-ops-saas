@@ -5,6 +5,7 @@ import { parseEnv } from 'node:util';
 import { assertPublicStoreUrl, canonicalizeStoreUrl } from '@woo-ops/connectors';
 import {
   inventoryMovementIdSchema,
+  inventoryMovementKindSchema,
   inventoryMovementRequestSchema,
   inventoryMovementResultSchema,
   type InventoryMovement,
@@ -20,6 +21,16 @@ type RemoteOutcome =
   | { error: string; definitive: boolean; errorProductId?: number };
 type BridgeRequest = (route: string, movement?: InventoryMovement) => Promise<RemoteBody>;
 type Bridge = { storeUrl: string; request: BridgeRequest };
+type BridgeConfigurationError =
+  'missing_token' | 'invalid_token' | 'missing_store_url' | 'invalid_store_url';
+type BridgeConfiguration = Bridge | { reason: BridgeConfigurationError };
+
+const storeReadinessDetails = [
+  'woocommerce_unavailable',
+  'stock_management_disabled',
+  'unsupported_storage',
+  'transactional_tables_unavailable',
+] as const;
 
 const terminalCodes = new Set([
   'INVENTORY_IDEMPOTENCY_CONFLICT',
@@ -92,7 +103,7 @@ const sendToWordPress =
             const status = incoming.statusCode ?? 500;
             if (!/^application\/json(?:[;\s]|$)/iu.test(incoming.headers['content-type'] ?? '')) {
               incoming.destroy();
-              reject(new Error('INVENTORY_REMOTE_UNAVAILABLE'));
+              resolve({ status, body: null });
               return;
             }
             let size = 0;
@@ -112,8 +123,8 @@ const sendToWordPress =
                   status,
                   body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown,
                 });
-              } catch (error) {
-                reject(error);
+              } catch {
+                resolve({ status, body: null });
               }
             });
           },
@@ -128,18 +139,40 @@ const sendToWordPress =
 
 export const readInventoryBridge = (
   envPath = new URL('../../../.env', import.meta.url),
-): Bridge | undefined => {
+): BridgeConfiguration => {
   const env = existsSync(envPath) ? parseEnv(readFileSync(envPath, 'utf8')) : {};
-  const token = process.env.WOO_OPS_INVENTORY_TOKEN ?? env.WOO_OPS_INVENTORY_TOKEN;
-  const url = process.env.WOO_OPS_INVENTORY_STORE_URL ?? env.WOO_OPS_INVENTORY_STORE_URL;
-  if (!token || !/^[A-Za-z0-9_~+.\/-]{32,256}={0,2}$/u.test(token) || !url) return;
+  const token = (process.env.WOO_OPS_INVENTORY_TOKEN ?? env.WOO_OPS_INVENTORY_TOKEN)?.trim();
+  const url = (process.env.WOO_OPS_INVENTORY_STORE_URL ?? env.WOO_OPS_INVENTORY_STORE_URL)?.trim();
+  if (!token) return { reason: 'missing_token' };
+  if (!/^[A-Za-z0-9_~+.\/-]{32,256}={0,2}$/u.test(token)) return { reason: 'invalid_token' };
+  if (!url) return { reason: 'missing_store_url' };
   try {
     const storeUrl = canonicalizeStoreUrl(url).href;
     return { storeUrl, request: sendToWordPress(storeUrl, token) };
   } catch {
-    return undefined;
+    return { reason: 'invalid_store_url' };
   }
 };
+
+function inventoryStatus(result: RemoteBody, connectionId: string) {
+  const body = record(result.body);
+  if (result.status === 200 && body?.ready === true) return { ready: true, connectionId };
+  if (result.status === 401 && body?.code === 'INVENTORY_UNAUTHORIZED')
+    return { ready: false, reason: 'unauthorized' };
+  if (result.status === 503 && body?.code === 'INVENTORY_NOT_READY') {
+    const reportedDetail = record(body.data)?.reason;
+    const detail = storeReadinessDetails.find((entry) => entry === reportedDetail);
+    return { ready: false, reason: 'store_not_ready', ...(detail && { detail }) };
+  }
+  if (result.status === 404) return { ready: false, reason: 'plugin_missing' };
+  if (
+    (result.status >= 300 && result.status < 400) ||
+    result.status === 401 ||
+    result.status === 403
+  )
+    return { ready: false, reason: 'request_blocked' };
+  return { ready: false, reason: 'remote_unavailable' };
+}
 
 const remoteOutcome = (result: RemoteBody, movement: InventoryMovement): RemoteOutcome => {
   const expectedProducts = new Map(movement.lines.map((line) => [line.productId, line.quantity]));
@@ -193,7 +226,7 @@ export function registerInventoryRoutes(
   deps: {
     repo: InventoryRepository;
     store: Pick<SqliteStore, 'listConnections'>;
-    bridge: Bridge | undefined;
+    bridge: BridgeConfiguration;
     user: (request: Request, response: Response) => User | null;
     context: (user: User, response: Response) => AccountContext;
     csrf: (request: Request) => boolean;
@@ -201,21 +234,25 @@ export function registerInventoryRoutes(
   },
 ): void {
   const prefix = '/api/v1/inventory';
-  const bridge = deps.bridge;
+  const bridge = 'request' in deps.bridge ? deps.bridge : undefined;
   const inFlight = new Map<string, Promise<InventoryMovement>>();
   const sendError = (response: Response, status: number, code: string) =>
     deps.error(response, status, code, 'Inventory request could not be completed');
-  const activeConnection = (context: AccountContext) =>
-    bridge
-      ? deps.store.listConnections(context).find((connection) => {
-          if (connection.platform !== 'woocommerce' || connection.status !== 'active') return false;
-          try {
-            return canonicalizeStoreUrl(connection.storeUrl).href === bridge.storeUrl;
-          } catch {
-            return false;
-          }
-        })
-      : undefined;
+  const activeConnections = (context: AccountContext) =>
+    deps.store
+      .listConnections(context)
+      .filter(
+        (connection) => connection.platform === 'woocommerce' && connection.status === 'active',
+      );
+  const activeConnection = (connections: ReturnType<typeof activeConnections>) =>
+    bridge &&
+    connections.find((connection) => {
+      try {
+        return canonicalizeStoreUrl(connection.storeUrl).href === bridge.storeUrl;
+      } catch {
+        return false;
+      }
+    });
 
   const guard = (request: Request, response: Response) => {
     response.set('Cache-Control', 'no-store');
@@ -241,33 +278,45 @@ export function registerInventoryRoutes(
   app.get(`${prefix}/status`, async (request, response) => {
     const context = guard(request, response);
     if (!context) return;
-    const connection = activeConnection(context);
-    if (!bridge || !connection) {
-      response.json({ ready: false });
+    if ('reason' in deps.bridge) {
+      response.json({ ready: false, reason: deps.bridge.reason });
+      return;
+    }
+    const connections = activeConnections(context);
+    const connection = activeConnection(connections);
+    if (!connection) {
+      response.json({
+        ready: false,
+        reason: connections.length ? 'store_url_mismatch' : 'no_active_connection',
+      });
       return;
     }
     try {
-      const result = await bridge.request('/health');
-      const ready = result.status === 200 && record(result.body)?.ready === true;
-      response.json(ready ? { ready, connectionId: connection.id } : { ready });
+      response.json(inventoryStatus(await deps.bridge.request('/health'), connection.id));
     } catch {
-      response.json({ ready: false });
+      response.json({ ready: false, reason: 'remote_unavailable' });
     }
   });
 
   app.get(`${prefix}/movements`, (request, response) => {
     const context = guard(request, response);
     if (!context) return;
-    const cursor = request.query.cursor;
-    const parsed = inventoryMovementIdSchema.optional().safeParse(cursor);
-    if (!parsed.success) {
+    const cursor = inventoryMovementIdSchema.optional().safeParse(request.query.cursor);
+    if (!cursor.success) {
       sendError(response, 400, 'INVENTORY_INVALID_CURSOR');
       return;
     }
+    const kind = inventoryMovementKindSchema.optional().safeParse(request.query.kind);
+    if (!kind.success) {
+      sendError(response, 400, 'INVENTORY_INVALID_MOVEMENT_KIND');
+      return;
+    }
     try {
-      response.json(deps.repo.list(context, parsed.data));
-    } catch {
-      sendError(response, 400, 'INVENTORY_INVALID_CURSOR');
+      response.json(deps.repo.list(context, cursor.data, kind.data));
+    } catch (error) {
+      if (error instanceof Error && error.message === 'INVENTORY_MOVEMENT_NOT_FOUND')
+        sendError(response, 400, 'INVENTORY_INVALID_CURSOR');
+      else sendError(response, 503, 'INVENTORY_STORAGE_UNAVAILABLE');
     }
   });
 
@@ -291,7 +340,7 @@ export function registerInventoryRoutes(
       sendError(response, 400, 'INVENTORY_INVALID_MOVEMENT');
       return;
     }
-    const connection = activeConnection(context);
+    const connection = bridge && activeConnection(activeConnections(context));
     let saved: ReturnType<InventoryRepository['reserve']>;
     try {
       saved = deps.repo.reserve(context, parsed.data, connection?.id);

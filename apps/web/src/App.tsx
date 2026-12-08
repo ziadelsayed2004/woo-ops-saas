@@ -60,6 +60,7 @@ import {
   type ManualField,
 } from './manualOrderValidation';
 import { manualStatusLabel } from './manualOrderStatus';
+import { InventoryConnectionCard, type InventoryConnectionStatus } from './InventoryConnectionCard';
 import {
   InventoryHistoryDialog,
   InventoryMovementDialog,
@@ -1914,6 +1915,7 @@ const uniqueById = <Item extends { id: string }>(items: readonly Item[]): Item[]
 async function fetchCatalogPages(
   initial: URLSearchParams,
   signal: AbortSignal,
+  selection?: { connectionId: string; limit: number },
 ): Promise<CatalogItemView[]> {
   const items = new Map<string, CatalogItemView>();
   const seenCursors = new Set<string>();
@@ -1927,13 +1929,29 @@ async function fetchCatalogPages(
       hasMore: boolean;
     };
     const kind = initial.get('kind');
-    for (const item of body.items) if (item.kind === kind) items.set(item.id, item);
-    if (!body.hasMore || !body.nextCursor) break;
+    for (const item of body.items) {
+      if (item.kind === kind && (!selection || item.connectionId === selection.connectionId)) {
+        items.set(item.id, item);
+      }
+    }
+    if ((selection && items.size >= selection.limit) || !body.hasMore || !body.nextCursor) break;
     if (seenCursors.has(body.nextCursor)) throw new Error('CATALOG_CURSOR_REPEATED');
     seenCursors.add(body.nextCursor);
     query.set('cursor', body.nextCursor);
   }
-  return [...items.values()];
+  return [...items.values()].slice(0, selection?.limit);
+}
+
+async function searchInventoryProducts(search: string, connectionId: string, signal: AbortSignal) {
+  const products = new URLSearchParams({ limit: '100', kind: 'product', search });
+  const variations = new URLSearchParams(products);
+  variations.set('kind', 'variation');
+  const selection = { connectionId, limit: 100 };
+  const [matchingProducts, matchingVariations] = await Promise.all([
+    fetchCatalogPages(products, signal, selection),
+    fetchCatalogPages(variations, signal, selection),
+  ]);
+  return uniqueById([...matchingProducts, ...matchingVariations]);
 }
 
 function CatalogWorkspace({
@@ -1956,33 +1974,60 @@ function CatalogWorkspace({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const activeCatalogRequest = useRef<AbortController | null>(null);
-  const [inventoryConnectionId, setInventoryConnectionId] = useState<string | false | null>(null);
-  const stockControlsVisible = canMoveStock && typeof inventoryConnectionId === 'string';
+  const [inventoryConnection, setInventoryConnection] = useState<InventoryConnectionStatus | null>(
+    null,
+  );
+  const inventoryConnectionId = inventoryConnection?.ready
+    ? inventoryConnection.connectionId
+    : null;
+  const stockControlsVisible = canMoveStock && inventoryConnectionId !== null;
+  const [inventoryChecking, setInventoryChecking] = useState(true);
   const [inventoryCheck, checkInventory] = useState(0);
   const [stockSelection, setStockSelection] = useState<CatalogItemView[]>([]);
   const [inventoryHistoryOpen, setInventoryHistoryOpen] = useState(false);
   const [stockMovement, setStockMovement] = useState<{
     kind: InventoryKind;
     products: readonly CatalogItemView[];
+    pickProducts: boolean;
   } | null>(null);
   const [inventoryApplied, setInventoryApplied] = useState(false);
   const updateInventoryStatus = () => {
-    setInventoryConnectionId(null);
+    setInventoryChecking(true);
     checkInventory((value) => value + 1);
   };
   useEffect(() => {
     if (!canMoveStock) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void fetch('/api/v1/inventory/status', { credentials: 'same-origin', signal })
+    void fetch('/api/v1/inventory/status', {
+      credentials: 'same-origin',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+    })
       .then(async (response) => {
         const body = response.ok
-          ? ((await response.json()) as { ready: boolean; connectionId?: string })
+          ? ((await response.json()) as {
+              ready?: boolean;
+              connectionId?: string;
+              reason?: string;
+              detail?: string;
+            } | null)
           : null;
-        if (!signal.aborted) setInventoryConnectionId((body?.ready && body.connectionId) || false);
+        if (signal.aborted) return;
+        if (body?.ready === true && typeof body.connectionId === 'string') {
+          setInventoryConnection({ ready: true, connectionId: body.connectionId });
+        } else {
+          setInventoryConnection({
+            ready: false,
+            reason: typeof body?.reason === 'string' ? body.reason : 'remote_unavailable',
+            ...(typeof body?.detail === 'string' ? { detail: body.detail } : {}),
+          });
+        }
       })
       .catch(() => {
-        if (!signal.aborted) setInventoryConnectionId(false);
+        if (!signal.aborted) setInventoryConnection({ ready: false, reason: 'remote_unavailable' });
+      })
+      .finally(() => {
+        if (!signal.aborted) setInventoryChecking(false);
       });
     return () => controller.abort();
   }, [canMoveStock, inventoryCheck]);
@@ -1990,9 +2035,13 @@ function CatalogWorkspace({
     (item) => item.connectionId === inventoryConnectionId,
   );
   const selectedIds = new Set(selectedProducts.map((item) => item.id));
-  const openMovement = (kind: InventoryKind, products: readonly CatalogItemView[]) => {
+  const openMovement = (
+    kind: InventoryKind,
+    products: readonly CatalogItemView[],
+    pickProducts = false,
+  ) => {
     setInventoryApplied(false);
-    setStockMovement({ kind, products });
+    setStockMovement({ kind, products, pickProducts });
   };
   const load = async () => {
     activeCatalogRequest.current?.abort();
@@ -2040,37 +2089,18 @@ function CatalogWorkspace({
         <Typography variant="h4" component="h1" className="app-l1623c9">
           {tr(locale, 'inline.app.productsStockCatalog')}
         </Typography>
-        <Typography className="app-l1626c9">
-          {tr(
-            locale,
-            stockControlsVisible
-              ? 'inventory.catalogHint'
-              : 'inline.app.aReadOnlyWoocommerceSnapshotPricesAndStockCannotBeEditedHere',
-          )}
-        </Typography>
-        {canMoveStock && (
-          <Box className="catalog-inventory-actions">
-            <Button variant="outlined" onClick={() => setInventoryHistoryOpen(true)}>
-              {tr(locale, 'inventory.history')}
-            </Button>
-            {inventoryConnectionId === null && (
-              <Typography variant="caption" color="text.secondary">
-                {tr(locale, 'inventory.statusChecking')}
-              </Typography>
-            )}
-            {inventoryConnectionId === false && (
-              <>
-                <Typography variant="body2" color="text.secondary">
-                  {tr(locale, 'inventory.configuration')}
-                </Typography>
-                <Button size="small" onClick={updateInventoryStatus}>
-                  {tr(locale, 'inventory.refresh')}
-                </Button>
-              </>
-            )}
-          </Box>
-        )}
+        <Typography className="app-l1626c9">{tr(locale, 'inventory.catalogSnapshot')}</Typography>
       </Box>
+      {canMoveStock && (
+        <InventoryConnectionCard
+          locale={locale}
+          connection={inventoryConnection}
+          checking={inventoryChecking}
+          onCheck={updateInventoryStatus}
+          onMovement={(kind) => openMovement(kind, selectedProducts, true)}
+          onHistory={() => setInventoryHistoryOpen(true)}
+        />
+      )}
       {inventoryApplied && (
         <Alert severity="success">{tr(locale, 'inventory.appliedNotice')}</Alert>
       )}
@@ -2283,7 +2313,17 @@ function CatalogWorkspace({
       </Paper>
       {canMoveStock && stockMovement && (
         <InventoryMovementDialog
-          {...stockMovement}
+          kind={stockMovement.kind}
+          products={stockMovement.products}
+          productPicker={
+            stockMovement.pickProducts && inventoryConnectionId !== null
+              ? {
+                  connectionId: inventoryConnectionId,
+                  options: items.filter((item) => item.connectionId === inventoryConnectionId),
+                  search: searchInventoryProducts,
+                }
+              : undefined
+          }
           locale={locale}
           csrf={csrfToken}
           onClose={() => setStockMovement(null)}
@@ -2300,6 +2340,14 @@ function CatalogWorkspace({
           locale={locale}
           csrf={csrfToken}
           onClose={() => setInventoryHistoryOpen(false)}
+          onRecordReceipt={
+            stockControlsVisible
+              ? () => {
+                  setInventoryHistoryOpen(false);
+                  openMovement('receipt', selectedProducts, true);
+                }
+              : undefined
+          }
           onApplied={() => {
             setInventoryApplied(true);
             void load();
