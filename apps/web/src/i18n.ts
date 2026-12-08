@@ -46,3 +46,6 @@ export const getOutputDialogCopy = (locale: AppLocale): Catalog['outputDialog'] 
 
 export const getFinanceAccessCopy = (locale: AppLocale): Catalog['financeAccess'] =>
   catalogs[locale].financeAccess;
+
+export const getInventoryAccessCopy = (locale: AppLocale): Catalog['inventoryAccess'] =>
+  catalogs[locale].inventoryAccess;

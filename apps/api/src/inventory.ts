@@ -4,6 +4,7 @@ import { request as httpsRequest } from 'node:https';
 import { parseEnv } from 'node:util';
 import { assertPublicStoreUrl, canonicalizeStoreUrl } from '@woo-ops/connectors';
 import {
+  financePinSchema,
   inventoryMovementIdSchema,
   inventoryMovementKindSchema,
   inventoryMovementRequestSchema,
@@ -11,7 +12,12 @@ import {
   type InventoryMovement,
   type InventoryMovementResult,
 } from '@woo-ops/contracts';
-import type { AccountContext, InventoryRepository, SqliteStore } from '@woo-ops/persistence';
+import type {
+  AccountContext,
+  FinanceRepository,
+  InventoryRepository,
+  SqliteStore,
+} from '@woo-ops/persistence';
 import type { Express, Request, Response } from 'express';
 
 type User = { id: string; accountId: string; role: string };
@@ -24,6 +30,9 @@ type Bridge = { storeUrl: string; request: BridgeRequest };
 type BridgeConfigurationError =
   'missing_token' | 'invalid_token' | 'missing_store_url' | 'invalid_store_url';
 type BridgeConfiguration = Bridge | { reason: BridgeConfigurationError };
+
+const ACCESS_DURATION_MS = 15 * 60_000;
+const MAX_ACCESS_GRANTS = 256;
 
 const storeReadinessDetails = [
   'woocommerce_unavailable',
@@ -225,6 +234,9 @@ export function registerInventoryRoutes(
   app: Express,
   deps: {
     repo: InventoryRepository;
+    pinAttempts: Pick<FinanceRepository, 'unlock'>;
+    verifyPin: ((pin: string) => boolean) | undefined;
+    binding: (request: Request) => string | undefined;
     store: Pick<SqliteStore, 'listConnections'>;
     bridge: BridgeConfiguration;
     user: (request: Request, response: Response) => User | null;
@@ -232,10 +244,11 @@ export function registerInventoryRoutes(
     csrf: (request: Request) => boolean;
     error: (response: Response, status: number, code: string, message: string) => void;
   },
-): void {
+) {
   const prefix = '/api/v1/inventory';
   const bridge = 'request' in deps.bridge ? deps.bridge : undefined;
   const inFlight = new Map<string, Promise<InventoryMovement>>();
+  const grants = new Map<string, { accountId: string; expiresAt: number }>();
   const sendError = (response: Response, status: number, code: string) =>
     deps.error(response, status, code, 'Inventory request could not be completed');
   const activeConnections = (context: AccountContext) =>
@@ -254,21 +267,84 @@ export function registerInventoryRoutes(
       }
     });
 
-  const guard = (request: Request, response: Response) => {
+  const guard = (request: Request, response: Response, requireGrant = true) => {
     response.set('Cache-Control', 'no-store');
     const user = deps.user(request, response);
     if (!user) return null;
-    const context = deps.context(user, response);
+    const session = deps.binding(request);
+    if (user.role !== 'owner' || !session || (request.method === 'POST' && !deps.csrf(request))) {
+      sendError(response, 403, 'INVENTORY_PERMISSION_DENIED');
+      return null;
+    }
+    const context = { ...deps.context(user, response), actorId: user.id };
     try {
-      if (request.method === 'POST' && !deps.csrf(request))
-        throw new Error('INVENTORY_PERMISSION_DENIED');
       deps.repo.assertOwner(context);
-      return context;
     } catch {
       sendError(response, 403, 'INVENTORY_PERMISSION_DENIED');
       return null;
     }
+    const key = JSON.stringify([context.accountId, user.id, session]);
+    const now = Date.now();
+    const grant = grants.get(key);
+    if (grant && grant.expiresAt <= now) grants.delete(key);
+    const expiresAt = grants.get(key)?.expiresAt ?? null;
+    if (requireGrant && expiresAt === null) {
+      sendError(response, 403, 'INVENTORY_LOCKED');
+      return null;
+    }
+    return { context, key, now, expiresAt };
   };
+
+  app.get(`${prefix}/access`, (request, response) => {
+    const access = guard(request, response, false);
+    if (!access) return;
+    response.json({
+      unlocked: access.expiresAt !== null,
+      configured: deps.verifyPin !== undefined,
+      expiresAt: access.expiresAt,
+    });
+  });
+
+  app.post(`${prefix}/unlock`, (request, response) => {
+    const access = guard(request, response, false);
+    if (!access) return;
+    const verifyPin = deps.verifyPin;
+    if (!verifyPin) {
+      sendError(response, 503, 'INVENTORY_PIN_NOT_CONFIGURED');
+      return;
+    }
+    const body = financePinSchema.safeParse(request.body);
+    if (!body.success) {
+      sendError(response, 400, 'INVENTORY_PIN_INVALID');
+      return;
+    }
+    try {
+      deps.pinAttempts.unlock(access.context, () => verifyPin(body.data.pin), access.now);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'FINANCE_PIN_THROTTLED') sendError(response, 429, 'INVENTORY_PIN_THROTTLED');
+      else if (code === 'FINANCE_PIN_INVALID') sendError(response, 400, 'INVENTORY_PIN_INVALID');
+      else sendError(response, 503, 'INVENTORY_STORAGE_UNAVAILABLE');
+      return;
+    }
+    for (const [key, grant] of grants) {
+      if (grant.expiresAt <= access.now) grants.delete(key);
+    }
+    if (!grants.has(access.key) && grants.size >= MAX_ACCESS_GRANTS) {
+      const oldest = grants.keys().next().value;
+      if (oldest) grants.delete(oldest);
+    }
+    const expiresAt = access.now + ACCESS_DURATION_MS;
+    grants.set(access.key, { accountId: access.context.accountId, expiresAt });
+    response.json({ unlocked: true, expiresAt });
+  });
+
+  app.post(`${prefix}/lock`, (request, response) => {
+    const access = guard(request, response, false);
+    if (!access) return;
+    grants.delete(access.key);
+    response.status(204).end();
+  });
 
   const sendResult = (response: Response, movement: InventoryMovement) =>
     response
@@ -276,8 +352,9 @@ export function registerInventoryRoutes(
       .json({ movement });
 
   app.get(`${prefix}/status`, async (request, response) => {
-    const context = guard(request, response);
-    if (!context) return;
+    const access = guard(request, response);
+    if (!access) return;
+    const { context } = access;
     if ('reason' in deps.bridge) {
       response.json({ ready: false, reason: deps.bridge.reason });
       return;
@@ -299,8 +376,9 @@ export function registerInventoryRoutes(
   });
 
   app.get(`${prefix}/movements`, (request, response) => {
-    const context = guard(request, response);
-    if (!context) return;
+    const access = guard(request, response);
+    if (!access) return;
+    const { context } = access;
     const cursor = inventoryMovementIdSchema.optional().safeParse(request.query.cursor);
     if (!cursor.success) {
       sendError(response, 400, 'INVENTORY_INVALID_CURSOR');
@@ -321,8 +399,9 @@ export function registerInventoryRoutes(
   });
 
   app.get(`${prefix}/movements/:movementId`, (request, response) => {
-    const context = guard(request, response);
-    if (!context) return;
+    const access = guard(request, response);
+    if (!access) return;
+    const { context } = access;
     const parsed = inventoryMovementIdSchema.safeParse(request.params.movementId);
     const movement = parsed.success && deps.repo.get(context, parsed.data)?.movement;
     if (!movement) {
@@ -333,8 +412,9 @@ export function registerInventoryRoutes(
   });
 
   app.post(`${prefix}/movements`, async (request, response) => {
-    const context = guard(request, response);
-    if (!context) return;
+    const access = guard(request, response);
+    if (!access) return;
+    const { context } = access;
     const parsed = inventoryMovementRequestSchema.safeParse(request.body);
     if (!parsed.success) {
       sendError(response, 400, 'INVENTORY_INVALID_MOVEMENT');
@@ -392,4 +472,11 @@ export function registerInventoryRoutes(
       sendResult(response, { ...movement, error: 'INVENTORY_STORAGE_UNAVAILABLE' });
     }
   });
+  return {
+    lockAccount(accountId: string) {
+      for (const [key, grant] of grants) {
+        if (grant.accountId === accountId) grants.delete(key);
+      }
+    },
+  };
 }

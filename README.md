@@ -83,6 +83,11 @@ their own local accounts.
    quantities before applying. The movement history opens on receipts and also shows withdrawals
    and all movements.
 
+Stock management uses the same six-digit PIN as Finance. Set `WOO_OPS_FINANCE_PIN` in the OPS
+runtime environment to change the PIN for both. The stock grant is scoped to the signed-in owner's
+session, expires after 15 minutes and can be locked from the card. Stock plans open a WhatsApp
+subscription request.
+
 Use **Check connection** in the **Stock management** card to see whether OPS loaded both runtime
 variables, matched an active WooCommerce store, and reached the plugin. Plugin 1.0.1 adds specific
 WooCommerce readiness messages, including disabled stock management and missing transactional tables.

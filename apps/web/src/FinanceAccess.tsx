@@ -17,18 +17,82 @@ import CheckCircleOutline from '@mui/icons-material/CheckCircleOutline';
 import WhatsApp from '@mui/icons-material/WhatsApp';
 import { getFinanceAccessCopy, translate, type AppLocale } from './i18n';
 
-const PIN_LENGTH = 6;
+export const PIN_LENGTH = 6;
 const checkoutNumber = '201043355777';
-const plans = [
-  { id: 'monthly', dollars: 30 },
-  { id: 'annual', dollars: 300 },
-  { id: 'lifetime', dollars: 1200 },
-] as const;
+const planPeriods = ['monthly', 'annual', 'lifetime'] as const;
+type PlanPeriod = (typeof planPeriods)[number];
+const financePrices: Record<PlanPeriod, number> = { monthly: 30, annual: 300, lifetime: 1200 };
 const priceFormat = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
   maximumFractionDigits: 0,
 });
+
+export function SixDigitPin({
+  id,
+  label,
+  pin,
+  invalid,
+  disabled,
+  describedBy,
+  onPinChange,
+}: {
+  id: string;
+  label: string;
+  pin: string;
+  invalid: boolean;
+  disabled: boolean;
+  describedBy: string;
+  onPinChange: (pin: string) => void;
+}) {
+  const [cursor, setCursor] = useState(0);
+  const activeCell = Math.min(cursor, pin.length, PIN_LENGTH - 1);
+  return (
+    <Box className="finance-pin">
+      <Typography component="label" htmlFor={id} variant="subtitle2">
+        {label}
+      </Typography>
+      <Box className="finance-pin__control" data-invalid={invalid} dir="ltr">
+        <Box className="finance-pin__cells" aria-hidden="true">
+          {Array.from({ length: PIN_LENGTH }, (_, index) => (
+            <span
+              key={index}
+              className="finance-pin__cell"
+              data-active={index === activeCell}
+              data-filled={index < pin.length}
+            >
+              {index < pin.length && <span className="finance-pin__dot" />}
+            </span>
+          ))}
+        </Box>
+        <input
+          id={id}
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          spellCheck={false}
+          value={pin}
+          required
+          pattern="[0-9]{6}"
+          disabled={disabled}
+          aria-invalid={invalid}
+          aria-describedby={describedBy}
+          onSelect={(event) => setCursor(event.currentTarget.selectionStart ?? pin.length)}
+          onChange={(event) => {
+            const next = event.target.value
+              .replace(/[\u0660-\u0669\u06f0-\u06f9]/gu, (digit) =>
+                String(digit.charCodeAt(0) & 15),
+              )
+              .replace(/\D/gu, '')
+              .slice(0, PIN_LENGTH);
+            setCursor(event.target.selectionStart ?? next.length);
+            onPinChange(next);
+          }}
+        />
+      </Box>
+    </Box>
+  );
+}
 
 export function FinancePin({
   locale,
@@ -56,8 +120,6 @@ export function FinancePin({
   const copy = getFinanceAccessCopy(locale);
   const finance = (key: 'title' | 'pin' | 'lockedHint' | 'configuration' | 'unlock') =>
     translate(locale, `finance.${key}`);
-  const [cursor, setCursor] = useState(0);
-  const activeCell = Math.min(cursor, pin.length, PIN_LENGTH - 1);
   return (
     <Paper component="form" variant="outlined" className="finance-access" onSubmit={onUnlock}>
       <Box className="finance-access__lock-icon" aria-hidden="true">
@@ -69,49 +131,15 @@ export function FinancePin({
       <Typography color="text.secondary" id="finance-pin-hint">
         {finance('lockedHint')}
       </Typography>
-      <Box className="finance-pin">
-        <Typography component="label" htmlFor="finance-pin" variant="subtitle2">
-          {finance('pin')}
-        </Typography>
-        <Box className="finance-pin__control" data-invalid={invalid} dir="ltr">
-          <Box className="finance-pin__cells" aria-hidden="true">
-            {Array.from({ length: PIN_LENGTH }, (_, index) => (
-              <span
-                key={index}
-                className="finance-pin__cell"
-                data-active={index === activeCell}
-                data-filled={index < pin.length}
-              >
-                {index < pin.length && <span className="finance-pin__dot" />}
-              </span>
-            ))}
-          </Box>
-          <input
-            id="finance-pin"
-            type="password"
-            inputMode="numeric"
-            autoComplete="off"
-            spellCheck={false}
-            value={pin}
-            required
-            pattern="[0-9]{6}"
-            disabled={checking || busy || !configured}
-            aria-invalid={invalid}
-            aria-describedby={error ? 'finance-pin-hint finance-pin-error' : 'finance-pin-hint'}
-            onSelect={(event) => setCursor(event.currentTarget.selectionStart ?? pin.length)}
-            onChange={(event) => {
-              const next = event.target.value
-                .replace(/[\u0660-\u0669\u06f0-\u06f9]/gu, (digit) =>
-                  String(digit.charCodeAt(0) & 15),
-                )
-                .replace(/\D/gu, '')
-                .slice(0, PIN_LENGTH);
-              setCursor(event.target.selectionStart ?? next.length);
-              onPinChange(next);
-            }}
-          />
-        </Box>
-      </Box>
+      <SixDigitPin
+        id="finance-pin"
+        label={finance('pin')}
+        pin={pin}
+        invalid={invalid}
+        disabled={checking || busy || !configured}
+        describedBy={error ? 'finance-pin-hint finance-pin-error' : 'finance-pin-hint'}
+        onPinChange={onPinChange}
+      />
       {error && (
         <Alert id="finance-pin-error" severity="error">
           {error}
@@ -148,36 +176,82 @@ export function FinancePlansDialog({
 }) {
   const copy = getFinanceAccessCopy(locale);
   return (
+    <SubscriptionPlansDialog
+      locale={locale}
+      open={open}
+      onClose={onClose}
+      id="finance"
+      prices={financePrices}
+      copy={copy}
+      closeLabel={translate(locale, 'finance.close')}
+      checkoutMessage={(plan, price) =>
+        translate(locale, 'financeAccess.checkoutMessage', { plan, price })
+      }
+      checkoutLabel={(plan) => translate(locale, 'financeAccess.checkoutLabel', { plan })}
+    />
+  );
+}
+
+type PlansCopy = {
+  plansTitle: string;
+  plansHint: string;
+  plans: Record<PlanPeriod, { title: string; term: string }>;
+  includedTitle: string;
+  features: Record<string, string>;
+  checkout: string;
+};
+
+export function SubscriptionPlansDialog({
+  locale,
+  open,
+  onClose,
+  id,
+  prices,
+  copy,
+  checkoutMessage,
+  checkoutLabel,
+  closeLabel,
+}: {
+  locale: AppLocale;
+  open: boolean;
+  onClose: () => void;
+  id: string;
+  prices: Record<PlanPeriod, number>;
+  copy: PlansCopy;
+  checkoutMessage: (plan: string, price: string) => string;
+  checkoutLabel: (plan: string) => string;
+  closeLabel: string;
+}) {
+  const titleId = id + '-plans-title';
+  const descriptionId = id + '-plans-description';
+  return (
     <Dialog
       open={open}
       onClose={onClose}
       fullWidth
-      aria-labelledby="finance-plans-title"
-      aria-describedby="finance-plans-description"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
       slotProps={{
         paper: { dir: locale === 'ar' ? 'rtl' : 'ltr', className: 'finance-plans' },
         backdrop: { className: 'finance-plans__backdrop' },
       }}
     >
-      <DialogTitle id="finance-plans-title">{copy.plansTitle}</DialogTitle>
+      <DialogTitle id={titleId}>{copy.plansTitle}</DialogTitle>
       <DialogContent className="finance-plans__content">
-        <Typography color="text.secondary" id="finance-plans-description">
+        <Typography color="text.secondary" id={descriptionId}>
           {copy.plansHint}
         </Typography>
         <Box className="finance-plans__grid">
-          {plans.map(({ id, dollars }) => {
-            const offer = copy.plans[id];
-            const price = priceFormat.format(dollars);
-            const message = translate(locale, 'financeAccess.checkoutMessage', {
-              plan: offer.title,
-              price,
-            });
+          {planPeriods.map((period) => {
+            const offer = copy.plans[period];
+            const price = priceFormat.format(prices[period]);
+            const message = checkoutMessage(offer.title, price);
             return (
               <Paper
                 component="article"
                 className="finance-plans__plan"
                 variant="outlined"
-                key={id}
+                key={period}
               >
                 <Typography variant="subtitle1" component="h3">
                   {offer.title}
@@ -194,9 +268,7 @@ export function FinancePlansDialog({
                   href={'https://wa.me/' + checkoutNumber + '?text=' + encodeURIComponent(message)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={translate(locale, 'financeAccess.checkoutLabel', {
-                    plan: offer.title,
-                  })}
+                  aria-label={checkoutLabel(offer.title)}
                 >
                   {copy.checkout}
                 </Button>
@@ -219,7 +291,7 @@ export function FinancePlansDialog({
         </Box>
       </DialogContent>
       <DialogActions className="finance-plans__actions">
-        <Button onClick={onClose}>{translate(locale, 'finance.close')}</Button>
+        <Button onClick={onClose}>{closeLabel}</Button>
       </DialogActions>
     </Dialog>
   );

@@ -19,6 +19,7 @@ import {
 } from '@mui/material';
 import CloseOutlined from '@mui/icons-material/CloseOutlined';
 import { translate, type AppLocale } from './i18n';
+import { inventoryApiError, isInventoryAccessDenied } from './inventoryAccessSession';
 
 export type InventoryProduct = {
   id: string;
@@ -53,6 +54,7 @@ type LocaleProps = {
   csrf: () => string;
   onClose: () => void;
   onApplied: () => void;
+  onLocked: () => void;
 };
 type CopyKey = keyof (typeof import('./locales/en.json'))['inventory'];
 const movementUrl = '/api/v1/inventory/movements';
@@ -193,6 +195,7 @@ export function InventoryMovementDialog({
   csrf,
   onClose,
   onApplied,
+  onLocked,
   kind,
   productPicker,
 }: LocaleProps & {
@@ -245,6 +248,10 @@ export function InventoryMovementDialog({
       setPending(movement.status === 'pending');
       if (movement.status === 'rejected') setError(errorCopy(movement.error));
     } catch (failure) {
+      if (isInventoryAccessDenied(failure)) {
+        onLocked();
+        return;
+      }
       const code = failure instanceof Error ? failure.message : 'INVENTORY_UNCONFIRMED';
       if (code === 'INVENTORY_UNCONFIRMED' || failure instanceof TypeError) setPending(true);
       else {
@@ -443,6 +450,7 @@ export function InventoryHistoryDialog({
   csrf,
   onClose,
   onApplied,
+  onLocked,
   onRecordReceipt,
 }: LocaleProps & { onRecordReceipt?: (() => void) | undefined }) {
   const t = (key: CopyKey) => translate(locale, `inventory.${key}`);
@@ -467,7 +475,7 @@ export function InventoryHistoryDialog({
     const timeout = AbortSignal.timeout(5_000);
     void fetch(url, { credentials: 'same-origin', signal: AbortSignal.any([signal, timeout]) })
       .then(async (response) => {
-        if (!response.ok) throw new Error('INVENTORY_HISTORY_FAILED');
+        if (!response.ok) throw await inventoryApiError(response);
         const data = (await response.json()) as {
           items: InventoryMovement[];
           nextCursor: string | null;
@@ -478,14 +486,16 @@ export function InventoryHistoryDialog({
           setNextCursor(data.nextCursor);
         }
       })
-      .catch(() => {
-        if (!signal.aborted) setLoadError(timeout.aborted ? 'historyTimeout' : 'loadFailed');
+      .catch((error: unknown) => {
+        if (signal.aborted) return;
+        if (isInventoryAccessDenied(error)) onLocked();
+        else setLoadError(timeout.aborted ? 'historyTimeout' : 'loadFailed');
       })
       .finally(() => {
         if (!signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [pageRequest]);
+  }, [pageRequest, onLocked]);
   const changePage = (cursor: string | null) => {
     setLoading(true);
     setLoadError(null);
@@ -517,8 +527,9 @@ export function InventoryHistoryDialog({
         current.map((item) => (item.movementId === updated.movementId ? updated : item)),
       );
       if (updated.status === 'applied') onApplied();
-    } catch {
-      setRetryError('pendingNotice');
+    } catch (error) {
+      if (isInventoryAccessDenied(error)) onLocked();
+      else setRetryError('pendingNotice');
     } finally {
       setChecking(null);
     }

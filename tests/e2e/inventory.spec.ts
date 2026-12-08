@@ -8,6 +8,11 @@ test.beforeEach(async ({ page }) => {
       },
     }),
   );
+  await page.route('**/api/v1/inventory/access', (route) =>
+    route.fulfill({
+      json: { unlocked: true, configured: true, expiresAt: Date.now() + 15 * 60_000 },
+    }),
+  );
 });
 
 test('owner records stock from the card and scrolls the catalog in Arabic on mobile', async ({
@@ -282,4 +287,113 @@ test('stock history times out and retries the current filter', async ({ page }) 
   } finally {
     releaseStalledRequests();
   }
+});
+
+test('stock PIN protects movements and stock plans keep their own checkout prices', async ({
+  page,
+}) => {
+  let expiresAt: number | null = null;
+  let lockRequests = 0;
+  const attemptedPins: string[] = [];
+  const protectedRequests: string[] = [];
+  await page.route('**/api/v1/catalog?**', (route) =>
+    route.fulfill({ json: { items: [], hasMore: false, nextCursor: null } }),
+  );
+  await page.route('**/api/v1/inventory/access', (route) =>
+    route.fulfill({ json: { unlocked: expiresAt !== null, configured: true, expiresAt } }),
+  );
+  await page.route('**/api/v1/inventory/unlock', (route) => {
+    const { pin } = route.request().postDataJSON() as { pin: string };
+    attemptedPins.push(pin);
+    if (pin !== '573921') {
+      return route.fulfill({ status: 400, json: { error: { code: 'INVENTORY_PIN_INVALID' } } });
+    }
+    expiresAt = Date.now() + 15 * 60_000;
+    return route.fulfill({ json: { unlocked: true, expiresAt } });
+  });
+  await page.route('**/api/v1/inventory/lock', (route) => {
+    lockRequests++;
+    expiresAt = null;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route(/\/api\/v1\/inventory\/(?:status|movements)(?:[/?]|$)/u, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    protectedRequests.push(path);
+    if (expiresAt === null) {
+      return route.fulfill({ status: 403, json: { error: { code: 'INVENTORY_LOCKED' } } });
+    }
+    if (path.endsWith('/status')) {
+      return route.fulfill({ json: { ready: true, connectionId: 'store-bridge-1' } });
+    }
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+
+  await page.goto('/catalog');
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const card = page.getByRole('region', { name: 'Stock management' });
+  const openPin = card.getByRole('button', { name: 'Unlock stock management', exact: true });
+  const receipt = card.getByRole('button', { name: 'Record receipt' });
+  await expect(openPin).toBeEnabled();
+  await expect(receipt).toHaveCount(0);
+
+  await card.getByRole('button', { name: 'View stock plans' }).click();
+  const plans = page.getByRole('dialog', { name: 'Stock management plans' });
+  await expect(plans).toBeVisible();
+  for (const [plan, price] of [
+    ['Monthly', '$8'],
+    ['Annual', '$50'],
+    ['Lifetime', '$125'],
+  ] as const) {
+    const offer = plans.getByRole('article').filter({
+      has: page.getByRole('heading', { name: plan, exact: true }),
+    });
+    await expect(offer.getByText(price, { exact: true })).toBeVisible();
+    const checkout = offer.getByRole('link', {
+      name: 'Continue with the ' + plan + ' plan on WhatsApp',
+    });
+    const destination = new URL((await checkout.getAttribute('href'))!);
+    expect(destination.origin + destination.pathname).toBe('https://wa.me/201043355777');
+    expect(destination.searchParams.get('text')).toContain(plan);
+    expect(destination.searchParams.get('text')).toContain(price);
+    expect(destination.searchParams.get('text')).toMatch(/stock|inventory/iu);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await plans.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(plans).toBeHidden();
+
+  await openPin.click();
+  const pinDialog = page.getByRole('dialog', { name: 'Unlock stock management' });
+  const pin = pinDialog.getByLabel('Stock PIN');
+  const submit = pinDialog.getByRole('button', { name: /^Unlock(?: stock management)?$/u });
+  const slots = pinDialog.locator('.finance-pin__cell');
+  await expect(slots).toHaveCount(6);
+  await pin.pressSequentially('123');
+  const dots = pinDialog.locator('.finance-pin__dot');
+  await expect(dots).toHaveCount(3);
+  await expect(dots.first()).toHaveCSS('animation-name', 'finance-pin-fill');
+  await expect(submit).toBeDisabled();
+  await pin.fill('000000');
+  await submit.click();
+  await expect(pinDialog.getByText('The PIN is incorrect.')).toBeVisible();
+  await expect(pin).toHaveAttribute('aria-invalid', 'true');
+  expect(protectedRequests).toEqual([]);
+
+  await pin.fill('٥٧٣ ٩٢١');
+  await expect(pin).toHaveValue('573921');
+  await submit.click();
+  await expect(pinDialog).toBeHidden();
+  await expect(receipt).toBeEnabled();
+  expect(attemptedPins).toEqual(['000000', '573921']);
+  expect(protectedRequests).toContain('/api/v1/inventory/status');
+
+  await card.getByRole('button', { name: 'Stock movement history' }).click();
+  const history = page.getByRole('dialog', { name: 'Stock movement history' });
+  await expect(history.getByText('No receipts recorded yet.')).toBeVisible();
+  await history.getByRole('button', { name: 'Close', exact: true }).click();
+  await card.getByRole('button', { name: 'Lock stock management' }).click();
+  await expect(openPin).toBeEnabled();
+  await expect(receipt).toHaveCount(0);
+  expect(lockRequests).toBe(1);
+  expect(protectedRequests).toContain('/api/v1/inventory/movements');
 });
