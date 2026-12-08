@@ -14,6 +14,8 @@ WooCommerce stock management must be enabled. A movement can adjust a simple pro
 
 The namespace is `woo-ops-inventory/v1`. Send the store token in the `Authorization: Bearer <token>` header.
 
+Authenticated health checks that fail a WordPress/WooCommerce compatibility check return `INVENTORY_NOT_READY` with a `data.reason` indicating missing WooCommerce inventory functions, disabled global stock management, unsupported storage, or missing transactional tables.
+
 | Method and route | Result |
 | --- | --- |
 | `GET /health` | Reports whether the connector can handle native stock writes and returns the plugin version. |

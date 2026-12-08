@@ -1,0 +1,66 @@
+.inventory-connection-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  padding: clamp(12px, 2vw, 20px);
+}
+
+.inventory-connection-card__overview,
+.inventory-connection-card__heading,
+.inventory-connection-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.inventory-connection-card__overview {
+  flex: 1 1 340px;
+  min-inline-size: 0;
+  align-items: flex-start;
+}
+
+.inventory-connection-card__icon {
+  display: grid;
+  inline-size: 42px;
+  block-size: 42px;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--primary);
+  background: var(--surface-raised);
+}
+
+.inventory-connection-card__heading,
+.inventory-connection-card__actions {
+  flex-wrap: wrap;
+}
+
+.inventory-connection-card__description {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.inventory-connection-card__description > p {
+  margin-block-start: 4px;
+}
+
+.inventory-connection-card__actions .MuiButton-root {
+  min-block-size: 42px;
+}
+
+@media (max-width: 600px) {
+  .inventory-connection-card__actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    inline-size: 100%;
+    gap: 8px;
+  }
+
+  .inventory-connection-card__actions .MuiButton-root {
+    min-inline-size: 0;
+    padding-inline: 4px;
+  }
+}

@@ -76,6 +76,7 @@ test('owner records and replays scoped native inventory movements over the API',
 
   const requests = [];
   let bridgeCalls = 0;
+  let health = { status: 200, body: { ready: true } };
   let remoteStock = 20;
   const results = new Map();
   registerInventoryRoutes(app, {
@@ -85,7 +86,7 @@ test('owner records and replays scoped native inventory movements over the API',
       storeUrl,
       async request(route, movement) {
         bridgeCalls++;
-        if (route === '/health') return { status: 200, body: { ready: true } };
+        if (route === '/health') return health;
         requests.push(movement.movementId);
         const replay = results.get(movement.movementId);
         if (replay) return replay;
@@ -163,7 +164,7 @@ test('owner records and replays scoped native inventory movements over the API',
   assert.equal((await call('/status', { actor: admin })).status, 403);
   assert.deepEqual(await call('/status', { actor: otherOwner }), {
     status: 200,
-    body: { ready: false },
+    body: { ready: false, reason: 'store_url_mismatch' },
   });
   assert.equal(bridgeCalls, 0);
   assert.deepEqual(await call('/status'), {
@@ -243,6 +244,37 @@ test('owner records and replays scoped native inventory movements over the API',
     nextCursor: null,
   });
   assert.equal((await call('/movements')).body.items.length, 3);
+  assert.deepEqual(
+    (await call('/movements?kind=receipt')).body.items.map((item) => item.movementId),
+    [movementId],
+  );
+  assert.deepEqual(
+    (await call('/movements?kind=withdrawal')).body.items.map((item) => item.kind),
+    ['withdrawal', 'withdrawal'],
+  );
+  assert.equal((await call('/movements?kind=invalid')).status, 400);
+  assert.deepEqual((await call('/movements?kind=receipt', { actor: otherOwner })).body.items, []);
+  const receiptCursor = '/movements?kind=receipt&cursor=' + movementId;
+  assert.deepEqual((await call(receiptCursor)).body.items, []);
+  assert.equal((await call(receiptCursor, { actor: otherOwner })).status, 400);
+
+  health = { status: 401, body: { code: 'INVENTORY_UNAUTHORIZED', message: 'remote text' } };
+  assert.deepEqual((await call('/status')).body, { ready: false, reason: 'unauthorized' });
+  health = {
+    status: 503,
+    body: { code: 'INVENTORY_NOT_READY', data: { reason: 'stock_management_disabled' } },
+  };
+  assert.deepEqual((await call('/status')).body, {
+    ready: false,
+    reason: 'store_not_ready',
+    detail: 'stock_management_disabled',
+  });
+  health = { status: 503, body: { code: 'INVENTORY_NOT_READY', data: { reason: 'remote text' } } };
+  assert.deepEqual((await call('/status')).body, { ready: false, reason: 'store_not_ready' });
+  health = { status: 404, body: { code: 'rest_no_route' } };
+  assert.deepEqual((await call('/status')).body, { ready: false, reason: 'plugin_missing' });
+  health = { status: 403, body: null };
+  assert.deepEqual((await call('/status')).body, { ready: false, reason: 'request_blocked' });
   assert.equal(
     store.db
       .prepare(`SELECT COUNT(*) AS count FROM audit_events WHERE action LIKE 'inventory.%'`)

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   InventoryMovement,
+  InventoryMovementKind,
   InventoryMovementLine,
   InventoryMovementRequest,
   InventoryMovementResult,
@@ -106,25 +107,27 @@ export class InventoryRepository {
     return row && { connectionId: row.connection_id, movement: toMovement(row) };
   }
 
-  list(context: AccountContext, beforeMovementId?: string) {
+  list(context: AccountContext, beforeMovementId?: string, kind?: InventoryMovementKind) {
     this.assertOwner(context);
     const anchor = beforeMovementId ? this.find(context.accountId, beforeMovementId) : undefined;
-    if (beforeMovementId && !anchor) throw new Error('INVENTORY_MOVEMENT_NOT_FOUND');
-    const rows = (
-      anchor
-        ? this.db
-            .prepare(
-              `SELECT * FROM inventory_movements WHERE account_id = ?
-          AND (created_at, movement_id) < (?, ?) ORDER BY created_at DESC, movement_id DESC LIMIT 51`,
-            )
-            .all(context.accountId, anchor.created_at, anchor.movement_id)
-        : this.db
-            .prepare(
-              `SELECT * FROM inventory_movements WHERE account_id = ?
+    if (beforeMovementId && (!anchor || (kind && anchor.kind !== kind)))
+      throw new Error('INVENTORY_MOVEMENT_NOT_FOUND');
+    const filters = ['account_id = ?'];
+    const values = [context.accountId];
+    if (kind) {
+      filters.push('kind = ?');
+      values.push(kind);
+    }
+    if (anchor) {
+      filters.push('(created_at, movement_id) < (?, ?)');
+      values.push(anchor.created_at, anchor.movement_id);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM inventory_movements WHERE ${filters.join(' AND ')}
           ORDER BY created_at DESC, movement_id DESC LIMIT 51`,
-            )
-            .all(context.accountId)
-    ) as MovementRow[];
+      )
+      .all(...values) as MovementRow[];
     const items = rows.slice(0, 50).map(toMovement);
     return {
       items,

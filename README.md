@@ -80,7 +80,13 @@ their own local accounts.
    `WOO_OPS_INVENTORY_STORE_URL` on OPS to the exact connected WordPress URL and restart OPS.
 3. Sign in as the OPS account owner. In **Products & stock**, check the plugin connection, then
    start a receipt or withdrawal from a product row or select multiple products. Review the
-   quantities before applying. The movement history shows what WooCommerce confirmed.
+   quantities before applying. The movement history opens on receipts and also shows withdrawals
+   and all movements.
+
+Use **Check connection** in the **Stock management** card to see whether OPS loaded both runtime
+variables, matched an active WooCommerce store, and reached the plugin. Plugin 1.0.1 adds specific
+WooCommerce readiness messages, including disabled stock management and missing transactional tables.
+The history reads confirmed and pending OPS records directly from the local database.
 
 WooCommerce must manage inventory for the products. For variations using their parent's stock,
 the plugin applies the total change to that shared quantity. Withdrawals use available stock after
