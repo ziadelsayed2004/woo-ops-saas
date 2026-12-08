@@ -62,6 +62,11 @@ import {
 import { manualStatusLabel } from './manualOrderStatus';
 import { InventoryConnectionCard, type InventoryConnectionStatus } from './InventoryConnectionCard';
 import {
+  inventoryApiError,
+  isInventoryAccessDenied,
+  useInventoryAccess,
+} from './inventoryAccessSession';
+import {
   InventoryHistoryDialog,
   InventoryMovementDialog,
   type InventoryKind,
@@ -86,6 +91,14 @@ import {
 
 const AdminWorkspace = lazy(() =>
   import('./AdminWorkspaces').then(({ AdminWorkspace }) => ({ default: AdminWorkspace })),
+);
+const InventoryPinDialog = lazy(() =>
+  import('./InventoryAccess').then(({ InventoryPinDialog }) => ({ default: InventoryPinDialog })),
+);
+const InventoryPlansDialog = lazy(() =>
+  import('./InventoryAccess').then(({ InventoryPlansDialog }) => ({
+    default: InventoryPlansDialog,
+  })),
 );
 const OrderOutputDialog = lazy(() =>
   import('./OrderOutputDialog').then(({ OrderOutputDialog }) => ({ default: OrderOutputDialog })),
@@ -1974,6 +1987,24 @@ function CatalogWorkspace({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const activeCatalogRequest = useRef<AbortController | null>(null);
+  const stockAccess = useInventoryAccess(canMoveStock, csrfToken);
+  const inventoryUnlocked = canMoveStock && stockAccess.access.status === 'unlocked';
+  const [inventoryAccessDialog, setInventoryAccessDialog] = useState<'pin' | 'plans' | null>(null);
+  const [pinError, setPinError] = useState<'invalidPin' | 'rateLimited' | 'unavailable' | null>(
+    null,
+  );
+  const [lockFailed, setLockFailed] = useState(false);
+  const expireInventoryAccess = stockAccess.expire;
+  const unlockInventory = async (pin: string) => {
+    setPinError(null);
+    const failure = await stockAccess.unlock(pin);
+    setPinError(failure);
+    if (!failure) setInventoryAccessDialog(null);
+  };
+  const lockInventory = async () => {
+    setLockFailed(false);
+    setLockFailed(!(await stockAccess.lock()));
+  };
   const [inventoryConnection, setInventoryConnection] = useState<InventoryConnectionStatus | null>(
     null,
   );
@@ -1993,7 +2024,14 @@ function CatalogWorkspace({
     checkInventory((value) => value + 1);
   };
   useEffect(() => {
-    if (!canMoveStock) return;
+    if (!inventoryUnlocked) {
+      setInventoryConnection(null);
+      setInventoryChecking(true);
+      setStockMovement(null);
+      setInventoryHistoryOpen(false);
+      setInventoryApplied(false);
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     void fetch('/api/v1/inventory/status', {
@@ -2001,14 +2039,13 @@ function CatalogWorkspace({
       signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
     })
       .then(async (response) => {
-        const body = response.ok
-          ? ((await response.json()) as {
-              ready?: boolean;
-              connectionId?: string;
-              reason?: string;
-              detail?: string;
-            } | null)
-          : null;
+        if (!response.ok) throw await inventoryApiError(response);
+        const body = (await response.json()) as {
+          ready?: boolean;
+          connectionId?: string;
+          reason?: string;
+          detail?: string;
+        } | null;
         if (signal.aborted) return;
         if (body?.ready === true && typeof body.connectionId === 'string') {
           setInventoryConnection({ ready: true, connectionId: body.connectionId });
@@ -2020,16 +2057,18 @@ function CatalogWorkspace({
           });
         }
       })
-      .catch(() => {
-        if (!signal.aborted) setInventoryConnection({ ready: false, reason: 'remote_unavailable' });
+      .catch((error: unknown) => {
+        if (signal.aborted) return;
+        if (isInventoryAccessDenied(error)) expireInventoryAccess();
+        else setInventoryConnection({ ready: false, reason: 'remote_unavailable' });
       })
       .finally(() => {
         if (!signal.aborted) setInventoryChecking(false);
       });
     return () => controller.abort();
-  }, [canMoveStock, inventoryCheck]);
+  }, [inventoryUnlocked, inventoryCheck, expireInventoryAccess]);
   const openMovement = (kind: InventoryKind) => {
-    if (!inventoryConnectionId) return;
+    if (!inventoryUnlocked || !inventoryConnectionId) return;
     setInventoryApplied(false);
     setStockMovement({ kind, connectionId: inventoryConnectionId });
   };
@@ -2081,14 +2120,26 @@ function CatalogWorkspace({
       {canMoveStock && (
         <InventoryConnectionCard
           locale={locale}
+          access={stockAccess.access}
+          accessBusy={stockAccess.busy}
           connection={inventoryConnection}
           checking={inventoryChecking}
           onCheck={updateInventoryStatus}
           onMovement={openMovement}
           onHistory={() => setInventoryHistoryOpen(true)}
+          onUnlock={() => {
+            setPinError(null);
+            setInventoryAccessDialog('pin');
+          }}
+          onLock={() => void lockInventory()}
+          onPlans={() => setInventoryAccessDialog('plans')}
+          onCheckAccess={stockAccess.check}
         />
       )}
-      {inventoryApplied && (
+      {inventoryUnlocked && lockFailed && (
+        <Alert severity="error">{tr(locale, 'inventoryAccess.unavailable')}</Alert>
+      )}
+      {inventoryUnlocked && inventoryApplied && (
         <Alert severity="success">{tr(locale, 'inventory.appliedNotice')}</Alert>
       )}
       <Paper
@@ -2256,7 +2307,30 @@ function CatalogWorkspace({
           </Stack>
         )}
       </Paper>
-      {canMoveStock && stockMovement && (
+      {canMoveStock && inventoryAccessDialog !== null && (
+        <Suspense fallback={null}>
+          {inventoryAccessDialog === 'pin' && stockAccess.access.status === 'locked' && (
+            <InventoryPinDialog
+              open
+              locale={locale}
+              busy={stockAccess.busy}
+              configured={stockAccess.access.configured}
+              error={pinError ? tr(locale, `inventoryAccess.${pinError}`) : undefined}
+              invalid={pinError === 'invalidPin'}
+              onUnlock={(pin) => void unlockInventory(pin)}
+              onClose={() => setInventoryAccessDialog(null)}
+            />
+          )}
+          {inventoryAccessDialog === 'plans' && (
+            <InventoryPlansDialog
+              open
+              locale={locale}
+              onClose={() => setInventoryAccessDialog(null)}
+            />
+          )}
+        </Suspense>
+      )}
+      {inventoryUnlocked && stockMovement && (
         <InventoryMovementDialog
           kind={stockMovement.kind}
           productPicker={{
@@ -2266,6 +2340,7 @@ function CatalogWorkspace({
           }}
           locale={locale}
           csrf={csrfToken}
+          onLocked={expireInventoryAccess}
           onClose={() => setStockMovement(null)}
           onApplied={() => {
             setStockMovement(null);
@@ -2274,10 +2349,11 @@ function CatalogWorkspace({
           }}
         />
       )}
-      {canMoveStock && inventoryHistoryOpen && (
+      {inventoryUnlocked && inventoryHistoryOpen && (
         <InventoryHistoryDialog
           locale={locale}
           csrf={csrfToken}
+          onLocked={expireInventoryAccess}
           onClose={() => setInventoryHistoryOpen(false)}
           onRecordReceipt={
             inventoryConnectionId

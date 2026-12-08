@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { InventoryRepository, SqliteStore } from '@woo-ops/persistence';
+import { FinanceRepository, InventoryRepository, SqliteStore } from '@woo-ops/persistence';
 import express from 'express';
+import { registerFinanceRoutes } from '../src/finance.ts';
 import { registerInventoryRoutes } from '../src/inventory.ts';
 
 const storeUrl = 'https://inventory.example.test/';
 const initialTime = '2026-11-01T12:00:00.000Z';
+const fixturePin = '791528';
 
 function seed(store, role, url = storeUrl) {
   const user = { accountId: randomUUID(), id: randomUUID(), role };
@@ -74,13 +76,32 @@ test('owner records and replays scoped native inventory movements over the API',
   const app = express();
   app.use(express.json());
 
+  const pinAttempts = new FinanceRepository(store.db);
+  const accessDeps = {
+    verifyPin: (pin) => pin === fixturePin,
+    binding: (request) => request.header('x-test-session'),
+    user: (request) =>
+      [owner, admin, otherOwner].find(({ user }) => user.id === request.header('x-actor'))?.user,
+    context: (user) => ({
+      accountId: user.accountId,
+      actorId: user.id,
+      role: user.role,
+      correlationId: randomUUID(),
+    }),
+    csrf: (request) => request.header('x-test-csrf') === 'valid',
+    error: (response, status, code) => response.status(status).json({ error: { code } }),
+  };
+  registerFinanceRoutes(app, { ...accessDeps, repo: pinAttempts, active: () => true });
+
   const requests = [];
   let bridgeCalls = 0;
   let health = { status: 200, body: { ready: true } };
   let remoteStock = 20;
   const results = new Map();
-  registerInventoryRoutes(app, {
+  const inventoryAccess = registerInventoryRoutes(app, {
+    ...accessDeps,
     repo,
+    pinAttempts,
     store,
     bridge: {
       storeUrl,
@@ -118,16 +139,6 @@ test('owner records and replays scoped native inventory movements over the API',
         return results.get(movement.movementId);
       },
     },
-    user: (request) =>
-      [owner, admin, otherOwner].find(({ user }) => user.id === request.header('x-actor'))?.user,
-    context: (user) => ({
-      accountId: user.accountId,
-      actorId: user.id,
-      role: user.role,
-      correlationId: randomUUID(),
-    }),
-    csrf: (request) => request.header('x-test-csrf') === 'valid',
-    error: (response, status, code) => response.status(status).json({ error: { code } }),
   });
   const server = await new Promise((resolve) => {
     const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
@@ -138,20 +149,24 @@ test('owner records and replays scoped native inventory movements over the API',
     );
     store.db.close();
   });
-  const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1/inventory`;
+  const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1`;
   const call = async (path, options = {}) => {
-    const { actor = owner, body, csrf = true } = options;
-    const response = await fetch(`${baseUrl}${path}`, {
+    const { actor = owner, body, csrf = true, session = 'primary', area = 'inventory' } = options;
+    const response = await fetch(`${baseUrl}/${area}${path}`, {
       method: body ? 'POST' : 'GET',
       headers: {
         'x-actor': actor.user.id,
+        ...(session ? { 'x-test-session': session } : {}),
         'x-test-csrf': csrf ? 'valid' : 'invalid',
         ...(body ? { 'content-type': 'application/json' } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    assert.equal(response.headers.get('cache-control'), 'no-store');
-    return { status: response.status, body: await response.json() };
+    if (area === 'inventory') assert.equal(response.headers.get('cache-control'), 'no-store');
+    return {
+      status: response.status,
+      body: response.status === 204 ? null : await response.json(),
+    };
   };
   const movementId = randomUUID();
   const movement = {
@@ -160,6 +175,50 @@ test('owner records and replays scoped native inventory movements over the API',
     lines: [{ catalogItemId: owner.product, quantity: 4 }],
     reason: 'simulate timeout',
   };
+
+  const locked = { status: 403, body: { error: { code: 'INVENTORY_LOCKED' } } };
+  assert.deepEqual(await call('/access'), {
+    status: 200,
+    body: { unlocked: false, configured: true, expiresAt: null },
+  });
+  assert.deepEqual(await call('/status'), locked);
+  assert.deepEqual(await call('/movements?kind=receipt'), locked);
+  assert.deepEqual(await call(`/movements/${movementId}`), locked);
+  assert.deepEqual(await call('/movements', { body: movement }), locked);
+  assert.equal(bridgeCalls, 0);
+  assert.equal(repo.get(accessDeps.context(owner.user), movementId), undefined);
+  assert.equal((await call('/access', { session: null })).status, 403);
+  assert.equal((await call('/access', { actor: admin })).status, 403);
+  assert.equal((await call('/unlock', { actor: admin, body: { pin: fixturePin } })).status, 403);
+  assert.equal((await call('/unlock', { body: { pin: fixturePin }, csrf: false })).status, 403);
+  assert.equal(
+    (await call('/unlock', { body: { pin: '12' } })).body.error.code,
+    'INVENTORY_PIN_INVALID',
+  );
+
+  const unlocked = await call('/unlock', { body: { pin: fixturePin } });
+  assert.equal(unlocked.status, 200);
+  assert.equal(unlocked.body.unlocked, true);
+  assert.ok(unlocked.body.expiresAt > Date.now());
+  assert.ok(unlocked.body.expiresAt <= Date.now() + 15 * 60_000);
+  assert.deepEqual(await call('/access'), {
+    status: 200,
+    body: { unlocked: true, configured: true, expiresAt: unlocked.body.expiresAt },
+  });
+  assert.equal((await call('/status', { area: 'finance' })).body.unlocked, false);
+  assert.deepEqual(await call('/status', { session: 'secondary' }), locked);
+  assert.deepEqual(await call('/status', { actor: otherOwner }), locked);
+
+  assert.equal(
+    (await call('/unlock', { area: 'finance', session: 'secondary', body: { pin: fixturePin } }))
+      .status,
+    200,
+  );
+  assert.deepEqual(await call('/movements', { session: 'secondary' }), locked);
+  assert.equal(
+    (await call('/unlock', { actor: otherOwner, body: { pin: fixturePin } })).status,
+    200,
+  );
 
   assert.equal((await call('/status', { actor: admin })).status, 403);
   assert.deepEqual(await call('/status', { actor: otherOwner }), {
@@ -281,4 +340,40 @@ test('owner records and replays scoped native inventory movements over the API',
       .get().count,
     3,
   );
+
+  assert.equal((await call('/lock', { body: {}, csrf: false })).status, 403);
+  assert.equal((await call('/access')).body.unlocked, true);
+  assert.equal((await call('/lock', { body: {} })).status, 204);
+  assert.deepEqual(await call('/movements'), locked);
+  assert.equal(
+    (await call('/status', { area: 'finance', session: 'secondary' })).body.unlocked,
+    true,
+  );
+  assert.equal((await call('/access', { actor: otherOwner })).body.unlocked, true);
+
+  const renewed = await call('/unlock', { body: { pin: fixturePin } });
+  assert.equal(renewed.status, 200);
+  const expiry = context.mock.method(Date, 'now', () => renewed.body.expiresAt);
+  try {
+    assert.deepEqual(await call('/movements'), locked);
+    assert.equal((await call('/access')).body.expiresAt, null);
+  } finally {
+    expiry.mock.restore();
+  }
+
+  for (const area of ['inventory', 'finance', 'inventory', 'finance']) {
+    const failed = await call('/unlock', { area, body: { pin: '111112' } });
+    assert.equal(failed.status, 400);
+    assert.equal(failed.body.error.code, area.toUpperCase() + '_PIN_INVALID');
+  }
+  assert.equal(
+    (await call('/unlock', { body: { pin: '111112' } })).body.error.code,
+    'INVENTORY_PIN_THROTTLED',
+  );
+  const sharedThrottle = await call('/unlock', { area: 'finance', body: { pin: fixturePin } });
+  assert.equal(sharedThrottle.status, 429);
+  assert.equal(sharedThrottle.body.error.code, 'FINANCE_PIN_THROTTLED');
+
+  inventoryAccess.lockAccount(otherOwner.user.accountId);
+  assert.equal((await call('/access', { actor: otherOwner })).body.expiresAt, null);
 });

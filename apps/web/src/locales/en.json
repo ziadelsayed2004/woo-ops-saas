@@ -75,6 +75,33 @@
     "refresh": "Check connection",
     "statusChecking": "Checking stock connection…"
   },
+  "inventoryAccess": {
+    "unlock": "Unlock stock management",
+    "locked": "Locked",
+    "lockedHint": "Enter the Finance PIN to manage stock movements.",
+    "viewPlans": "View stock plans",
+    "lock": "Lock stock management",
+    "checking": "Checking stock access…",
+    "invalidPin": "The PIN is incorrect.",
+    "rateLimited": "Too many PIN attempts. Try again later.",
+    "unavailable": "Stock access is temporarily unavailable.",
+    "expired": "Your stock access expired. Enter the PIN to continue.",
+    "checkAgain": "Check again",
+    "configuredHint": "Set a six-digit Finance PIN on the OPS server to unlock stock management.",
+    "pinLabel": "Stock PIN",
+    "continue": "Unlock",
+    "checkingPin": "Checking PIN…",
+    "close": "Close",
+    "plansTitle": "Stock management plans",
+    "plansHint": "Choose a plan for stock management. Subscription and payment are arranged on WhatsApp.",
+    "includedTitle": "Included in every plan",
+    "features": {
+      "receipts": "Stock receipts and withdrawals for multiple products",
+      "history": "Movement history with receipt and withdrawal filters",
+      "connection": "Stock updates in your connected WooCommerce store"
+    },
+    "checkoutMessage": "Hi, I'd like the CodzHub OPS Stock Management {{plan}} plan for {{price}} USD."
+  },
   "financeAccess": {
     "checkingPin": "Checking PIN…",
     "trialHint": "Take a look around with sample data.",

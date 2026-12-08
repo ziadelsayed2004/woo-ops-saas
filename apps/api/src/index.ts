@@ -525,9 +525,11 @@ app.use((request, response, next) => {
   }
   next();
 });
+const financeRepository = new FinanceRepository(store.db);
+const verifyFinancePin = readFinancePin();
 const financeAccess = registerFinanceRoutes(app, {
-  repo: new FinanceRepository(store.db),
-  verifyPin: readFinancePin(),
+  repo: financeRepository,
+  verifyPin: verifyFinancePin,
   user: authenticatedUser,
   context: operationContext,
   binding: (request) => auth.sessionBinding(request),
@@ -535,8 +537,11 @@ const financeAccess = registerFinanceRoutes(app, {
   csrf: (request) => auth.csrfValid(request),
   error: sendApiError,
 });
-registerInventoryRoutes(app, {
+const inventoryAccess = registerInventoryRoutes(app, {
   repo: new InventoryRepository(store.db),
+  pinAttempts: financeRepository,
+  verifyPin: verifyFinancePin,
+  binding: (request) => auth.sessionBinding(request),
   store,
   bridge: readInventoryBridge(),
   user: authenticatedUser,
@@ -2051,6 +2056,7 @@ app.post('/api/v1/account/reset', (request, response) => {
   try {
     const result = store.resetAccountOperationalData(operationContext(user, response));
     financeAccess.lockAccount(user.accountId);
+    inventoryAccess.lockAccount(user.accountId);
     purgeAccountPrivateFiles(
       [documentStorageRoot, exportStorageRoot, paymentProofStorageRoot],
       user.accountId,
