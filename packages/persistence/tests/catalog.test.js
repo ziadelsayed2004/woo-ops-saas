@@ -216,6 +216,86 @@ test('catalog category IDs intersect across product and inherited variation cate
   assert.equal(store.listCatalog(otherContext, { categoryIds: ['4', '5'] }).totalCount, 1);
 });
 
+test('catalog images inherit from the parent only within the same account and connection', () => {
+  const imageOrigin = 'https://shop.example.com';
+  const parentImage = imageOrigin + '/media/main.webp';
+  const alternateImage = imageOrigin + '/media/variant.webp';
+  const product = {
+    identity: 'product:801:variation:base',
+    kind: 'product',
+    externalId: '801',
+    parentExternalId: null,
+    name: 'Parent with cover',
+    sku: null,
+    sourceJson: JSON.stringify({ source: { images: [{ src: parentImage }] } }),
+  };
+  const variation = (externalId, src) => ({
+    identity: 'product:801:variation:' + externalId,
+    kind: 'variation',
+    externalId,
+    parentExternalId: '801',
+    name: 'Variation ' + externalId,
+    sku: null,
+    sourceJson: JSON.stringify({ image: { src } }),
+  });
+  const otherConnectionId = randomUUID();
+  store.db
+    .prepare(
+      'INSERT INTO connections (id, account_id, platform, store_url, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run(
+      otherConnectionId,
+      accountId,
+      'woocommerce',
+      'https://separate-shop.example.com',
+      'active',
+      now,
+      now,
+    );
+  store.upsertCatalogPage(context, {
+    connectionId,
+    cursor: 'products:80',
+    pages: 1,
+    items: [
+      product,
+      variation('8011', alternateImage),
+      variation('8012', null),
+      variation('8013', 'http://shop.example.com/media/insecure.webp'),
+      variation('8014', 'https://user:pass@shop.example.com/media/private.webp'),
+    ],
+  });
+  store.upsertCatalogPage(context, {
+    connectionId: otherConnectionId,
+    cursor: 'products:80',
+    pages: 1,
+    items: [variation('8015', null)],
+  });
+  const listed = store.listCatalog(context, {
+    kind: 'variation',
+    images: { origin: imageOrigin, connectionId },
+  });
+  assert.deepEqual(
+    listed.items
+      .filter((item) => /^801[1-5]$/u.test(item.externalId))
+      .map((item) => [item.externalId, item.imageUrl]),
+    [
+      ['8011', alternateImage],
+      ['8012', parentImage],
+      ['8013', parentImage],
+      ['8014', parentImage],
+      ['8015', undefined],
+    ],
+  );
+  const unpaired = listed.items.find((item) => item.externalId === '8015');
+  assert.ok(unpaired);
+  assert.equal(Object.hasOwn(unpaired, 'imageUrl'), false);
+  const otherListing = store.listCatalog(context, {
+    kind: 'variation',
+    images: { origin: imageOrigin, connectionId: otherConnectionId },
+  });
+  assert.equal(otherListing.items.find((item) => item.externalId === '8015')?.imageUrl, null);
+});
+
 test.after(() => {
   store.db.close();
   rmSync(directory, { recursive: true, force: true });

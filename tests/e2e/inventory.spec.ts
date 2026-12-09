@@ -397,3 +397,123 @@ test('stock PIN protects movements and stock plans keep their own checkout price
   expect(lockRequests).toBe(1);
   expect(protectedRequests).toContain('/api/v1/inventory/movements');
 });
+
+test('featured product thumbnails require stock access and keep their layout when unavailable', async ({
+  page,
+}) => {
+  const imageBase = 'https://media.store.example.test/wp-content/uploads/';
+  const cover = imageBase + 'featured.png';
+  const unavailableCover = imageBase + 'unavailable.png';
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPoMZcCAAIwAN7BAIaEAAAAAElFTkSuQmCC',
+    'base64',
+  );
+  const products = [
+    { id: 'book-featured', name: 'Algebra book', sku: 'A01', imageUrl: cover },
+    { id: 'book-broken', name: 'Biology book', sku: 'B02', imageUrl: unavailableCover },
+    { id: 'book-missing', name: 'Chemistry book', sku: 'C03', imageUrl: null },
+  ];
+  const imageRequests: string[] = [];
+  const imageCatalogRequests: { unlocked: boolean; kind: string | null }[] = [];
+  let expiresAt: number | null = null;
+  await page.route(imageBase + '**', (route) => {
+    const url = route.request().url();
+    imageRequests.push(url);
+    return url === cover ? route.fulfill({ contentType: 'image/png', body: png }) : route.abort();
+  });
+  await page.route('**/api/v1/catalog?**', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const kind = params.get('kind');
+    const wantsImages = params.get('includeImages') === '1';
+    if (wantsImages) imageCatalogRequests.push({ unlocked: expiresAt !== null, kind });
+    const search = (params.get('search') ?? '').toLowerCase();
+    const items = products
+      .filter(({ name, sku }) => [name, sku].some((value) => value.toLowerCase().includes(search)))
+      .map(({ imageUrl, ...product }, index) => ({
+        ...product,
+        kind: 'product',
+        externalId: String(index + 1),
+        connectionId: 'store-bridge-1',
+        parentExternalId: null,
+        stockStatus: 'instock',
+        stockQuantity: 5,
+        categories: [],
+        ...(wantsImages && expiresAt !== null ? { imageUrl } : {}),
+      }));
+    return route.fulfill({
+      json: { items: kind === 'product' ? items : [], hasMore: false, nextCursor: null },
+    });
+  });
+  await page.route('**/api/v1/inventory/access', (route) =>
+    route.fulfill({ json: { unlocked: expiresAt !== null, configured: true, expiresAt } }),
+  );
+  await page.route('**/api/v1/inventory/status', (route) =>
+    route.fulfill({ json: { ready: true, connectionId: 'store-bridge-1' } }),
+  );
+  await page.route('**/api/v1/inventory/unlock', (route) => {
+    expiresAt = Date.now() + 15 * 60_000;
+    return route.fulfill({ json: { unlocked: true, expiresAt } });
+  });
+  await page.route('**/api/v1/inventory/lock', (route) => {
+    expiresAt = null;
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/catalog');
+  const card = page.getByRole('region', { name: 'إدارة المخزون' });
+  const unlock = card.getByRole('button', { name: 'فتح إدارة المخزون', exact: true });
+  const catalog = page.getByRole('table', { name: 'كتالوج المنتجات' });
+  const featured = catalog.getByRole('row').filter({ hasText: 'Algebra book' });
+  await expect(featured).toBeVisible();
+  await expect(unlock).toBeEnabled();
+  await expect(catalog.locator('.product-thumbnail')).toHaveCount(0);
+  expect(imageCatalogRequests).toEqual([]);
+  expect(imageRequests).toEqual([]);
+
+  await unlock.click();
+  const pinDialog = page.getByRole('dialog', { name: 'فتح إدارة المخزون' });
+  await pinDialog.getByLabel('رمز PIN للمخزون').fill('123456');
+  await pinDialog.getByRole('button', { name: 'فتح', exact: true }).click();
+  const featuredImage = featured.locator('.product-thumbnail img');
+  await expect(featuredImage).toHaveAttribute('src', cover);
+  await expect(featuredImage).toHaveAttribute('loading', 'lazy');
+  await expect(featuredImage).toHaveAttribute('decoding', 'async');
+  await expect(featuredImage).toHaveAttribute('referrerpolicy', 'no-referrer');
+  await expect(featuredImage).toHaveAttribute('alt', '');
+  await expect
+    .poll(() => featuredImage.evaluate((img) => (img as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  expect(imageCatalogRequests).toContainEqual({ unlocked: true, kind: 'product' });
+
+  const unavailable = catalog
+    .getByRole('row')
+    .filter({ hasText: /Biology book|Chemistry book/u })
+    .locator('.product-thumbnail');
+  await expect(unavailable).toHaveCount(2);
+  await expect.poll(() => imageRequests).toContain(unavailableCover);
+  await expect(unavailable.locator('img')).toHaveCount(0);
+  const featuredSize = await featured.locator('.product-thumbnail').boundingBox();
+  if (!featuredSize) throw new Error('Missing featured thumbnail bounds.');
+  for (const thumbnail of await unavailable.all()) {
+    await expect(thumbnail).toBeVisible();
+    expect(await thumbnail.boundingBox()).toMatchObject({
+      width: featuredSize.width,
+      height: featuredSize.height,
+    });
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await card.getByRole('button', { name: 'تسجيل استلام' }).click();
+  const receipt = page.getByRole('dialog', { name: 'تسجيل استلام' });
+  await receipt.getByRole('combobox', { name: 'ابحث بالاسم أو SKU' }).fill('A01');
+  const option = page.getByRole('option', { name: 'Algebra book · SKU A01' });
+  await expect(option.locator('.product-thumbnail img')).toHaveAttribute('src', cover);
+  await option.click();
+  await expect(receipt.locator('.product-thumbnail img')).toHaveAttribute('src', cover);
+  await receipt.getByRole('button', { name: 'إغلاق', exact: true }).click();
+  await card.getByRole('button', { name: 'قفل إدارة المخزون' }).click();
+  await expect(unlock).toBeEnabled();
+  await expect(catalog.locator('.product-thumbnail')).toHaveCount(0);
+  expect(imageCatalogRequests.every((request) => request.unlocked)).toBe(true);
+});

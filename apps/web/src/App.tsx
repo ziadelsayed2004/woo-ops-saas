@@ -4,6 +4,7 @@ import {
   lazy,
   type FormEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -72,6 +73,7 @@ import {
   type InventoryKind,
 } from './InventoryMovements';
 import { SpreadsheetHistoryDialog } from './SpreadsheetHistoryDialog';
+import { ProductThumbnail } from './ProductThumbnail';
 import { downloadWhenSpreadsheetReady } from './exportDownloads';
 import { getAppCopy, translate as tr, type TranslationKey } from './i18n';
 import {
@@ -194,6 +196,7 @@ type CatalogItemView = {
   regularPrice: string | null;
   salePrice: string | null;
   stockStatus: string | null;
+  imageUrl?: string | null;
   stockQuantity: number | null;
   manageStock: boolean;
   backorders: string | null;
@@ -1956,7 +1959,12 @@ async function fetchCatalogPages(
 }
 
 async function searchInventoryProducts(search: string, connectionId: string, signal: AbortSignal) {
-  const products = new URLSearchParams({ limit: '100', kind: 'product', search });
+  const products = new URLSearchParams({
+    limit: '100',
+    kind: 'product',
+    search,
+    includeImages: '1',
+  });
   const variations = new URLSearchParams(products);
   variations.set('kind', 'variation');
   const selection = { connectionId, limit: 100 };
@@ -1987,6 +1995,7 @@ function CatalogWorkspace({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const activeCatalogRequest = useRef<AbortController | null>(null);
+  const appliedCatalogFilters = useRef(new URLSearchParams());
   const stockAccess = useInventoryAccess(canMoveStock, csrfToken);
   const inventoryUnlocked = canMoveStock && stockAccess.access.status === 'unlocked';
   const [inventoryAccessDialog, setInventoryAccessDialog] = useState<'pin' | 'plans' | null>(null);
@@ -2072,7 +2081,7 @@ function CatalogWorkspace({
     setInventoryApplied(false);
     setStockMovement({ kind, connectionId: inventoryConnectionId });
   };
-  const load = async () => {
+  const load = useCallback(async () => {
     activeCatalogRequest.current?.abort();
     const controller = new AbortController();
     activeCatalogRequest.current = controller;
@@ -2080,12 +2089,11 @@ function CatalogWorkspace({
     setLoading(true);
     setError(false);
     try {
-      const query = new URLSearchParams({ limit: '100', kind: 'product' });
-      if (search.trim()) query.set('search', search.trim());
-      for (const id of categoryIds) query.append('categoryId', id);
-      if (stockStatus) query.set('stockStatus', stockStatus);
-      if (backorders) query.set('backorders', backorders);
-      if (visibility) query.set('visibility', visibility);
+      const filters = appliedCatalogFilters.current;
+      const query = new URLSearchParams(filters);
+      query.set('limit', '100');
+      query.set('kind', 'product');
+      if (inventoryUnlocked) query.set('includeImages', '1');
       const variationQuery = new URLSearchParams(query);
       variationQuery.set('kind', 'variation');
       const [products, variations, categoryItems] = await Promise.all([
@@ -2096,19 +2104,28 @@ function CatalogWorkspace({
       if (signal.aborted) return;
       setItems(uniqueById([...products, ...variations]));
       setCategories(categoryItems);
-      setHasAppliedFilters(
-        Boolean(categoryIds.length || search.trim() || stockStatus || backorders || visibility),
-      );
+      setHasAppliedFilters(filters.size > 0);
     } catch {
       if (!signal.aborted) setError(true);
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  };
+  }, [inventoryUnlocked]);
   useEffect(() => {
     void load();
     return () => activeCatalogRequest.current?.abort();
-  }, []);
+  }, [load]);
+  const applyCatalogFilters = (event: FormEvent) => {
+    event.preventDefault();
+    const filters = new URLSearchParams();
+    if (search.trim()) filters.set('search', search.trim());
+    for (const id of categoryIds) filters.append('categoryId', id);
+    if (stockStatus) filters.set('stockStatus', stockStatus);
+    if (backorders) filters.set('backorders', backorders);
+    if (visibility) filters.set('visibility', visibility);
+    appliedCatalogFilters.current = filters;
+    void load();
+  };
   return (
     <Stack data-testid="catalog-workspace" className="app-l1621c5">
       <Box>
@@ -2145,10 +2162,7 @@ function CatalogWorkspace({
       <Paper
         component="form"
         variant="outlined"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void load();
-        }}
+        onSubmit={applyCatalogFilters}
         className="app-l1630c7"
       >
         <Box className="app-l1639c9">
@@ -2249,7 +2263,16 @@ function CatalogWorkspace({
             <TableBody>
               {items.map((item) => (
                 <TableRow key={item.id}>
-                  <TableCell>{item.name}</TableCell>
+                  <TableCell>
+                    {inventoryUnlocked && item.imageUrl !== undefined ? (
+                      <Box className="product-thumbnail-label">
+                        <ProductThumbnail src={item.imageUrl} />
+                        <span>{item.name}</span>
+                      </Box>
+                    ) : (
+                      item.name
+                    )}
+                  </TableCell>
                   <TableCell>
                     <bdi dir="ltr">{item.sku || '—'}</bdi>
                   </TableCell>

@@ -19,12 +19,14 @@ import {
 } from '@mui/material';
 import CloseOutlined from '@mui/icons-material/CloseOutlined';
 import { translate, type AppLocale } from './i18n';
+import { ProductThumbnail } from './ProductThumbnail';
 import { inventoryApiError, isInventoryAccessDenied } from './inventoryAccessSession';
 
 export type InventoryProduct = {
   id: string;
   name: string;
   sku: string | null;
+  imageUrl?: string | null;
   stockQuantity: number | null;
 };
 
@@ -60,6 +62,9 @@ type CopyKey = keyof (typeof import('./locales/en.json'))['inventory'];
 const movementUrl = '/api/v1/inventory/movements';
 const maximumQuantity = 100_000;
 const maximumProducts = 50;
+
+const inventoryProductLabel = (product: InventoryProduct) =>
+  product.sku ? product.name + ' · SKU ' + product.sku : product.name;
 
 type ProductPicker = {
   connectionId: string;
@@ -124,7 +129,15 @@ function InventoryProductPicker({
       )}
       filterOptions={(matches) => matches.slice(0, 40)}
       getOptionKey={(option) => option.id}
-      getOptionLabel={(option) => (option.sku ? option.name + ' · SKU ' + option.sku : option.name)}
+      getOptionLabel={inventoryProductLabel}
+      renderOption={({ key, ...optionProps }, product) => (
+        <li {...optionProps} key={key}>
+          <Box className="product-thumbnail-label">
+            <ProductThumbnail src={product.imageUrl} />
+            <span>{inventoryProductLabel(product)}</span>
+          </Box>
+        </li>
+      )}
       onInputChange={(_event, value, reason) => {
         if (reason === 'input' || reason === 'clear') setInput(value);
       }}
@@ -320,15 +333,18 @@ export function InventoryMovementDialog({
               return (
                 <Box className="inventory-line" key={product.id}>
                   <Box className="inventory-line__product">
-                    <Box className="inventory-line__name">
-                      <Typography variant="body2" className="inventory-line__title">
-                        {product.name}
-                      </Typography>
-                      {product.sku && (
-                        <Typography variant="caption" color="text.secondary">
-                          SKU <bdi>{product.sku}</bdi>
+                    <Box className="product-thumbnail-label">
+                      <ProductThumbnail src={product.imageUrl} />
+                      <Box className="inventory-line__name">
+                        <Typography variant="body2" className="inventory-line__title">
+                          {product.name}
                         </Typography>
-                      )}
+                        {product.sku && (
+                          <Typography variant="caption" color="text.secondary">
+                            SKU <bdi>{product.sku}</bdi>
+                          </Typography>
+                        )}
+                      </Box>
                     </Box>
                     {!request && (
                       <IconButton
