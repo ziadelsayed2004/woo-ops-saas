@@ -249,6 +249,15 @@ export function registerInventoryRoutes(
   const bridge = 'request' in deps.bridge ? deps.bridge : undefined;
   const inFlight = new Map<string, Promise<InventoryMovement>>();
   const grants = new Map<string, { accountId: string; expiresAt: number }>();
+  const sessionKey = (accountId: string, userId: string, session: string) =>
+    JSON.stringify([accountId, userId, session]);
+  const grantExpiry = (key: string, now: number): number | null => {
+    const grant = grants.get(key);
+    if (!grant) return null;
+    if (grant.expiresAt > now) return grant.expiresAt;
+    grants.delete(key);
+    return null;
+  };
   const sendError = (response: Response, status: number, code: string) =>
     deps.error(response, status, code, 'Inventory request could not be completed');
   const activeConnections = (context: AccountContext) =>
@@ -283,11 +292,9 @@ export function registerInventoryRoutes(
       sendError(response, 403, 'INVENTORY_PERMISSION_DENIED');
       return null;
     }
-    const key = JSON.stringify([context.accountId, user.id, session]);
+    const key = sessionKey(user.accountId, user.id, session);
     const now = Date.now();
-    const grant = grants.get(key);
-    if (grant && grant.expiresAt <= now) grants.delete(key);
-    const expiresAt = grants.get(key)?.expiresAt ?? null;
+    const expiresAt = grantExpiry(key, now);
     if (requireGrant && expiresAt === null) {
       sendError(response, 403, 'INVENTORY_LOCKED');
       return null;
@@ -473,6 +480,16 @@ export function registerInventoryRoutes(
     }
   });
   return {
+    catalogImageConnectionId(request: Request, context: AccountContext): string | undefined {
+      if (!bridge || context.role !== 'owner' || !context.actorId) return undefined;
+      const session = deps.binding(request);
+      if (
+        !session ||
+        grantExpiry(sessionKey(context.accountId, context.actorId, session), Date.now()) === null
+      )
+        return undefined;
+      return activeConnection(activeConnections(context))?.id;
+    },
     lockAccount(accountId: string) {
       for (const [key, grant] of grants) {
         if (grant.accountId === accountId) grants.delete(key);

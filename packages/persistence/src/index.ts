@@ -174,6 +174,7 @@ export type CatalogListItem = Readonly<{
   productStatus: string | null;
   productType: string | null;
   categories: readonly { id: string; name: string }[];
+  imageUrl?: string | null;
 }>;
 export type ManualPaymentProofRecord = Readonly<{
   id: string;
@@ -1332,6 +1333,22 @@ const parseJsonRecord = (value: unknown): Record<string, unknown> => {
     return {};
   }
 };
+
+function catalogImageUrl(value: unknown, origin: string): string | null {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' &&
+      url.origin === origin &&
+      !url.username &&
+      !url.password &&
+      url.href.length <= 2048
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 const parseJsonArray = (value: unknown): unknown[] => {
   if (typeof value !== 'string') return [];
@@ -10741,6 +10758,7 @@ export class SqliteStore {
       visibility?: 'visible' | 'catalog' | 'search' | 'hidden';
       cursor?: string;
       limit?: number;
+      images?: { origin: string; connectionId: string };
     } = {},
   ): {
     items: readonly CatalogListItem[];
@@ -10838,13 +10856,28 @@ export class SqliteStore {
       params.push(cursor.kind, cursor.kind, cursor.name, cursor.name, cursor.id);
     }
     const where = clauses.join(' AND ');
+    const { images } = input;
+    const parentImage = images
+      ? `, CASE WHEN catalog_items.kind = 'variation' AND catalog_items.connection_id = ? THEN (
+      SELECT CASE WHEN json_valid(parent.source_json) THEN COALESCE(
+        json_extract(parent.source_json, '$.source.images[0].src'),
+        json_extract(parent.source_json, '$.images[0].src')
+      ) END FROM catalog_items AS parent
+      WHERE parent.account_id = catalog_items.account_id
+        AND parent.connection_id = catalog_items.connection_id
+        AND parent.kind = 'product' AND parent.external_id = catalog_items.parent_external_id
+        AND parent.remote_deleted_at IS NULL LIMIT 1
+    ) END AS parent_image_url`
+      : '';
     const rows = this.db
       .prepare(
         `SELECT id, connection_id, kind, external_id, parent_external_id, name, sku, source_json,
-                ${effectiveCategories} AS effective_categories_json
+                ${effectiveCategories} AS effective_categories_json${parentImage}
          FROM catalog_items WHERE ${where} ORDER BY kind, name COLLATE NOCASE, id LIMIT ?`,
       )
-      .all(...params, limit + 1) as Array<Record<string, unknown>>;
+      .all(...(images ? [images.connectionId] : []), ...params, limit + 1) as Array<
+      Record<string, unknown>
+    >;
     const count = this.db
       .prepare(`SELECT COUNT(*) AS count FROM catalog_items WHERE ${totalWhere}`)
       .get(...totalParams) as { count: number };
@@ -10874,10 +10907,28 @@ export class SqliteStore {
         });
         const optionalText = (value: unknown): string | null =>
           typeof value === 'string' && value.trim() ? value.trim() : null;
+        const catalogKind = row.kind as CatalogItem['kind'];
+        let imageUrl: string | null | undefined;
+        if (
+          images &&
+          images.connectionId === row.connection_id &&
+          (catalogKind === 'product' || catalogKind === 'variation')
+        ) {
+          const image =
+            catalogKind === 'variation'
+              ? source.image
+              : Array.isArray(source.images)
+                ? source.images[0]
+                : undefined;
+          imageUrl = catalogImageUrl(isRecord(image) ? image.src : null, images.origin);
+          if (imageUrl === null && catalogKind === 'variation')
+            imageUrl = catalogImageUrl(row.parent_image_url, images.origin);
+        }
         return {
           id: String(row.id),
           connectionId: String(row.connection_id),
-          kind: row.kind as CatalogItem['kind'],
+          kind: catalogKind,
+          ...(imageUrl === undefined ? {} : { imageUrl }),
           externalId: String(row.external_id),
           parentExternalId:
             typeof row.parent_external_id === 'string' ? row.parent_external_id : null,

@@ -420,6 +420,14 @@ const documentFormatForAction = (
         ? 'label-100x150mm'
         : undefined;
 
+const inventoryBridge = readInventoryBridge();
+const configuredStoreOrigin =
+  'storeUrl' in inventoryBridge ? new URL(inventoryBridge.storeUrl).origin : undefined;
+const catalogImageOrigin =
+  configuredStoreOrigin && /^https:\/\/[a-z0-9.-]+$/iu.test(configuredStoreOrigin)
+    ? configuredStoreOrigin
+    : undefined;
+
 app.disable('x-powered-by');
 app.use((_request, response, next) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -428,7 +436,8 @@ app.use((_request, response, next) => {
   response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   response.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'self'",
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'self'" +
+      (catalogImageOrigin ? `; img-src 'self' ${catalogImageOrigin}` : ''),
   );
   if (process.env.NODE_ENV === 'production')
     response.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -543,7 +552,7 @@ const inventoryAccess = registerInventoryRoutes(app, {
   verifyPin: verifyFinancePin,
   binding: (request) => auth.sessionBinding(request),
   store,
-  bridge: readInventoryBridge(),
+  bridge: inventoryBridge,
   user: authenticatedUser,
   context: operationContext,
   csrf: (request) => auth.csrfValid(request),
@@ -1164,9 +1173,17 @@ app.get('/api/v1/catalog', (request, response) => {
     return;
   }
   try {
+    const context = operationContext(user, response);
+    const imageConnectionId =
+      request.query.includeImages === '1' && catalogImageOrigin
+        ? inventoryAccess.catalogImageConnectionId(request, context)
+        : undefined;
     response.json(
-      store.listCatalog(operationContext(user, response), {
+      store.listCatalog(context, {
         categoryIds: categoryIds.data,
+        ...(imageConnectionId && catalogImageOrigin
+          ? { images: { origin: catalogImageOrigin, connectionId: imageConnectionId } }
+          : {}),
         ...(request.query.search === undefined ? {} : { search: String(request.query.search) }),
         ...(request.query.kind === undefined
           ? {}
