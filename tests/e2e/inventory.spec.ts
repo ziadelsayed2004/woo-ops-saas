@@ -341,9 +341,9 @@ test('stock PIN protects movements and stock plans keep their own checkout price
   const plans = page.getByRole('dialog', { name: 'Stock management plans' });
   await expect(plans).toBeVisible();
   for (const [plan, price] of [
-    ['Monthly', '$8'],
-    ['Annual', '$50'],
-    ['Lifetime', '$125'],
+    ['Monthly', '$10'],
+    ['Annual', '$100'],
+    ['Lifetime', '$200'],
   ] as const) {
     const offer = plans.getByRole('article').filter({
       has: page.getByRole('heading', { name: plan, exact: true }),
