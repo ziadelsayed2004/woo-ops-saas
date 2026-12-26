@@ -131,3 +131,22 @@ html .MuiInputLabel-root {
 [dir='rtl'] .MuiAutocomplete-root .MuiInputLabel-outlined {
   max-width: calc(100% - 70px);
 }
+
+.public-info {
+  max-inline-size: 44rem;
+  margin: 2rem auto;
+  padding-inline: 1rem;
+  line-height: 1.55;
+}
+
+.public-info nav a {
+  margin-inline-end: 0.65rem;
+}
+
+.public-info img {
+  vertical-align: middle;
+}
+
+.public-info a {
+  color: var(--primary);
+}

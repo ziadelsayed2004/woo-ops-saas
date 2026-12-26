@@ -147,6 +147,19 @@ selected WooCommerce category ID. Up to 20 positive numeric IDs are accepted; `s
 backorder and visibility filters still combine with the category selection. Variations inherit
 their parent product's categories. Pagination and counts remain scoped to the signed-in account.
 
+## Public pages and discovery
+
+Set `WEB_PUBLIC_URL` to the installation's public origin. Express uses it for canonical links,
+structured data, sitemap URLs, and MCP discovery. The homepage includes server-rendered public
+information and loads the same sign-in workspace in a JavaScript-enabled browser. About, Contact,
+and Terms are available without JavaScript. Send `Accept: text/markdown` for the shorter
+representation, or use the Markdown links in `/llms.txt`.
+
+`/robots.txt` declares the sitemap and permits search while declining AI training. The sitemap lists
+the four public pages. The MCP card at `/.well-known/mcp/server-card.json` advertises `/mcp`, which
+lists and reads public pages and its discovery metadata. Orders, customers, financial and inventory
+records are accessible through the private workspace and its existing authorization rules.
+
 ## Hostinger deployment
 
 Create a Node.js 22.x application with repository root `./`, build command

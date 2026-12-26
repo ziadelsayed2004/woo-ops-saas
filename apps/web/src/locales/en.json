@@ -1,4 +1,10 @@
 {
+  "publicSite": {
+    "navigation": "Site information",
+    "about": "About",
+    "contact": "Contact",
+    "terms": "Terms of use"
+  },
   "theme": { "light": "Switch to light theme", "dark": "Switch to dark theme" },
   "inventory": {
     "connectionWooUnavailable": "Activate WooCommerce and check that its inventory functions are available.",
