@@ -226,7 +226,7 @@ export function WorkspaceShell({
         position="static"
         color="inherit"
         elevation={0}
-        className={`workspace-shell__app-bar workspace-shell__offset--${collapsed ? 'collapsed' : 'expanded'}`}
+        className={`workspace-shell__app-bar liquid-glass workspace-shell__offset--${collapsed ? 'collapsed' : 'expanded'}`}
       >
         <Toolbar className="workspace-shell__toolbar">
           <IconButton
@@ -274,7 +274,10 @@ export function WorkspaceShell({
         open={mobileOpen}
         onClose={() => setMobileOpen(false)}
         anchor={drawerAnchor}
-        slotProps={{ paper: { dir: direction }, transition: mobileDrawerTransition }}
+        slotProps={{
+          paper: { dir: direction, className: 'liquid-glass liquid-glass--overlay' },
+          transition: mobileDrawerTransition,
+        }}
         ModalProps={{ keepMounted: false }}
         className="workspace-shell__mobile-drawer"
       >
@@ -282,6 +285,7 @@ export function WorkspaceShell({
       </Drawer>
       <Drawer
         variant="permanent"
+        slotProps={{ paper: { className: 'liquid-glass' } }}
         anchor={drawerAnchor}
         open
         className={`workspace-shell__desktop-drawer workspace-shell__drawer--${collapsed ? 'collapsed' : 'expanded'}`}

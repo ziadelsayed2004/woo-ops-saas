@@ -2,31 +2,45 @@ import './CodzHubBrand.css';
 import { useId } from 'react';
 import { useTheme } from '@mui/material/styles';
 
+const brandLabel = 'CodzHub WOO';
+
 function BrandName() {
   return (
     <span className="codzhub-brand__text" dir="ltr">
       <strong className="codzhub-brand__name">
         Codz<span>Hub</span>
       </strong>
-      <span className="codzhub-brand__edition">OPS</span>
+      <span className="codzhub-brand__edition">WOO</span>
     </span>
   );
 }
 
 export function CodzHubBrand({ compact = false }: { compact?: boolean }) {
-  const palette = useTheme().palette;
-  const asset = palette.mode === 'dark' ? 'Dark' : 'Light';
+  const { mode } = useTheme().palette;
+  const asset = mode === 'dark' ? 'Dark' : 'Light';
+
+  if (compact) {
+    return (
+      <img
+        className="codzhub-brand codzhub-brand--compact"
+        src="/brand/CodzHub_WOO_32.png"
+        alt={brandLabel}
+        width={36}
+        height={36}
+      />
+    );
+  }
 
   return (
-    <span className="codzhub-brand">
+    <span className="codzhub-brand" role="img" aria-label={brandLabel}>
       <img
         className="codzhub-brand__mark"
         src={'/brand/CodzHub_Code_Spark_Mark_' + asset + '.svg'}
-        alt={compact ? 'CodzHub OPS' : ''}
+        alt=""
         width={42}
         height={42}
       />
-      {!compact && <BrandName />}
+      <BrandName />
     </span>
   );
 }

@@ -51,11 +51,8 @@ html .MuiTableRow-hover:hover {
 }
 
 html .MuiDialog-paper {
-  background-color: var(--ops-surface-dialog);
-  background-image: var(--material-sheen);
   border: 1px solid var(--rim);
   box-shadow: var(--ops-shadow);
-  backdrop-filter: blur(var(--glass-blur));
 }
 
 html .MuiBackdrop-root:not(.MuiBackdrop-invisible) {
@@ -63,15 +60,8 @@ html .MuiBackdrop-root:not(.MuiBackdrop-invisible) {
 }
 
 html .MuiMenu-paper {
-  background-color: var(--surface-raised);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
-}
-
-html[data-theme='dark'] :is(.MuiMenu-paper, .MuiAutocomplete-paper) {
-  background-color: var(--ops-surface-dialog);
-  background-image: none;
-  backdrop-filter: blur(var(--glass-blur));
 }
 
 html .MuiTabs-indicator {

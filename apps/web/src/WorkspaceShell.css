@@ -261,9 +261,7 @@
 .workspace-shell__app-bar.MuiAppBar-root {
   width: 100%;
   border-block-end: 1px solid var(--border);
-  background: var(--material-sheen), var(--surface-navigation);
   box-shadow: var(--shadow);
-  backdrop-filter: blur(var(--glass-blur));
 }
 
 .workspace-shell__toolbar {
@@ -298,16 +296,8 @@
 
 .workspace-shell__desktop-drawer .MuiDrawer-paper,
 .workspace-shell__mobile-drawer .MuiDrawer-paper {
-  background: var(--material-sheen), var(--ops-surface-dialog);
   box-sizing: border-box;
   overflow: hidden;
-  backdrop-filter: blur(var(--glass-blur));
-}
-
-html[data-theme='dark']
-  :is(.workspace-shell__desktop-drawer, .workspace-shell__mobile-drawer)
-  .MuiDrawer-paper {
-  background: var(--material-sheen), var(--surface-navigation);
 }
 
 .workspace-shell__mobile-drawer .MuiDrawer-paper {

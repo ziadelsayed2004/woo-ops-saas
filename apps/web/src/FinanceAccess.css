@@ -86,14 +86,12 @@
 
 .finance-plans__backdrop.MuiBackdrop-root {
   background-color: rgb(15 23 42 / 52%);
-  backdrop-filter: blur(6px);
 }
 
 .finance-plans.MuiDialog-paper {
   max-inline-size: min(900px, calc(100% - 64px));
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-raised);
 }
 
 .finance-plans .MuiDialogTitle-root {

@@ -76,8 +76,7 @@
   --canvas: #141619;
   --surface: rgba(255, 255, 255, 0.035);
   --surface-raised: #23262b;
-  --surface-navigation: rgba(255, 255, 255, 0.038);
-  --surface-dialog: rgba(26, 34, 49, 0.5);
+  --surface-navigation: color-mix(in srgb, var(--surface-raised) 74%, transparent);
   --scrollbar-thumb: rgba(157, 181, 218, 0.35);
   --scrollbar-hover: rgba(157, 181, 218, 0.58);
   --surface-soft: rgba(210, 225, 250, 0.045);
@@ -122,7 +121,6 @@
   --font-ui: Cairo, system-ui, sans-serif;
   --font-brand: Lemonada, Cairo, sans-serif;
   --font-number: Cairo, system-ui, sans-serif;
-  --glass-blur: 12px;
   --duration: 180ms;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --motion-fast: 105ms;
@@ -135,8 +133,7 @@
   --canvas: #f5f6f8;
   --surface: rgba(255, 255, 255, 0.88);
   --surface-raised: #fff;
-  --surface-navigation: rgba(255, 255, 255, 0.88);
-  --surface-dialog: rgba(248, 251, 255, 0.54);
+  --surface-navigation: color-mix(in srgb, var(--surface-raised) 78%, transparent);
   --scrollbar-thumb: rgba(59, 87, 132, 0.3);
   --scrollbar-hover: rgba(59, 87, 132, 0.52);
   --navigation-pill: rgba(47, 123, 255, 0.1);
@@ -177,7 +174,7 @@
   --ops-brand-blue: var(--brand-blue);
   --ops-ease: var(--ease-out);
   --ops-motion-panel: var(--motion-panel);
-  --ops-surface-dialog: color-mix(in srgb, var(--surface-raised) 84%, transparent);
+  --ops-surface-dialog: color-mix(in srgb, var(--surface-raised) 92%, transparent);
   --ops-shadow: var(--shadow);
   --ops-radius-lg: var(--radius-lg);
 }
@@ -199,7 +196,7 @@ html body {
   }
 }
 
-@media (prefers-reduced-transparency: reduce) {
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   :root,
   :root[data-theme='light'] {
     --surface-card: var(--surface-raised);
@@ -207,6 +204,5 @@ html body {
     --surface-table-head: var(--surface-raised);
     --ops-surface-dialog: var(--surface-raised);
     --material-sheen: none;
-    --glass-blur: 0px;
   }
 }
