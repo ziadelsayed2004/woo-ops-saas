@@ -20,7 +20,7 @@ test('Excel archive dependencies resolve patched glob and minimatch implementati
   const globManifest = utilsRequire('glob/package.json');
   const [globMajor, globMinor, globPatch] = globManifest.version.split('.').map(Number);
   assert.ok(
-    globMajor > 14 || (globMajor === 14 && (globMinor > 0 || globPatch >= 6)),
+    globMajor > 15 || (globMajor === 15 && (globMinor > 0 || globPatch >= 14)),
     globManifest.version,
   );
   for (const dependencyRequire of [
@@ -29,7 +29,7 @@ test('Excel archive dependencies resolve patched glob and minimatch implementati
   ]) {
     const manifest = dependencyRequire('minimatch/package.json');
     const [major, minor, patch] = manifest.version.split('.').map(Number);
-    assert.ok(major > 11 || (major === 11 && (minor > 0 || patch >= 8)), manifest.version);
+    assert.ok(major > 11 || (major === 11 && (minor > 0 || patch >= 27)), manifest.version);
     assert.equal(typeof dependencyRequire('minimatch').Minimatch, 'function');
   }
 });

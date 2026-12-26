@@ -120,6 +120,9 @@ import { purgeAccountPrivateFiles } from './account-reset-files.js';
 import { FinanceRepository, InventoryRepository } from '@woo-ops/persistence';
 import { readFinancePin, registerFinanceRoutes } from './finance.js';
 import { readInventoryBridge, registerInventoryRoutes } from './inventory.js';
+import { createPublicContent } from './public-content.js';
+import { registerPublicMcp } from './public-mcp.js';
+import { registerPublicWeb, workspacePaths } from './public-web.js';
 
 const port = Number(process.env.PORT ?? 3000);
 const runtimePaths = resolveRuntimePaths();
@@ -187,6 +190,8 @@ const jobRunner = createApiJobRunner(store, {
   },
 });
 const app: Express = express();
+const webPublicUrl = process.env.WEB_PUBLIC_URL ?? 'http://localhost:5173';
+const publicSite = createPublicContent(webPublicUrl, workspacePaths);
 const automaticSyncMinutes = (() => {
   const raw = Number(process.env.WOO_OPS_SYNC_INTERVAL_MINUTES ?? 15);
   return Number.isInteger(raw) && raw >= 5 && raw <= 1440 ? raw : 15;
@@ -445,9 +450,13 @@ app.use((_request, response, next) => {
 });
 app.use((request, response, next) => {
   response.setHeader('x-correlation-id', randomUUID());
-  if (request.path.startsWith('/api/')) response.setHeader('Cache-Control', 'no-store');
+  if (/^\/api(?:\/|$)/iu.test(request.path)) {
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Robots-Tag', 'noindex');
+  }
   next();
 });
+registerPublicMcp(app, { origin: publicSite.origin, resources: publicSite.pages });
 app.use(
   express.json({
     limit: '256kb',
@@ -485,11 +494,10 @@ app.use((request, response, next) => {
 });
 app.use((request, response, next) => {
   const origin = request.header('origin');
-  const expectedOrigin = process.env.WEB_PUBLIC_URL ?? 'http://localhost:5173';
   if (
     ['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method) &&
     origin &&
-    origin !== expectedOrigin
+    origin !== webPublicUrl
   ) {
     response.status(403).json({
       error: {
@@ -588,7 +596,10 @@ const healthBody = (): {
 };
 app.get(['/health', '/ready'], (_request, response) => {
   const result = healthBody();
-  response.status(result.healthy ? 200 : 503).json(result.body);
+  response
+    .set('X-Robots-Tag', 'noindex')
+    .status(result.healthy ? 200 : 503)
+    .json(result.body);
 });
 app.get('/api/v1/operations/health', (request, response) => {
   const user = authenticatedUser(request, response);
@@ -1481,7 +1492,7 @@ app.post('/api/v1/connections/woocommerce/authorize', async (request, response) 
       storeUrl: storeUrl.toString(),
       expiresAt: new Date(now.getTime() + 600000).toISOString(),
     });
-    const returnUrl = `${process.env.WEB_PUBLIC_URL ?? 'http://localhost:5173'}/connections/woocommerce/callback`;
+    const returnUrl = `${webPublicUrl}/connections/woocommerce/callback`;
     const callbackUrl = `${process.env.API_PUBLIC_URL ?? 'http://localhost:3000'}/api/v1/connections/woocommerce/return`;
     response.json({
       authorizationUrl: createAuthorizationUrl(storeUrl, {
@@ -3561,39 +3572,8 @@ const apiErrorHandler: ErrorRequestHandler = (error, _request, response, next) =
   }
   next(error);
 };
+registerPublicWeb(app, publicSite, webDistDirectory);
 app.use(apiErrorHandler);
-
-if (webDistDirectory) {
-  app.use(
-    express.static(webDistDirectory, {
-      dotfiles: 'deny',
-      index: 'index.html',
-      setHeaders(response, filePath) {
-        // Vite hashes files in assets/, so repeat visits can reuse them across deployments.
-        if (
-          /[\\/]assets[\\/][^\\/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|ttf|svg|png|webp)$/u.test(
-            filePath,
-          )
-        ) {
-          response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        } else {
-          response.setHeader('Cache-Control', 'no-cache');
-        }
-      },
-      redirect: false,
-    }),
-  );
-  app.get('/{*splat}', (request, response, next) => {
-    if (request.path.startsWith('/api/') || request.path === '/health') {
-      next();
-      return;
-    }
-    response.setHeader('Cache-Control', 'no-cache');
-    response.sendFile(resolve(webDistDirectory, 'index.html'), (error) => {
-      if (error) next(error);
-    });
-  });
-}
 
 const server = app.listen(port, process.env.WOO_OPS_BIND_HOST ?? '0.0.0.0', () => {
   jobRunner.start();

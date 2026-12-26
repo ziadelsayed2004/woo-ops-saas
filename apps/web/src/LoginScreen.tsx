@@ -78,6 +78,11 @@ export function LoginScreen({
         <Typography variant="h3" component="h1" className="ops-auth__title">
           {tr(locale, 'inline.admin.yourUnifiedOrderOperationsWorkspace')}
         </Typography>
+        <nav className="ops-auth__site-links" aria-label={tr(locale, 'publicSite.navigation')}>
+          <a href="/about">{tr(locale, 'publicSite.about')}</a>
+          <a href="/contact">{tr(locale, 'publicSite.contact')}</a>
+          <a href="/terms">{tr(locale, 'publicSite.terms')}</a>
+        </nav>
       </section>
       <Paper
         component="section"

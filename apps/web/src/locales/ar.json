@@ -1,4 +1,10 @@
 {
+  "publicSite": {
+    "navigation": "معلومات الموقع",
+    "about": "عن المنصة",
+    "contact": "اتصل بنا",
+    "terms": "شروط الاستخدام"
+  },
   "theme": { "light": "المظهر الفاتح", "dark": "المظهر الداكن" },
   "inventory": {
     "connectionWooUnavailable": "فعّل WooCommerce واتأكد إن إدارة المخزون متاحة على المتجر.",
