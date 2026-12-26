@@ -5,6 +5,10 @@ test('CodzHub brand follows the saved appearance and reduced-motion preference @
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  const media = await page.context().newCDPSession(page);
+  await media.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }],
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/v1/auth/session', (route) =>
     route.fulfill({ status: 401, json: { error: { code: 'AUTH_UNAUTHENTICATED' } } }),
@@ -13,7 +17,18 @@ test('CodzHub brand follows the saved appearance and reduced-motion preference @
     route.fulfill({ json: { registrationOpen: false } }),
   );
   await page.goto('/');
-  await expect(page).toHaveTitle('CodzHub OPS');
+  await expect(page).toHaveTitle('CodzHub WOO');
+  await expect(page.getByRole('img', { name: 'CodzHub WOO' })).toBeVisible();
+  await expect(page.locator('link[rel="icon"][type="image/x-icon"]')).toHaveAttribute(
+    'href',
+    '/brand/CodzHub_WOO.ico',
+  );
+
+  for (const name of ['CodzHub_WOO.ico', 'CodzHub_WOO_32.png', 'CodzHub_WOO_256.png']) {
+    const icon = await page.request.get('/brand/' + name);
+    expect(icon.ok()).toBe(true);
+    expect(icon.headers()['content-type']).toMatch(/^image\//u);
+  }
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   const mark = page.locator('.ops-auth .codzhub-brand__mark');
   await expect(mark).toHaveAttribute('src', /Mark_Dark\.svg$/u);
@@ -32,4 +47,53 @@ test('CodzHub brand follows the saved appearance and reduced-motion preference @
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const a11y = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(a11y.violations).toEqual([]);
+});
+
+test('CodzHub WOO stays visible in the expanded sidebar, compact sidebar and mobile header', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const media = await page.context().newCDPSession(page);
+  await media.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }],
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.route('**/api/v1/auth/session', (route) =>
+    route.fulfill({
+      json: {
+        user: { id: 'user-1', accountId: 'store-1', email: 'owner@example.test', role: 'owner' },
+      },
+    }),
+  );
+  await page.goto('/');
+  const sidebar = page.locator('.workspace-shell__desktop-drawer');
+  const brand = sidebar.getByRole('img', { name: 'CodzHub WOO' });
+  await expect(brand).toBeVisible();
+  await expect(brand.locator('.codzhub-brand__edition')).toHaveText('WOO');
+
+  await page.getByTestId('sidebar-account-toggle').click();
+  await expect(brand).toHaveAttribute('src', '/brand/CodzHub_WOO_32.png');
+  await expect.poll(() => brand.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(32);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const header = page.getByRole('banner');
+  const compact = header.getByRole('img', { name: 'CodzHub WOO' });
+  await expect(compact).toBeVisible();
+  await expect(header).toHaveCSS('backdrop-filter', 'none');
+  await expect(header).not.toHaveCSS('background-image', 'none');
+
+  const menu = page.getByRole('button', { name: 'فتح القائمة' });
+  await menu.click();
+  const drawer = page.locator('.workspace-shell__mobile-drawer .MuiDrawer-paper');
+  await expect(drawer.getByRole('img', { name: 'CodzHub WOO' })).toBeVisible();
+  await expect(drawer).toHaveCSS('backdrop-filter', 'none');
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+  await expect(menu).toBeFocused();
+
+  await media.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }],
+  });
+  await expect(header).toHaveCSS('background-image', 'none');
+  await expect(header).toHaveCSS('backdrop-filter', 'none');
 });

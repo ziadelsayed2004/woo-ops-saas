@@ -83,7 +83,7 @@ export function LoginScreen({
         component="section"
         aria-labelledby="ops-auth-form-title"
         elevation={0}
-        className="ops-auth__card"
+        className="ops-auth__card liquid-glass liquid-glass--overlay"
       >
         <Stack component="form" onSubmit={(event) => void submit(event)} className="ops-auth__form">
           <Typography variant="h5" component="h2" id="ops-auth-form-title">

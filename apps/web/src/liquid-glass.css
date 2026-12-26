@@ -1,0 +1,20 @@
+/* The shared glass surface uses a translucent tint and steady reflected light. */
+html .liquid-glass {
+  background-color: var(--surface-navigation);
+}
+
+html :is(.liquid-glass--overlay, .MuiDialog-paper, .MuiMenu-paper, .MuiAutocomplete-paper) {
+  background-color: var(--ops-surface-dialog);
+}
+
+html
+  .MuiPaper-root:is(
+    .liquid-glass,
+    .MuiCard-root,
+    .MuiPaper-outlined,
+    .MuiDialog-paper,
+    .MuiMenu-paper,
+    .MuiAutocomplete-paper
+  ) {
+  background-image: var(--material-sheen);
+}

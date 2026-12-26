@@ -404,10 +404,7 @@ for (const viewport of [
       };
       await workspace.getByRole('button', { name: 'تسجيل مصروف' }).click();
       await expect(plans).toBeVisible();
-      await expect(page.locator('.finance-plans__backdrop')).toHaveCSS(
-        'backdrop-filter',
-        'blur(6px)',
-      );
+      await expect(page.locator('.finance-plans__backdrop')).toHaveCSS('backdrop-filter', 'none');
       await expect(plans.getByRole('heading', { name: 'المزايا في كل الباقات' })).toBeVisible();
       await expect(plans.getByRole('listitem')).toHaveCount(5);
       for (const [plan, price] of [
