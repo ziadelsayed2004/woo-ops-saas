@@ -255,14 +255,10 @@ export function useWrite() {
   const ctx = usePlus();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const last = useRef<{ payload: string; id: string } | null>(null);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
-  async function write(
-    resource: string,
-    data: unknown,
-    operationId = crypto.randomUUID() as string,
-    retry = false,
-  ) {
+  async function write(resource: string, data: unknown, specifiedId?: string, retry = false) {
     if (ctx.preview) {
       ctx.onPlans();
       return;
@@ -273,6 +269,10 @@ export function useWrite() {
     active.current = controller;
     setBusy(true);
     setError('');
+    const payload = JSON.stringify({ resource, data });
+    const operationId =
+      specifiedId ?? (last.current?.payload === payload ? last.current.id : crypto.randomUUID());
+    last.current = { payload, id: operationId };
     const path = 'operations/' + encodeURIComponent(operationId);
     try {
       let op = await request<Operation>(
@@ -295,6 +295,7 @@ export function useWrite() {
         setError(errorText(op.error ?? '', ctx.t));
         return;
       }
+      last.current = null;
       ctx.notify(ctx.t.saved);
       return op;
     } catch (e) {

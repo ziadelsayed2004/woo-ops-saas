@@ -1,4 +1,5 @@
 import './WooPlusWorkspace.css';
+import { PlusProducts } from './PlusProducts';
 import {
   PlusOverview,
   PlusDiagnostics,
@@ -228,6 +229,7 @@ function PlusManager({ onNavigate }: PlusProps) {
       <div role="tabpanel" id={'plus-panel-' + tab} aria-labelledby={'plus-tab-' + tab}>
         {tab === 'overview' && <PlusOverview go={go} shortcut={onNavigate} />}
         {tab === 'diagnostics' && <PlusDiagnostics />}
+        {tab === 'products' && <PlusProducts create={create} />}
         {tab === 'history' && <PlusHistory />}
       </div>
     </>

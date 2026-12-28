@@ -1,0 +1,21 @@
+.plus-editor-section {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.plus-editor-section + .plus-editor-section {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 18px;
+  margin-block-start: 20px;
+}
+.plus-editor-section h3 {
+  font-weight: 700;
+}
+.plus-item {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+.plus-dialog .plus-table bdi {
+  white-space: pre-wrap;
+}

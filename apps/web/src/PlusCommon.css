@@ -134,3 +134,10 @@
     padding-inline: 16px;
   }
 }
+
+.plus-dialog-wide .MuiDialog-paper {
+  max-width: 900px;
+}
+.plus-dialog .MuiDialogContent-root {
+  overflow-wrap: anywhere;
+}
