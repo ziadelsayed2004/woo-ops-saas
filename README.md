@@ -5,7 +5,9 @@ of WooCommerce data for search, filtering, exports, invoices, labels, printing a
 
 ## Product boundary
 
-- WooCommerce connectivity is read-only; `exported` and export history are local.
+- The WooCommerce sync connector stays read-only. Export flags and history remain local.
+- [CodzHub Woo Plus](docs/woo-plus-release.md) adds an optional owner-only WordPress bridge for
+  reviewed catalog changes and [Paymob monitoring](docs/woo-plus-paymob.md).
 - The optional stock movements plugin applies owner-confirmed receipts and withdrawals in WooCommerce.
 - Manual orders are local-only and never affect WooCommerce inventory.
 - SQLite is the operational database. PDF/XLSX files and backups live in a private data directory.
