@@ -104,6 +104,9 @@ export const dateTime = (value: string, locale: AppLocale) =>
     timeStyle: 'short',
   });
 export function errorText(code: string, t: PlusCopy) {
+  if (code.endsWith('TAXONOMY_UNAVAILABLE')) return t.mappedOff;
+  if (code.endsWith('DUPLICATE_TERM')) return t.duplicateTerm;
+  if (code.endsWith('INVALID_PARENT')) return t.invalidParent;
   if (code.endsWith('STALE_VERSION')) return t.stale;
   if (code.endsWith('DUPLICATE_SKU')) return t.duplicateSku;
   switch (code) {

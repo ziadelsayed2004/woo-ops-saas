@@ -1,0 +1,22 @@
+.plus-term-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: 18px;
+}
+.plus-term-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.plus-term-name span {
+  color: var(--muted);
+}
+.plus-term-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--muted);
+}

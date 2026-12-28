@@ -1287,6 +1287,21 @@
     "productName": "Product name",
     "showAll": "Show all",
     "discard": "Discard unsaved changes?",
-    "apply": "Apply"
+    "apply": "Apply",
+    "parent": "Parent category",
+    "parentHint": "Leave empty for a top-level category.",
+    "duplicateTerm": "A name or slug is already in use here. Choose another.",
+    "invalidParent": "Choose a parent outside this category’s children.",
+    "mappedOff": "Directory unavailable. Check the taxonomy settings in Connection.",
+    "linkedProducts": "Linked products",
+    "editCategory": "Edit category",
+    "editAuthor": "Edit author",
+    "editBrand": "Edit brand",
+    "authorBio": "Biography",
+    "saveStore": "Save to WooCommerce",
+    "termHelp": "Leave the slug empty to generate it from the name.",
+    "missingName": "Enter a name.",
+    "logo": "Logo",
+    "photo": "Portrait"
   }
 }

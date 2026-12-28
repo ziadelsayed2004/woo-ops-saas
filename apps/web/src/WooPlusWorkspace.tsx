@@ -1,4 +1,6 @@
 import './WooPlusWorkspace.css';
+import { PlusTerms } from './PlusTerms';
+import type { Taxonomy, Term } from './wooPlus';
 import { PlusProducts } from './PlusProducts';
 import {
   PlusOverview,
@@ -201,7 +203,9 @@ function PlusManager({ onNavigate }: PlusProps) {
   const { t } = usePlus();
   const [tab, setTab] = useState<PlusTab>('overview');
   const [create, setCreate] = useState(false);
+  const [initialFilter, filterBy] = useState<{ resource: Taxonomy; item: Term }>();
   const go: Navigate = (next, adding = false) => {
+    filterBy(undefined);
     setTab(next);
     setCreate(adding);
   };
@@ -229,7 +233,18 @@ function PlusManager({ onNavigate }: PlusProps) {
       <div role="tabpanel" id={'plus-panel-' + tab} aria-labelledby={'plus-tab-' + tab}>
         {tab === 'overview' && <PlusOverview go={go} shortcut={onNavigate} />}
         {tab === 'diagnostics' && <PlusDiagnostics />}
-        {tab === 'products' && <PlusProducts create={create} />}
+        {tab === 'products' && <PlusProducts create={create} initialFilter={initialFilter} />}
+        {(tab === 'categories' || tab === 'authors' || tab === 'brands') && (
+          <PlusTerms
+            key={tab}
+            resource={tab}
+            create={create}
+            viewProducts={(item) => {
+              go('products');
+              filterBy({ resource: tab, item });
+            }}
+          />
+        )}
         {tab === 'history' && <PlusHistory />}
       </div>
     </>
