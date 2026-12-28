@@ -87,6 +87,12 @@ export type Health = {
   paymobAvailable: boolean;
   warnings: string[];
 };
+export type PlusSetupInfo = {
+  source: 'environment' | 'saved' | 'none';
+  connections: { id: string; storeUrl: string }[];
+  connectionId?: string;
+  issue?: string;
+};
 export type PlusSession = {
   locale: AppLocale;
   t: PlusCopy;
@@ -124,6 +130,18 @@ export function errorText(code: string, t: PlusCopy) {
       return t.unauthorized;
     case 'PLUS_STORE_MISMATCH':
       return t.storeMismatch;
+    case 'PLUS_NO_CONNECTION':
+      return t.noConnection;
+    case 'PLUS_INVALID_TOKEN':
+      return t.invalidToken;
+    case 'PLUS_TOKEN_REUSED':
+      return t.tokenReused;
+    case 'PLUS_PLUGIN_MISSING':
+      return t.pluginMissing;
+    case 'PLUS_KEY_UNAVAILABLE':
+      return t.keyUnavailable;
+    case 'PLUS_ENV_CONFIGURED':
+      return t.environment;
     case 'PLUS_INVALID':
       return t.invalid;
     default:
@@ -201,7 +219,7 @@ export function listPath(
   return resource + '?' + query;
 }
 
-async function request<T>(
+export async function request<T>(
   session: PlusSession,
   path: string,
   signal: AbortSignal,
@@ -211,6 +229,7 @@ async function request<T>(
   const response = await fetch('/api/v1/woo-plus/' + path, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(body ? 45000 : 15000)]),
     cache: 'no-store',
+    redirect: 'error',
     credentials: 'same-origin',
     ...(body
       ? {
@@ -257,6 +276,7 @@ export function useQuery<T>(path: string | null, sample?: T) {
   return {
     data: preview ? sample : current?.data,
     loading: !preview && !!path && (busy || !current),
+    errorCode: current?.error,
     error: current?.error ? errorText(current.error, ctx.t) : undefined,
     reload: () => (preview ? ctx.onPlans() : setTick((x) => x + 1)),
   };

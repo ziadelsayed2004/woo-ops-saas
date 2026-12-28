@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -65,8 +65,17 @@ test('offline HTTP round trip between the API runner, SQLite and the installed W
     return json;
   };
   await bridge('/health');
-  const { call, run, unlock, store, ctx } = await plusFixture(t, bridge);
+  const pairing = {
+    encryptionKey: randomBytes(32).toString('base64'),
+    inventoryToken: '',
+    connect(accountId, url, token) {
+      if (token !== key) throw Error('Wrong lab key');
+      return { accountId, storeUrl: url, request: bridge };
+    },
+  };
+  const { call, run, unlock, store, ctx, owner } = await plusFixture(t, bridge, storeUrl, pairing);
   assert.equal((await unlock()).status, 200);
+  assert.equal((await call('setup', { connectionId: owner.connectionId, token: key })).status, 200);
   const read = async (path) => {
     const res = await call(path);
     assert.equal(res.status, 200, path + ' ' + (res.body.error?.code ?? ''));

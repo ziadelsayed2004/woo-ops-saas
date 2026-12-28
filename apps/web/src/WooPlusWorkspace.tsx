@@ -2,7 +2,8 @@ import './WooPlusWorkspace.css';
 import { PlusMedia } from './PlusMedia';
 import { PlusPaymob } from './PlusPaymob';
 import { PlusTerms } from './PlusTerms';
-import type { Taxonomy, Term } from './wooPlus';
+import type { Taxonomy, Term, PlusSetupInfo } from './wooPlus';
+import { PlusConnection } from './PlusConnection';
 import { PlusProducts } from './PlusProducts';
 import {
   PlusOverview,
@@ -166,11 +167,14 @@ export default function WooPlusWorkspace(props: PlusProps) {
             }}
           >
             {notice && (
-              <Alert severity={notice === t.saved ? 'success' : 'info'} onClose={() => notify('')}>
+              <Alert
+                severity={notice === t.saved || notice === t.setupSaved ? 'success' : 'info'}
+                onClose={() => notify('')}
+              >
                 {notice}
               </Alert>
             )}
-            <PlusManager {...props} />
+            <PlusManager {...props} initialSetup={unlocked ? access.setup : undefined} />
           </PlusContext.Provider>
         </section>
       )}
@@ -201,7 +205,20 @@ export default function WooPlusWorkspace(props: PlusProps) {
   );
 }
 
-function PlusManager({ onNavigate, onOpenOrder }: PlusProps) {
+function PlusManager({
+  onNavigate,
+  onOpenOrder,
+  initialSetup,
+}: PlusProps & { initialSetup: PlusSetupInfo | undefined }) {
+  const [setup, setSetup] = useState(initialSetup);
+  const [connectionVersion, setConnectionVersion] = useState(0);
+  const connection = {
+    setup,
+    onSetup: (next: PlusSetupInfo) => {
+      setSetup(next);
+      setConnectionVersion((version) => version + 1);
+    },
+  };
   const { t, locale, csrfToken, preview, onLocked, onPlans } = usePlus();
   const [tab, setTab] = useState<PlusTab>('overview');
   const [create, setCreate] = useState(false);
@@ -211,6 +228,8 @@ function PlusManager({ onNavigate, onOpenOrder }: PlusProps) {
     setTab(next);
     setCreate(adding);
   };
+  if (!preview && (setup?.source === 'none' || setup?.issue))
+    return <PlusConnection {...connection} />;
   return (
     <>
       <Tabs
@@ -233,8 +252,10 @@ function PlusManager({ onNavigate, onOpenOrder }: PlusProps) {
         ))}
       </Tabs>
       <div role="tabpanel" id={'plus-panel-' + tab} aria-labelledby={'plus-tab-' + tab}>
-        {tab === 'overview' && <PlusOverview go={go} shortcut={onNavigate} />}
-        {tab === 'diagnostics' && <PlusDiagnostics />}
+        {tab === 'overview' && (
+          <PlusOverview key={connectionVersion} {...connection} go={go} shortcut={onNavigate} />
+        )}
+        {tab === 'diagnostics' && <PlusDiagnostics key={connectionVersion} {...connection} />}
         {tab === 'products' && <PlusProducts create={create} initialFilter={initialFilter} />}
         {(tab === 'categories' || tab === 'authors' || tab === 'brands') && (
           <PlusTerms

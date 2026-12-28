@@ -21,6 +21,15 @@ CREATE INDEX plus_job ON plus_operations(account_id,job_id);
 `,
 };
 
+export const plusSetupMigration = {
+  version: 35,
+  name: 'woo-plus-pairing',
+  sql: `
+ALTER TABLE connections ADD COLUMN encrypted_plus_token TEXT;
+CREATE UNIQUE INDEX plus_paired_store ON connections(account_id) WHERE encrypted_plus_token IS NOT NULL;
+`,
+};
+
 // Legacy mirrors may lack a status. Never offer unpublished books (or their variations)
 // in the public catalog or the local manual order import.
 export const publicCatalogFilter = `(kind NOT IN ('product','variation') OR
@@ -80,6 +89,42 @@ export class PlusRepository {
     if (!member || ctx.role !== 'owner' || !ctx.actorId) throw Error('PLUS_PERMISSION_DENIED');
     return String(member.actor);
   }
+  // Only the owner setup flow reads this envelope. Connection summaries never include it.
+  savedPairing(ctx: AccountContext) {
+    this.owner(ctx);
+    const row = this.db
+      .prepare(
+        "SELECT id, encrypted_plus_token FROM connections WHERE account_id=? AND platform='woocommerce' AND encrypted_plus_token IS NOT NULL",
+      )
+      .get(ctx.accountId);
+    return row
+      ? { connectionId: String(row.id), envelope: String(row.encrypted_plus_token) }
+      : undefined;
+  }
+
+  savePairing(ctx: AccountContext, connectionId: string, envelope: string, previous?: string) {
+    this.db.transaction(() => {
+      if (this.savedPairing(ctx)?.envelope !== previous) throw Error('PLUS_CONFLICT');
+      const now = new Date().toISOString();
+      this.db
+        .prepare(
+          'UPDATE connections SET encrypted_plus_token=NULL WHERE account_id=? AND encrypted_plus_token IS NOT NULL',
+        )
+        .run(ctx.accountId);
+      const result = this.db
+        .prepare(
+          "UPDATE connections SET encrypted_plus_token=?, updated_at=? WHERE id=? AND account_id=? AND platform='woocommerce' AND status IN ('active','connected')",
+        )
+        .run(envelope, now, connectionId, ctx.accountId);
+      if (result.changes !== 1) throw Error('PLUS_STORE_MISMATCH');
+      this.db
+        .prepare(
+          "INSERT INTO audit_events(id,account_id,actor_id,action,target_type,target_id,summary_json,correlation_id,created_at) VALUES (?,?,?,'woo-plus.paired','connection',?,'{}',?,?)",
+        )
+        .run(randomUUID(), ctx.accountId, ctx.actorId, connectionId, ctx.correlationId, now);
+    })();
+  }
+
   isActive(ctx: AccountContext, binding: string) {
     return !!this.db
       .prepare(

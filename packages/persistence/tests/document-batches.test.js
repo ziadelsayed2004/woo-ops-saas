@@ -68,7 +68,7 @@ const worker = { accountId, correlationId: randomUUID() };
 const checksum = (value) => createHash('sha256').update(value).digest('hex');
 
 test('document batches snapshot orders/templates, isolate items, and support partial retry', () => {
-  assert.equal(schemaVersion, 34);
+  assert.equal(schemaVersion, 35);
   const batch = store.createDocumentBatch(context, {
     selectionId: selection.id,
     action: 'generate-invoice',

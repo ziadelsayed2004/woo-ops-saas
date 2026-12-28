@@ -39,7 +39,7 @@ export const product = {
 export const term = { name: 'Books', slug: '', description: '', imageId: 0, parent: 0 };
 export const command = (data = product) => ({ operationId: randomUUID(), data });
 
-export async function plusFixture(t, request, url = storeUrl) {
+export async function plusFixture(t, request, url = storeUrl, pairing) {
   const store = new SqliteStore(':memory:');
   const db = store.db;
   const now = new Date().toISOString();
@@ -99,7 +99,8 @@ export async function plusFixture(t, request, url = storeUrl) {
     csrf: (req) => req.header('x-csrf') === 'yes',
     context,
     error: (res, status, code) => res.status(status).json({ error: { code } }),
-    bridge: { accountId: owner.accountId, storeUrl: url, request },
+    bridge: pairing ? undefined : { accountId: owner.accountId, storeUrl: url, request },
+    pairing,
   });
   registerPlusPaymob(app, {
     db: db.native,

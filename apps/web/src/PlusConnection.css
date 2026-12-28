@@ -1,0 +1,33 @@
+.plus-setup.MuiPaper-root {
+  max-inline-size: 800px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.plus-setup .MuiAlert-message {
+  min-inline-size: 0;
+}
+.plus-setup-store,
+.plus-setup-steps {
+  margin: 0;
+  padding: 14px 16px;
+  background: var(--surface-soft);
+  border-radius: var(--radius-sm);
+}
+.plus-setup-steps {
+  padding-inline-start: 36px;
+  line-height: 1.75;
+}
+.plus-setup-steps li + li {
+  margin-block-start: 8px;
+}
+.plus-setup-steps li::marker {
+  color: var(--primary);
+  font-weight: 700;
+}
+.plus-setup .MuiButton-root {
+  min-block-size: 42px;
+}
+@media (max-width: 600px) {
+  .plus-setup .MuiButton-root {
+    inline-size: 100%;
+  }
+}

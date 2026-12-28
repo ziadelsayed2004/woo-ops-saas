@@ -119,7 +119,7 @@ import { migrateLegacyHostingerDatabase } from './legacy-hostinger-migration.js'
 import { purgeAccountPrivateFiles } from './account-reset-files.js';
 import { FinanceRepository, InventoryRepository } from '@woo-ops/persistence';
 import { readFinancePin, registerFinanceRoutes } from './finance.js';
-import { readPlusBridge } from './plus-bridge.js';
+import { readPlusConfig } from './plus-bridge.js';
 import { registerPlusPaymob } from './plus-paymob.js';
 import { registerWooPlus } from './woo-plus.js';
 import { readInventoryBridge, registerInventoryRoutes } from './inventory.js';
@@ -430,7 +430,7 @@ const documentFormatForAction = (
         : undefined;
 
 const inventoryBridge = readInventoryBridge();
-const plusBridge = readPlusBridge();
+const { bridge: plusBridge, pairing } = readPlusConfig();
 const configuredStoreOrigin =
   'storeUrl' in inventoryBridge ? new URL(inventoryBridge.storeUrl).origin : undefined;
 const catalogImageOrigin =
@@ -438,7 +438,7 @@ const catalogImageOrigin =
     ? configuredStoreOrigin
     : undefined;
 
-const imageOrigins = [
+const configuredImageOrigins = [
   ...new Set(
     [catalogImageOrigin, plusBridge ? new URL(plusBridge.storeUrl).origin : undefined].filter(
       (origin) => origin && /^https:\/\/[a-z0-9.-]+$/iu.test(origin),
@@ -446,7 +446,29 @@ const imageOrigins = [
   ),
 ].join(' ');
 app.disable('x-powered-by');
-app.use((_request, response, next) => {
+app.use((request, response, next) => {
+  // A paired store can serve product images without a server-wide Plus URL.
+  let imageOrigins = configuredImageOrigins;
+  if (
+    !plusBridge &&
+    request.method === 'GET' &&
+    (workspacePaths.includes(request.path) || request.path === '/')
+  ) {
+    response.vary('Cookie');
+    const user = currentRequestUser(request);
+    if (user?.role === 'owner') {
+      const sites = store.listConnections(operationContext(user, response)).flatMap((c) => {
+        if (c.platform !== 'woocommerce' || c.status !== 'active') return [];
+        try {
+          const origin = canonicalizeStoreUrl(c.storeUrl).origin;
+          return /^https:\/\/[a-z0-9.-]+$/iu.test(origin) ? [origin] : [];
+        } catch {
+          return [];
+        }
+      });
+      imageOrigins = [...new Set([configuredImageOrigins, ...sites].filter(Boolean))].join(' ');
+    }
+  }
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('X-Frame-Options', 'DENY');
   response.setHeader('Referrer-Policy', 'no-referrer');
@@ -584,6 +606,7 @@ const inventoryAccess = registerInventoryRoutes(app, {
 const plusAccess = registerWooPlus(app, {
   store,
   bridge: plusBridge,
+  pairing,
   pinAttempts: financeRepository,
   verifyPin: verifyFinancePin,
   user: authenticatedUser,

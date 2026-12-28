@@ -1,4 +1,5 @@
 import './PlusOverview.css';
+import { PlusConnection, type ConnectionProps } from './PlusConnection';
 import { useState } from 'react';
 import { Alert, Button, Chip, Paper, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
@@ -53,7 +54,8 @@ const OperationStatus = ({ op }: { op: Operation }) => {
 export function PlusOverview({
   go,
   shortcut,
-}: {
+  ...connection
+}: ConnectionProps & {
   go: Navigate;
   shortcut: (tab: 'catalog' | 'finance') => void;
 }) {
@@ -84,6 +86,19 @@ export function PlusOverview({
   });
   const history = useQuery<Page<Operation>>(listPath('operations', 1, {}, 5), sampleHistory(t));
   const health = useHealth();
+  const issue = [health, q, pay, history].find(
+    ({ errorCode }) =>
+      errorCode &&
+      [
+        'PLUS_NOT_CONFIGURED',
+        'PLUS_NO_CONNECTION',
+        'PLUS_UNAUTHORIZED',
+        'PLUS_STORE_MISMATCH',
+        'PLUS_PLUGIN_MISSING',
+        'PLUS_KEY_UNAVAILABLE',
+      ].includes(errorCode),
+  )?.errorCode;
+  if (!preview && issue) return <PlusConnection {...connection} issue={issue} />;
   const actions = [
     ['products', 'newProduct'],
     ['categories', 'newCategory'],
@@ -230,61 +245,66 @@ function useHealth() {
     warnings: [],
   });
 }
-export function PlusDiagnostics() {
-  const { t } = usePlus();
+export function PlusDiagnostics(connection: ConnectionProps) {
+  const { t, preview } = usePlus();
   const query = useHealth();
   const info = query.data;
+  if (!preview && query.errorCode)
+    return <PlusConnection {...connection} issue={query.errorCode} />;
   return (
-    <Paper className="plus-card" variant="outlined">
-      <div className="plus-row">
-        <Typography component="h2">{t.diagnostics}</Typography>
-        <Button onClick={query.reload} startIcon={<Refresh />} disabled={query.loading}>
-          {t.check}
-        </Button>
-      </div>
-      <QueryState query={query} />
-      {info && (
-        <>
-          <ul className="plus-rows">
-            {(
-              [
-                'storeUrl',
-                'version',
-                'wordpressVersion',
-                'wooVersion',
-                'authorSource',
-                'brandSource',
-                'stockReady',
-                'paymobAvailable',
-              ] as const
-            ).map((key) => {
-              const value = info[key];
-              return (
-                <li className="plus-row" key={key}>
-                  <strong>
-                    {key === 'version'
-                      ? 'CodzHub Woo Plus'
-                      : key === 'wordpressVersion'
-                        ? 'WordPress'
-                        : key === 'wooVersion'
-                          ? 'WooCommerce'
-                          : t[key]}
-                  </strong>
-                  <bdi>
-                    {typeof value === 'boolean' ? (value ? t.yes : t.no) : value || t.unknown}
-                  </bdi>
-                </li>
-              );
-            })}
-          </ul>
-          {info.warnings.map((message) => (
-            <Alert severity="warning" key={message}>
-              {message}
-            </Alert>
-          ))}
-        </>
-      )}
-    </Paper>
+    <div className="plus-grid">
+      <Paper className="plus-card" variant="outlined">
+        <div className="plus-row">
+          <Typography component="h2">{t.diagnostics}</Typography>
+          <Button onClick={query.reload} startIcon={<Refresh />} disabled={query.loading}>
+            {t.check}
+          </Button>
+        </div>
+        <QueryState query={query} />
+        {info && (
+          <>
+            <ul className="plus-rows">
+              {(
+                [
+                  'storeUrl',
+                  'version',
+                  'wordpressVersion',
+                  'wooVersion',
+                  'authorSource',
+                  'brandSource',
+                  'stockReady',
+                  'paymobAvailable',
+                ] as const
+              ).map((key) => {
+                const value = info[key];
+                return (
+                  <li className="plus-row" key={key}>
+                    <strong>
+                      {key === 'version'
+                        ? 'CodzHub Woo Plus'
+                        : key === 'wordpressVersion'
+                          ? 'WordPress'
+                          : key === 'wooVersion'
+                            ? 'WooCommerce'
+                            : t[key]}
+                    </strong>
+                    <bdi>
+                      {typeof value === 'boolean' ? (value ? t.yes : t.no) : value || t.unknown}
+                    </bdi>
+                  </li>
+                );
+              })}
+            </ul>
+            {info.warnings.map((message) => (
+              <Alert severity="warning" key={message}>
+                {message}
+              </Alert>
+            ))}
+          </>
+        )}
+      </Paper>
+      {!preview && info && connection.setup && <PlusConnection {...connection} />}
+    </div>
   );
 }
 

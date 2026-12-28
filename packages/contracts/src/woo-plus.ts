@@ -211,6 +211,13 @@ export const plusPage = (key: PlusResource) =>
     page: id,
     pages: optionalId,
   });
+export const plusPairingInput = z.strictObject({
+  connectionId: z.string().min(1).max(256),
+  token: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_~+.\/-]{32,256}={0,2}$/),
+});
 export const plusHealth = z.object({
   version: text,
   wooVersion: text,

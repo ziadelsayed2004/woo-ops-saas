@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { canonicalizeStoreUrl } from '@woo-ops/connectors';
+import { plusPairingInput } from '@woo-ops/contracts';
 import { wordpressRequest } from './wordpress-request.js';
 
 export type PlusBridge = {
@@ -16,29 +17,41 @@ export class BridgeError extends Error {
     super(code);
   }
 }
-export const readPlusBridge = (
-  path = new URL('../../../.env', import.meta.url),
-): PlusBridge | undefined => {
+export type PlusPairing = {
+  encryptionKey: string;
+  inventoryToken: string;
+  connect: (accountId: string, storeUrl: string, token: string) => PlusBridge;
+};
+
+export const readPlusConfig = (path = new URL('../../../.env', import.meta.url)) => {
   const env = existsSync(path) ? parseEnv(readFileSync(path, 'utf8')) : {};
-  const accountId = (process.env.WOO_OPS_PLUS_ACCOUNT_ID ?? env.WOO_OPS_PLUS_ACCOUNT_ID)?.trim();
-  const token = (process.env.WOO_OPS_PLUS_TOKEN ?? env.WOO_OPS_PLUS_TOKEN)?.trim();
-  const base =
-    (process.env.WOO_OPS_PLUS_STORE_URL ?? env.WOO_OPS_PLUS_STORE_URL)?.trim() ||
-    (process.env.WOO_OPS_INVENTORY_STORE_URL ?? env.WOO_OPS_INVENTORY_STORE_URL)?.trim();
+  const value = (name: string) => (process.env[name] ?? env[name] ?? '').trim();
+  const accountId = value('WOO_OPS_PLUS_ACCOUNT_ID');
+  const token = value('WOO_OPS_PLUS_TOKEN');
+  const base = value('WOO_OPS_PLUS_STORE_URL') || value('WOO_OPS_INVENTORY_STORE_URL');
+  const pairing: PlusPairing = {
+    inventoryToken: value('WOO_OPS_INVENTORY_TOKEN'),
+    encryptionKey: value('TOKEN_ENCRYPTION_KEY'),
+    connect: createPlusBridge,
+  };
+  let bridge: PlusBridge | undefined;
   if (
-    !accountId ||
-    !base ||
-    !token ||
-    !/^[A-Za-z0-9_~+.\/-]{32,256}={0,2}$/.test(token) ||
-    token === (process.env.WOO_OPS_INVENTORY_TOKEN ?? env.WOO_OPS_INVENTORY_TOKEN)?.trim()
-  )
-    return;
-  let storeUrl: string;
-  try {
-    storeUrl = canonicalizeStoreUrl(base).href;
-  } catch {
-    return;
+    accountId &&
+    base &&
+    token !== pairing.inventoryToken &&
+    plusPairingInput.safeParse({ connectionId: accountId, token }).success
+  ) {
+    try {
+      bridge = createPlusBridge(accountId, base, token);
+    } catch {
+      // Incomplete environment settings can be repaired by a verified pairing.
+    }
   }
+  return { bridge, pairing };
+};
+
+function createPlusBridge(accountId: string, base: string, token: string): PlusBridge {
+  const storeUrl = canonicalizeStoreUrl(base).href;
   return {
     accountId,
     storeUrl,
@@ -73,4 +86,4 @@ export const readPlusBridge = (
       throw new BridgeError(503, 'PLUS_UNAVAILABLE');
     },
   };
-};
+}

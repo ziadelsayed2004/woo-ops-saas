@@ -1,5 +1,5 @@
 import { SqliteDatabase } from './sqlite.js';
-import { plusMigration, publicCatalogFilter } from './woo-plus.js';
+import { plusMigration, plusSetupMigration, publicCatalogFilter } from './woo-plus.js';
 export * from './plus-paymob.js';
 export { PlusRepository } from './woo-plus.js';
 import { inventoryMigration } from './inventory.js';
@@ -1926,7 +1926,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = plusMigration.version;
+export const schemaVersion = plusSetupMigration.version;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2659,6 +2659,7 @@ const migrations: readonly Migration[] = [
   financeGatewayMigration,
   inventoryMigration,
   plusMigration,
+  plusSetupMigration,
 ];
 
 const MAX_SELECTION_IDS = 5_000;
@@ -4129,7 +4130,7 @@ export class SqliteStore {
     const now = new Date().toISOString();
     const result = this.db
       .prepare(
-        `UPDATE connections SET status = 'disabled', encrypted_credentials = NULL,
+        `UPDATE connections SET status = 'disabled', encrypted_credentials = NULL, encrypted_plus_token = NULL,
            encrypted_webhook_secret = NULL, sync_status = 'idle', sync_finished_at = ?, updated_at = ?
          WHERE account_id = ? AND id = ?`,
       )

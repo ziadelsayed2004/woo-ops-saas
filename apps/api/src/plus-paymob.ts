@@ -144,7 +144,11 @@ export function registerPlusPaymob(
   deps: {
     guard: (req: Request, res: Response) => Access | null;
     db: DatabaseSync;
-    bridge: (path: string, body?: unknown) => Promise<unknown>;
+    bridge: (
+      path: string,
+      body: unknown,
+      scope: { context: AccountContext; connectionId: string },
+    ) => Promise<unknown>;
     error: (res: Response, status: number, code: string, message: string) => void;
   },
 ) {
@@ -186,7 +190,9 @@ export function registerPlusPaymob(
     });
   };
   route('get', '/status', async (_req, res, { context, connectionId }, active) => {
-    const info = statusSchema.parse(await deps.bridge('/paymob/status'));
+    const info = statusSchema.parse(
+      await deps.bridge('/paymob/status', undefined, { context, connectionId }),
+    );
     if (!active()) return;
     const { lastPaidAt, lastVerifiedAt, lastVerifiedPaidAt } = repo.latest(context, connectionId);
     res.json({
@@ -201,7 +207,9 @@ export function registerPlusPaymob(
   route('post', '/sync', async (req, res, { context, connectionId }, active) => {
     if (!z.strictObject({}).safeParse(req.body).success) return error(res, 400, 'PAYMOB_INPUT');
     const since = repo.latest(context, connectionId).seq;
-    const { items, more } = eventsSchema.parse(await deps.bridge('/paymob/events', { since }));
+    const { items, more } = eventsSchema.parse(
+      await deps.bridge('/paymob/events', { since }, { context, connectionId }),
+    );
     if (!active()) return;
     if (
       (more && !items.length) ||
@@ -214,7 +222,9 @@ export function registerPlusPaymob(
   route('post', '/inquire', async (req, res, { context, connectionId }, active) => {
     const body = z.strictObject({ transactionId }).safeParse(req.body);
     if (!body.success) return error(res, 400, 'PAYMOB_INPUT');
-    const fact = factSchema.parse(await deps.bridge('/paymob/inquire', body.data));
+    const fact = factSchema.parse(
+      await deps.bridge('/paymob/inquire', body.data, { context, connectionId }),
+    );
     if (!active()) return;
     if (fact.transactionId !== body.data.transactionId)
       return error(res, 502, 'PAYMOB_UNAVAILABLE');

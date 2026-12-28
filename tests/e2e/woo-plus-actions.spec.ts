@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { blankProduct } from '../../apps/web/src/plusProduct';
-import type { Operation, Product, Term } from '../../apps/web/src/wooPlus';
+import type { Operation, PlusSetupInfo, Product, Term } from '../../apps/web/src/wooPlus';
 
 const png =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPoMZcCAAIwAN7BAIaEAAAAAElFTkSuQmCC';
@@ -14,7 +14,7 @@ const paged = (items: unknown[]) => ({
 type Write = { resource: string; operationId: string; data: Record<string, unknown> };
 const now = '2026-12-02T09:00:00Z';
 
-async function mockPlus(page: Page, locked = false) {
+async function mockPlus(page: Page, locked = false, setup?: PlusSetupInfo, arabic = false) {
   const calls: string[] = [];
   const writes: Write[] = [];
   const operations: Operation[] = [];
@@ -50,9 +50,13 @@ async function mockPlus(page: Page, locked = false) {
   const inquiries: string[] = [];
   let dropNext = false;
   let failNext = false;
-  await page.addInitScript(() => {
-    document.cookie = 'woo_ops_csrf=test-csrf; path=/';
-  });
+  await page.addInitScript(
+    (locale) => {
+      document.cookie = 'woo_ops_csrf=test-csrf; path=/';
+      localStorage.setItem('woo-ops-locale', locale);
+    },
+    arabic ? 'ar' : 'en',
+  );
   await page.route('**/api/v1/**', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -69,7 +73,12 @@ async function mockPlus(page: Page, locked = false) {
     if (post && req.headers()['x-csrf-token'] !== 'test-csrf')
       return json({ error: { code: 'PLUS_PERMISSION_DENIED' } }, 403);
     const access = () =>
-      json({ configured: true, unlocked: !locked, expiresAt: locked ? null : Date.now() + 900000 });
+      json({
+        configured: true,
+        unlocked: !locked,
+        expiresAt: locked ? null : Date.now() + 900000,
+        setup: locked ? undefined : setup,
+      });
     if (key === 'access') return access();
     if (key === 'unlock') {
       if (req.postDataJSON().pin !== '123456')
@@ -82,6 +91,15 @@ async function mockPlus(page: Page, locked = false) {
       return route.fulfill({ status: 204 });
     }
     if (locked) return json({ error: { code: 'PLUS_LOCKED' } }, 403);
+    if (setup && key === 'setup') {
+      if (!post) return json(setup);
+      const { connectionId, token } = req.postDataJSON();
+      if (url.search || setup.source === 'environment' || connectionId !== 'store-2')
+        return json({ error: { code: 'PLUS_INVALID' } }, 400);
+      if (token !== 'a'.repeat(64)) return json({ error: { code: 'PLUS_UNAUTHORIZED' } }, 502);
+      setup = { source: 'saved', connectionId, connections: setup.connections };
+      return json(setup);
+    }
     if (key === 'overview')
       return json({
         total: 1,
@@ -214,8 +232,9 @@ async function mockPlus(page: Page, locked = false) {
     return json({ ...op, status: key === 'products' ? 'pending' : 'succeeded' }, 202);
   });
   await page.goto('/woo-plus');
-  await page.getByRole('button', { name: 'English' }).click();
-  await expect(page.getByRole('heading', { name: 'Store management', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: arabic ? 'إدارة المتجر' : 'Store management', exact: true }),
+  ).toBeVisible({ timeout: 25_000 });
   return {
     calls,
     writes,
@@ -228,6 +247,104 @@ async function mockPlus(page: Page, locked = false) {
     },
   };
 }
+
+type Store = PlusSetupInfo['connections'][number];
+const stores: [Store, Store] = [
+  { id: 'store-1', storeUrl: 'https://first.test/' },
+  { id: 'store-2', storeUrl: 'https://sandbox.test/shop' },
+];
+
+test('Plus setup after PIN verifies the selected store and clears keys on failure and success', async ({
+  page,
+}) => {
+  const { calls } = await mockPlus(page, true, {
+    source: 'none',
+    connections: stores,
+    issue: 'PLUS_NOT_CONFIGURED',
+  });
+  const panel = page.getByTestId('plus-setup');
+  await expect(panel).toHaveCount(0);
+  await page.locator('#plus-pin').fill('123456');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await expect(panel).toBeVisible();
+  expect(calls.filter((key) => !['access', 'unlock'].includes(key))).toEqual([]);
+  await expect(panel.getByRole('alert')).toHaveCount(1);
+  const save = panel.getByRole('button', { name: 'Verify and save' });
+  const key = panel.locator('input[type=password]');
+  await expect(save).toBeDisabled();
+  await expect(key).toBeDisabled();
+  await panel.getByRole('combobox').click();
+  await page.getByRole('option', { name: stores[1].storeUrl }).click();
+  await expect(panel.getByRole('link')).toHaveAttribute(
+    'href',
+    'https://sandbox.test/shop/wp-admin/admin.php?page=codzhubwooplus',
+  );
+  await key.fill('123456');
+  await save.click();
+  await expect(panel.getByRole('alert')).toContainText('at least 32 characters');
+  expect(calls).not.toContain('setup');
+  await key.fill('b'.repeat(64));
+  await save.click();
+  await expect(panel.getByRole('alert')).toContainText('rejected the Plus key');
+  await expect(key).toHaveValue('');
+  await key.fill('a'.repeat(64));
+  await save.click();
+  await expect(page.getByText('Chemistry')).toBeVisible();
+  await expect(page.getByText('Store verified and Plus key saved.')).toBeVisible();
+  expect(calls.filter((k) => k.startsWith('setup'))).toEqual(['setup', 'setup']);
+  expect(
+    await page.evaluate(() =>
+      [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)].every(
+        (v) => !v.includes('a'.repeat(64)) && !v.includes('b'.repeat(64)),
+      ),
+    ),
+  ).toBeTruthy();
+  await page.getByTestId('plus-tab-diagnostics').click();
+  await panel.getByRole('button', { name: 'Update connection' }).click();
+  await expect(key).toHaveValue('');
+  await panel.getByRole('combobox').click();
+  await page.getByRole('option', { name: stores[0].storeUrl }).click();
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await expect(panel.getByText(stores[1].storeUrl)).toBeVisible();
+  await page.getByRole('button', { name: 'Lock store management' }).click();
+  await expect(panel).toHaveCount(0);
+});
+
+test('Plus setup handles no store and refreshes active connections on Arabic phones', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const setup: PlusSetupInfo = { source: 'none', connections: [], issue: 'PLUS_NO_CONNECTION' };
+  await mockPlus(page, false, setup, true);
+  const panel = page.getByTestId('plus-setup');
+  await expect(panel.getByRole('link')).toHaveAttribute('href', '/connections');
+  await expect(panel.locator('input')).toHaveCount(0);
+  setup.connections = [stores[1]];
+  setup.issue = 'PLUS_NOT_CONFIGURED';
+  await panel.getByRole('button', { name: 'تحديث' }).click();
+  await expect(panel.getByText(stores[1].storeUrl)).toBeVisible();
+  await expect(panel.locator('input[type=password]')).toBeEnabled();
+  await expect(panel).toContainText('إنشاء مفتاح الربط');
+  expect(
+    await panel.evaluate(
+      (n) =>
+        n.scrollWidth <= n.clientWidth + 1 && n.getBoundingClientRect().width <= window.innerWidth,
+    ),
+  ).toBeTruthy();
+});
+
+test('Plus diagnostics keeps a server-managed connection read-only', async ({ page }) => {
+  const { calls } = await mockPlus(page, false, {
+    source: 'environment',
+    connections: stores,
+    connectionId: 'store-1',
+  });
+  await page.getByTestId('plus-tab-diagnostics').click();
+  const panel = page.getByTestId('plus-setup');
+  await expect(panel).toContainText('OPS server manages this connection');
+  await expect(panel.locator('input')).toHaveCount(0);
+  expect(calls).not.toContain('setup');
+});
 
 test('Plus preview exposes only two checkout plans and unlocks with a six-digit PIN', async ({
   page,

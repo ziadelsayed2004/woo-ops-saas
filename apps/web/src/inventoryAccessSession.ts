@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { PlusSetupInfo } from './wooPlus';
 
 export type InventoryAccess =
   | { status: 'checking' | 'unavailable' }
   | { status: 'locked'; configured: boolean; expired?: boolean }
-  | { status: 'unlocked'; expiresAt: number };
+  | { status: 'unlocked'; expiresAt: number; setup?: PlusSetupInfo };
+
+type GrantResponse = {
+  unlocked?: boolean;
+  configured?: boolean;
+  expiresAt?: number | null;
+  setup?: PlusSetupInfo;
+};
 
 type PinError = 'invalidPin' | 'rateLimited' | 'unavailable';
 
@@ -54,18 +62,18 @@ export function usePinGrant(enabled: boolean, csrf: () => string, area: 'invento
           signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
         });
         if (!response.ok) throw await inventoryApiError(response);
-        const body = (await response.json()) as {
-          unlocked?: boolean;
-          configured?: boolean;
-          expiresAt?: number | null;
-        };
+        const body = (await response.json()) as GrantResponse;
         if (signal.aborted) return;
         setAccess(
           body.unlocked === true &&
             typeof body.expiresAt === 'number' &&
             Number.isFinite(body.expiresAt) &&
             body.expiresAt > Date.now()
-            ? { status: 'unlocked', expiresAt: body.expiresAt }
+            ? {
+                status: 'unlocked',
+                expiresAt: body.expiresAt,
+                ...(area === 'woo-plus' && body.setup && { setup: body.setup }),
+              }
             : { status: 'locked', configured: body.configured === true },
         );
       } catch {
@@ -100,7 +108,7 @@ export function usePinGrant(enabled: boolean, csrf: () => string, area: 'invento
     try {
       const response = await submit('unlock', pin);
       if (!response.ok) throw await inventoryApiError(response);
-      const body = (await response.json()) as { unlocked?: boolean; expiresAt?: number };
+      const body = (await response.json()) as GrantResponse;
       if (
         body.unlocked !== true ||
         typeof body.expiresAt !== 'number' ||
@@ -108,7 +116,11 @@ export function usePinGrant(enabled: boolean, csrf: () => string, area: 'invento
         body.expiresAt <= Date.now()
       )
         return 'unavailable';
-      setAccess({ status: 'unlocked', expiresAt: body.expiresAt });
+      setAccess({
+        status: 'unlocked',
+        expiresAt: body.expiresAt,
+        ...(area === 'woo-plus' && body.setup && { setup: body.setup }),
+      });
       return null;
     } catch (error) {
       if (error instanceof Error) {

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: CodzHub Woo Plus
  * Description: Owner-approved catalog, media and stock operations for CodzHub WOO with payment diagnostics.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Requires Plugins: woocommerce
  * Requires PHP: 7.4
  * Author: CodzHub
@@ -10,6 +10,7 @@
  */
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/pairing.php';
 require_once __DIR__ . '/inventory.php';
 require_once __DIR__ . '/directories.php';
 require_once __DIR__ . '/products.php';
@@ -27,7 +28,7 @@ final class CodzHub_Woo_Plus {
 	private const MIME = array( 'jpg|jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp' );
 	private const STATUS = array( 'publish', 'draft', 'pending', 'private' );
 	private const API = 'codzhubwooplus/v1';
-	private const VERSION = '1.0.0';
+	private const VERSION = '1.0.1';
 	private const UUID = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
 	private static $warnings = array();
 	private static $touched = array();
@@ -65,10 +66,7 @@ final class CodzHub_Woo_Plus {
 	}
 
 	public static function authorize( WP_REST_Request $request ) {
-		$key = defined( 'WOO_OPS_PLUS_TOKEN' ) ? WOO_OPS_PLUS_TOKEN : '';
-		if ( is_string( $key ) && preg_match( '/^\S{32,512}$/D', $key )
-			&& ( ! defined( 'WOO_OPS_INVENTORY_TOKEN' ) || WOO_OPS_INVENTORY_TOKEN !== $key )
-			&& hash_equals( 'Bearer ' . $key, (string) $request->get_header( 'authorization' ) ) ) {
+		if ( CodzHub_Plus_Pairing::accepts( (string) $request->get_header( 'authorization' ) ) ) {
 			return true;
 		}
 		return new WP_Error( 'PLUS_UNAUTHORIZED', 'Invalid store credentials.', array( 'status' => 401 ) );
@@ -298,3 +296,5 @@ add_action( 'plugins_loaded', array( CodzHub_Woo_Plus::class, 'boot' ) );
 add_action( 'init', array( CodzHub_Woo_Plus::class, 'directories' ), 50 );
 add_action( 'rest_api_init', array( CodzHub_Woo_Plus::class, 'routes' ) );
 add_filter( 'rest_post_dispatch', array( CodzHub_Woo_Plus::class, 'no_cache' ), 10, 3 );
+add_action( 'admin_menu', array( CodzHub_Plus_Pairing::class, 'menu' ), 99 );
+add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), array( CodzHub_Plus_Pairing::class, 'links' ) );

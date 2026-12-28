@@ -24,7 +24,8 @@ import {
   type FinanceRepository,
   type SqliteStore,
 } from '@woo-ops/persistence';
-import { BridgeError, type PlusBridge } from './plus-bridge.js';
+import { BridgeError, type PlusBridge, type PlusPairing } from './plus-bridge.js';
+import { PlusSetup } from './plus-setup.js';
 
 type User = { accountId: string; id: string; role: string };
 type Deps = {
@@ -32,6 +33,7 @@ type Deps = {
   pinAttempts: Pick<FinanceRepository, 'unlock'>;
   verifyPin: ((pin: string) => boolean) | undefined;
   bridge: PlusBridge | undefined;
+  pairing?: PlusPairing;
   user: (req: Request, res: Response) => User | null;
   binding: (req: Request) => string | undefined;
   csrf: (req: Request) => boolean;
@@ -52,6 +54,12 @@ const errors: Record<string, number> = {
   PLUS_UNAUTHORIZED: 502,
   PLUS_PERMISSION_DENIED: 403,
   PLUS_NOT_CONFIGURED: 503,
+  PLUS_KEY_UNAVAILABLE: 503,
+  PLUS_NO_CONNECTION: 409,
+  PLUS_INVALID_TOKEN: 400,
+  PLUS_TOKEN_REUSED: 400,
+  PLUS_ENV_CONFIGURED: 409,
+  PLUS_PLUGIN_MISSING: 502,
   PLUS_STORE_MISMATCH: 409,
   PLUS_PIN_INVALID: 400,
   PLUS_PIN_THROTTLED: 429,
@@ -136,27 +144,15 @@ export function registerWooPlus(app: Express, deps: Deps) {
     }
     return { context, key, binding, grant, now };
   };
-  const connectionFor = (ctx: AccountContext) => {
-    if (!deps.bridge) throw Error('PLUS_NOT_CONFIGURED');
-    if (deps.bridge.accountId !== ctx.accountId) throw Error('PLUS_STORE_MISMATCH');
-    const active = deps.store.listConnections(ctx).filter((c) => {
-      if (c.platform !== 'woocommerce' || c.status !== 'active') return false;
-      try {
-        return canonicalizeStoreUrl(c.storeUrl).href === deps.bridge?.storeUrl;
-      } catch {
-        return false;
-      }
-    });
-    if (active.length !== 1) throw Error('PLUS_STORE_MISMATCH');
-    return active[0]!.id;
-  };
+  const setup = new PlusSetup(deps.store, repo, deps.bridge, deps.pairing);
+  const connectionFor = (ctx: AccountContext) => setup.resolve(ctx).connectionId;
   const guard = (req: Request, res: Response) => {
     const access = authorize(req, res);
     if (!access?.grant) return null;
     try {
       return {
         context: access.context,
-        connectionId: connectionFor(access.context),
+        ...setup.resolve(access.context),
         grantId: access.grant.id,
       };
     } catch (error) {
@@ -168,14 +164,14 @@ export function registerWooPlus(app: Express, deps: Deps) {
     const initial = guard(req, res);
     if (!initial) return;
     try {
-      const result = schema.parse(await bridge(path));
+      const result = schema.parse(await initial.bridge.request(path));
       const current = guard(req, res);
       if (!current) return;
       if (initial.grantId !== current.grantId || initial.connectionId !== current.connectionId)
         throw Error('PLUS_LOCKED');
       if (
         path === '/health' &&
-        canonicalizeStoreUrl(plusHealth.parse(result).storeUrl).href !== deps.bridge?.storeUrl
+        canonicalizeStoreUrl(plusHealth.parse(result).storeUrl).href !== initial.bridge.storeUrl
       )
         throw Error('PLUS_STORE_MISMATCH');
       res.json(result);
@@ -183,18 +179,47 @@ export function registerWooPlus(app: Express, deps: Deps) {
       fail(res, error);
     }
   };
-  const bridge = async (path: string, body?: unknown) => {
-    if (!deps.bridge) throw Error('PLUS_NOT_CONFIGURED');
-    return deps.bridge.request(path, body);
+  const bridge = async (
+    path: string,
+    body: unknown,
+    scope: { context: AccountContext; connectionId: string },
+  ) => {
+    const target = setup.resolve(scope.context);
+    if (target.connectionId !== scope.connectionId) throw Error('PLUS_STORE_MISMATCH');
+    return target.bridge.request(path, body);
   };
+  app.get(prefix + '/setup', (req, res) => {
+    const a = authorize(req, res);
+    if (a) res.json(setup.describe(a.context));
+  });
+  app.post(prefix + '/setup', async (req, res) => {
+    const a = authorize(req, res);
+    if (!a?.grant) return;
+    const grantId = a.grant.id;
+    try {
+      const save = await setup.verify(a.context, req.body);
+      const current = authorize(req, res);
+      if (!current) return;
+      if (current.key !== a.key || current.grant?.id !== grantId) throw Error('PLUS_LOCKED');
+      save();
+      for (const [key, grant] of grants)
+        if (grant.accountId === a.context.accountId && key !== a.key) grants.delete(key);
+      grants.set(a.key, { ...current.grant, id: randomUUID() });
+      res.json(setup.describe(a.context));
+    } catch (error) {
+      fail(res, error);
+    }
+  });
   app.get(prefix + '/access', (req, res) => {
     const a = authorize(req, res, false);
-    if (a)
-      res.json({
-        unlocked: !!a.grant,
-        expiresAt: a.grant?.expiresAt ?? null,
-        configured: !!deps.verifyPin,
-      });
+    if (!a) return;
+    const grant = a.grant && repo.isActive(a.context, a.binding) ? a.grant : null;
+    res.json({
+      unlocked: !!grant,
+      ...(grant ? { setup: setup.describe(a.context) } : {}),
+      expiresAt: grant?.expiresAt ?? null,
+      configured: !!deps.verifyPin,
+    });
   });
   app.post(prefix + '/unlock', (req, res) => {
     const a = authorize(req, res, false);
@@ -222,7 +247,7 @@ export function registerWooPlus(app: Express, deps: Deps) {
       binding: a.binding,
       expiresAt,
     });
-    res.json({ unlocked: true, expiresAt });
+    res.json({ unlocked: true, expiresAt, setup: setup.describe(a.context) });
   });
   app.post(prefix + '/lock', (req, res) => {
     const a = authorize(req, res, false);
@@ -330,7 +355,7 @@ export function registerWooPlus(app: Express, deps: Deps) {
     if (resource !== 'products' && resource !== 'categories') return;
     const fetchedAfter = new Date().toISOString();
     const url = resource === 'products' ? '/mirror/' : '/categories/';
-    const raw = await bridge(url + id);
+    const raw = await bridge(url + id, undefined, { context: ctx, connectionId });
     if (!raw || typeof raw !== 'object' || !('id' in raw) || raw.id !== id)
       throw Error('PLUS_UNAVAILABLE');
     const record = normalizeCatalogRecord(resource, raw);
@@ -375,14 +400,21 @@ export function registerWooPlus(app: Express, deps: Deps) {
         if (!work.inspected) {
           const old =
             'id' in data && data.id
-              ? plusOutputs[resource].parse(await bridge('/' + resource + '/' + data.id))
+              ? plusOutputs[resource].parse(
+                  await bridge('/' + resource + '/' + data.id, undefined, {
+                    context: ctx,
+                    connectionId,
+                  }),
+                )
               : {};
           repo.recordChanges(ctx, job.id, changes(old, data));
         }
         check();
         // Reuse the exact command on uncertain delivery. WordPress verifies its hash
         // before returning a stored receipt, including after a crash before recordReceipt.
-        const result = plusReceipt.parse(await bridge('/' + resource, { operationId, data }));
+        const result = plusReceipt.parse(
+          await bridge('/' + resource, { operationId, data }, { context: ctx, connectionId }),
+        );
         id = result.id;
         repo.recordReceipt(ctx, job.id, id);
       }

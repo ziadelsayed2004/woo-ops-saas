@@ -1,14 +1,18 @@
-# CodzHub Woo Plus 1.0.0
+# CodzHub Woo Plus 1.0.1
 
 This bridge receives authorized store management commands from OPS. Install the release ZIP only on a disposable store for review. Keep the regular WooCommerce connector and its read-only key unchanged.
 
 ## Installation and migration
 
 1. Back up the database and uploads. Use WordPress with WooCommerce, PHP 7.4+ meeting both applications' requirements, a JPEG/PNG/WebP image editor and standard wpdb with InnoDB. Ensure the server forwards Authorization to PHP over HTTPS. Exclude the bridge routes from proxy caches.
-2. Define WOO_OPS_PLUS_TOKEN as a unique random secret of 64 hexadecimal characters in wp-config.php before WordPress loads. Configure that secret, WOO_OPS_PLUS_ACCOUNT_ID and WOO_OPS_PLUS_STORE_URL in OPS for this store only. Keep WOO_OPS_INVENTORY_TOKEN separate. Never put either in the URL or client code.
-3. Activate CodzHub Woo Plus. If the original Woo OPS stock movements plugin is active, it continues serving its routes. Check both health routes with their respective credentials. During the overlap, Plus reports LEGACY_INVENTORY_ACTIVE.
+2. Activate CodzHub Woo Plus. Open WooCommerce > CodzHub Woo Plus as an administrator over HTTPS and choose Generate pairing key. Copy the key immediately into the matching store in OPS under Store management > Connection. Only a SHA-256 digest is stored in the non-autoloaded WordPress option codzhub_plus_token_sha256. Replacing the key invalidates existing connections immediately. Never put the key in a URL, chat or source code.
+3. If the original Woo OPS stock movements plugin is active, it continues serving its routes. Check both health routes with their respective credentials. During the overlap, Plus reports LEGACY_INVENTORY_ACTIVE.
 4. Check authorSource and brandSource. The bridge uses an existing matching product taxonomy, or registers a private product_author or product_brand if none matches. For ambiguous or custom mappings set WOO_OPS_AUTHOR_TAXONOMY and WOO_OPS_BRAND_TAXONOMY to distinct registered product taxonomy slugs. Check the storefront uses those same terms before editing.
 5. Deactivate the old movements plugin and repeat both checks. Verify a prior movement by its ID. The bundled implementation uses the existing inventory token, namespace and receipt table. Keep the old plugin available for rollback.
+
+## Server configuration
+
+If WOO_OPS_PLUS_TOKEN is already defined in wp-config.php, it overrides key generation and any saved digest even when its value is invalid. Use a distinct random 64-character hexadecimal secret. Keep WOO_OPS_INVENTORY_TOKEN separate. The administrator can either pair in OPS or use the existing WOO_OPS_PLUS_ACCOUNT_ID, WOO_OPS_PLUS_STORE_URL and WOO_OPS_PLUS_TOKEN environment variables. The settings page requires manage_options and manage_woocommerce. A previously generated key becomes active again if the constant is removed, so replace it immediately if needed.
 
 ## API
 
