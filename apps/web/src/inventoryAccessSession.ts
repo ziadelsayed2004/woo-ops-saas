@@ -7,8 +7,6 @@ export type InventoryAccess =
 
 type PinError = 'invalidPin' | 'rateLimited' | 'unavailable';
 
-const prefix = '/api/v1/inventory';
-
 export async function inventoryApiError(response: Response): Promise<Error> {
   const payload = (await response.json().catch(() => null)) as {
     error?: { code?: unknown };
@@ -27,6 +25,12 @@ export function isInventoryAccessDenied(error: unknown): boolean {
 }
 
 export function useInventoryAccess(enabled: boolean, csrf: () => string) {
+  return usePinGrant(enabled, csrf, 'inventory');
+}
+
+export function usePinGrant(enabled: boolean, csrf: () => string, area: 'inventory' | 'woo-plus') {
+  const prefix = '/api/v1/' + area;
+  const code = area === 'woo-plus' ? 'PLUS' : 'INVENTORY';
   const [access, setAccess] = useState<InventoryAccess>({ status: 'checking' });
   const [accessCheck, setAccessCheck] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -69,7 +73,7 @@ export function useInventoryAccess(enabled: boolean, csrf: () => string) {
       }
     })();
     return () => controller.abort();
-  }, [enabled, accessCheck]);
+  }, [enabled, accessCheck, prefix]);
 
   useEffect(() => {
     if (access.status !== 'unlocked') return;
@@ -108,9 +112,9 @@ export function useInventoryAccess(enabled: boolean, csrf: () => string) {
       return null;
     } catch (error) {
       if (error instanceof Error) {
-        if (error.message === 'INVENTORY_PIN_INVALID') return 'invalidPin';
-        if (error.message === 'INVENTORY_PIN_THROTTLED') return 'rateLimited';
-        if (error.message === 'INVENTORY_PIN_NOT_CONFIGURED') {
+        if (error.message === code + '_PIN_INVALID') return 'invalidPin';
+        if (error.message === code + '_PIN_THROTTLED') return 'rateLimited';
+        if (error.message === code + '_PIN_NOT_CONFIGURED') {
           setAccess({ status: 'locked', configured: false });
         }
       }
@@ -128,7 +132,11 @@ export function useInventoryAccess(enabled: boolean, csrf: () => string) {
       setAccess({ status: 'locked', configured: true });
       return true;
     } catch (error) {
-      if (!isInventoryAccessDenied(error)) return false;
+      if (
+        !isInventoryAccessDenied(error) &&
+        !(error instanceof Error && error.message === code + '_LOCKED')
+      )
+        return false;
       expire();
       return true;
     } finally {

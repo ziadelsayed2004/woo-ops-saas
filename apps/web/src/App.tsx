@@ -109,6 +109,7 @@ const ManualOrderImport = lazy(() =>
   import('./ManualOrderImport').then(({ ManualOrderImport }) => ({ default: ManualOrderImport })),
 );
 
+const WooPlusWorkspace = lazy(() => import('./WooPlusWorkspace'));
 const FinanceWorkspace = lazy(() =>
   import('./FinanceWorkspace').then(({ FinanceWorkspace }) => ({ default: FinanceWorkspace })),
 );
@@ -4275,6 +4276,7 @@ type AppView =
   | 'analytics'
   | 'exports'
   | 'finance'
+  | 'woo-plus'
   | AdminSection;
 type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated';
 
@@ -4287,6 +4289,7 @@ const viewFromPath = (path: string): AppView => {
     'manual',
     'manual-create',
     'finance',
+    'woo-plus',
     'analytics',
     'exports',
     'overview',
@@ -5268,6 +5271,7 @@ export function App({
     { view: 'operations', label: adminLabel('operations', locale) },
     ...(authUser.role === 'owner'
       ? [
+          { view: 'woo-plus' as const, label: tr(locale, 'wooPlus.title') },
           { view: 'finance' as const, label: tr(locale, 'finance.title') },
           { view: 'users' as const, label: tr(locale, 'userManagement.title') },
         ]
@@ -5289,9 +5293,10 @@ export function App({
       operations: 'operations:read',
       users: null,
       finance: null,
+      'woo-plus': null,
     })[candidate] as AdminPermission | null;
   const canView = (candidate: AppView) =>
-    candidate === 'users' || candidate === 'finance'
+    candidate === 'users' || candidate === 'finance' || candidate === 'woo-plus'
       ? authUser.role === 'owner'
       : candidate === 'exports'
         ? hasAdminPermission(authUser, 'exports:read') ||
@@ -5408,6 +5413,15 @@ export function App({
               authUser.role !== 'viewer' && hasAdminPermission(authUser, 'documents:write')
             }
           />
+        ) : view === 'woo-plus' ? (
+          <Suspense fallback={<LinearProgress aria-label={t.loading} />}>
+            <WooPlusWorkspace
+              locale={locale}
+              csrfToken={csrfToken}
+              onOpenOrder={openCustomerOrder}
+              onNavigate={setView}
+            />
+          </Suspense>
         ) : view === 'finance' ? (
           <Suspense fallback={<LinearProgress aria-label={t.loading} />}>
             <FinanceWorkspace locale={locale} onOpenOrder={openCustomerOrder} />

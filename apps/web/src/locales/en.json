@@ -5,7 +5,10 @@
     "contact": "Contact",
     "terms": "Terms of use"
   },
-  "theme": { "light": "Switch to light theme", "dark": "Switch to dark theme" },
+  "theme": {
+    "light": "Switch to light theme",
+    "dark": "Switch to dark theme"
+  },
   "inventory": {
     "connectionWooUnavailable": "Activate WooCommerce and check that its inventory functions are available.",
     "connectionStockDisabled": "Turn on stock management in WooCommerce → Settings → Products → Inventory.",
@@ -1100,5 +1103,20 @@
       "close": "Close",
       "customers": "Customers"
     }
+  },
+  "wooPlus": {
+    "title": "Store management",
+    "lockedHint": "Use your six-digit Finance PIN to manage your catalog and review payments.",
+    "pinLabel": "Store management PIN",
+    "expired": "Access expired. Enter your PIN again.",
+    "unavailable": "Unable to verify access. Please try again.",
+    "lock": "Lock store management",
+    "plansTitle": "Store management plans",
+    "plansHint": "Save $170 with the annual plan. Request your subscription on WhatsApp.",
+    "checkoutMessage": "Hi, I’d like the {{plan}} CodzHub Woo Plus store management plan for {{price}} USD.",
+    "featureProducts": "Publish simple and variable products",
+    "featureTax": "Manage categories, authors and brands",
+    "featureMedia": "Upload covers and arrange galleries",
+    "featurePay": "Review Paymob payments and changes"
   }
 }

@@ -27,6 +27,7 @@ import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
 import HubOutlined from '@mui/icons-material/HubOutlined';
 import LanguageOutlined from '@mui/icons-material/LanguageOutlined';
 import LogoutOutlined from '@mui/icons-material/LogoutOutlined';
+import StorefrontOutlined from '@mui/icons-material/StorefrontOutlined';
 import LockOutlined from '@mui/icons-material/LockOutlined';
 import AutoAwesome from '@mui/icons-material/AutoAwesome';
 import ManageAccountsOutlined from '@mui/icons-material/ManageAccountsOutlined';
@@ -56,6 +57,7 @@ const iconFor = (id: string): ReactNode =>
     documents: <DescriptionOutlined />,
     analytics: <AnalyticsOutlined />,
     finance: <LockOutlined />,
+    'woo-plus': <StorefrontOutlined />,
     connections: <HubOutlined />,
     'field-mappings': <MapOutlined />,
     settings: <SettingsOutlined />,
@@ -152,6 +154,11 @@ export function WorkspaceShell({
                             primary={item.label}
                             className="workspace-shell__item-text"
                           />
+                        )}
+                        {item.id === 'woo-plus' && (!collapsed || mobile) && (
+                          <span dir="ltr" className="workspace-shell__plus-badge">
+                            PLUS
+                          </span>
                         )}
                         {item.id === 'finance' && (
                           <AutoAwesome

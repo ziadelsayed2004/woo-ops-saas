@@ -49,3 +49,5 @@ export const getFinanceAccessCopy = (locale: AppLocale): Catalog['financeAccess'
 
 export const getInventoryAccessCopy = (locale: AppLocale): Catalog['inventoryAccess'] =>
   catalogs[locale].inventoryAccess;
+
+export const getWooPlusCopy = (locale: AppLocale): Catalog['wooPlus'] => catalogs[locale].wooPlus;
