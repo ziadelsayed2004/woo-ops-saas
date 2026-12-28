@@ -3,6 +3,7 @@ export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'dead-le
 export const DURABLE_JOB_TYPES = [
   'webhook.process',
   'sync.initial',
+  'woo-plus.save',
   'sync.incremental',
   'sync.reconcile',
   'bulk.process',

@@ -11,6 +11,7 @@ const workspaceTitles = {
   '/manual-create': 'Create a manual order',
   '/catalog': 'Products and inventory',
   '/finance': 'Finance',
+  '/woo-plus': 'Store management',
   '/analytics': 'Analytics',
   '/exports': 'Exports',
   '/connections': 'Store connections',

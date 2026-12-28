@@ -1,0 +1,417 @@
+import { randomUUID } from 'node:crypto';
+import express, { type Express, type Request, type Response } from 'express';
+import { z } from 'zod';
+import type { ApiJobEffect } from './job-runner.js';
+import { canonicalizeStoreUrl, normalizeCatalogRecord, toCatalogItems } from '@woo-ops/connectors';
+import {
+  financePinSchema,
+  plusCommand,
+  plusHealth,
+  plusInputs,
+  plusListQuery,
+  plusOutputs,
+  plusOverview,
+  plusPage,
+  plusPaging,
+  plusReceipt,
+  plusResource,
+  plusShipping,
+  type PlusResource,
+} from '@woo-ops/contracts';
+import {
+  PlusRepository,
+  type AccountContext,
+  type FinanceRepository,
+  type SqliteStore,
+} from '@woo-ops/persistence';
+import { BridgeError, type PlusBridge } from './plus-bridge.js';
+
+type User = { accountId: string; id: string; role: string };
+type Deps = {
+  store: SqliteStore;
+  pinAttempts: Pick<FinanceRepository, 'unlock'>;
+  verifyPin: ((pin: string) => boolean) | undefined;
+  bridge: PlusBridge | undefined;
+  user: (req: Request, res: Response) => User | null;
+  binding: (req: Request) => string | undefined;
+  csrf: (req: Request) => boolean;
+  context: (user: User, res: Response) => AccountContext;
+  error: (res: Response, status: number, code: string, message: string) => void;
+};
+const prefix = '/api/v1/woo-plus';
+const jobPayload = z.strictObject({
+  operationId: z.uuid(),
+  connectionId: z.string().min(1),
+  grantId: z.uuid(),
+});
+const errors: Record<string, number> = {
+  PLUS_NOT_FOUND: 404,
+  PLUS_INVALID: 400,
+  PLUS_CONFLICT: 409,
+  PLUS_LOCKED: 403,
+  PLUS_UNAUTHORIZED: 502,
+  PLUS_PERMISSION_DENIED: 403,
+  PLUS_NOT_CONFIGURED: 503,
+  PLUS_STORE_MISMATCH: 409,
+  PLUS_PIN_INVALID: 400,
+  PLUS_PIN_THROTTLED: 429,
+  PLUS_PIN_NOT_CONFIGURED: 503,
+};
+function codeOf(error: unknown) {
+  return error instanceof BridgeError ||
+    (error instanceof Error && Object.hasOwn(errors, error.message))
+    ? error.message
+    : 'PLUS_UNAVAILABLE';
+}
+const imageHeader = (b: Buffer, filename: string) => {
+  if (b.length > 4194304) return false;
+  if (/\.png$/i.test(filename)) return b.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
+  if (/\.webp$/i.test(filename))
+    return b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP';
+  return b.subarray(0, 3).toString('hex') === 'ffd8ff';
+};
+function changes(old: Record<string, unknown>, data: Record<string, unknown>) {
+  const before = { ...old };
+  for (const [key, field] of Object.entries({
+    images: 'imageIds',
+    categories: 'categoryIds',
+    authors: 'authorIds',
+    brands: 'brandIds',
+  })) {
+    const list = old[key];
+    if (Array.isArray(list)) before[field] = list.map((item) => item.id);
+  }
+  if ('image' in old) before.imageId = (old.image as { id: number } | null)?.id ?? 0;
+  const format = (v: unknown) =>
+    v == null ? '' : (typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 300);
+  return Object.entries(data)
+    .filter(([k]) => !['id', 'version', 'base64'].includes(k))
+    .flatMap(([field, value]) => {
+      const from = format(before[field]),
+        to = format(value);
+      return from === to ? [] : [{ field, before: from, after: to }];
+    });
+}
+export function registerWooPlus(app: Express, deps: Deps) {
+  const repo = new PlusRepository(deps.store);
+  app.use(prefix, (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
+  const grants = new Map<
+    string,
+    { id: string; accountId: string; actorId: string; binding: string; expiresAt: number }
+  >();
+  const fail = (res: Response, error: unknown) => {
+    const code = codeOf(error);
+    deps.error(
+      res,
+      error instanceof BridgeError ? error.status : (errors[code] ?? 503),
+      code,
+      'Store management request could not be completed',
+    );
+  };
+  const authorize = (req: Request, res: Response, locked = true) => {
+    const user = deps.user(req, res);
+    if (!user) return null;
+    const binding = deps.binding(req);
+    if (user.role !== 'owner' || !binding || (req.method === 'POST' && !deps.csrf(req))) {
+      fail(res, Error('PLUS_PERMISSION_DENIED'));
+      return null;
+    }
+    const context = { ...deps.context(user, res), actorId: user.id };
+    try {
+      repo.owner(context);
+    } catch {
+      fail(res, Error('PLUS_PERMISSION_DENIED'));
+      return null;
+    }
+    const key = JSON.stringify([context.accountId, user.id, binding]);
+    const now = Date.now();
+    for (const [k, grant] of grants) if (grant.expiresAt <= now) grants.delete(k);
+    const grant = grants.get(key);
+    if (locked && (!grant || !repo.isActive(context, binding))) {
+      fail(res, Error('PLUS_LOCKED'));
+      return null;
+    }
+    return { context, key, binding, grant, now };
+  };
+  const connectionFor = (ctx: AccountContext) => {
+    if (!deps.bridge) throw Error('PLUS_NOT_CONFIGURED');
+    if (deps.bridge.accountId !== ctx.accountId) throw Error('PLUS_STORE_MISMATCH');
+    const active = deps.store.listConnections(ctx).filter((c) => {
+      if (c.platform !== 'woocommerce' || c.status !== 'active') return false;
+      try {
+        return canonicalizeStoreUrl(c.storeUrl).href === deps.bridge?.storeUrl;
+      } catch {
+        return false;
+      }
+    });
+    if (active.length !== 1) throw Error('PLUS_STORE_MISMATCH');
+    return active[0]!.id;
+  };
+  const guard = (req: Request, res: Response) => {
+    const access = authorize(req, res);
+    if (!access?.grant) return null;
+    try {
+      return {
+        context: access.context,
+        connectionId: connectionFor(access.context),
+        grantId: access.grant.id,
+      };
+    } catch (error) {
+      fail(res, error);
+      return null;
+    }
+  };
+  const remoteRead = async (req: Request, res: Response, path: string, schema: z.ZodType) => {
+    const initial = guard(req, res);
+    if (!initial) return;
+    try {
+      const result = schema.parse(await bridge(path));
+      const current = guard(req, res);
+      if (!current) return;
+      if (initial.grantId !== current.grantId || initial.connectionId !== current.connectionId)
+        throw Error('PLUS_LOCKED');
+      if (
+        path === '/health' &&
+        canonicalizeStoreUrl(plusHealth.parse(result).storeUrl).href !== deps.bridge?.storeUrl
+      )
+        throw Error('PLUS_STORE_MISMATCH');
+      res.json(result);
+    } catch (error) {
+      fail(res, error);
+    }
+  };
+  const bridge = async (path: string, body?: unknown) => {
+    if (!deps.bridge) throw Error('PLUS_NOT_CONFIGURED');
+    return deps.bridge.request(path, body);
+  };
+  app.get(prefix + '/access', (req, res) => {
+    const a = authorize(req, res, false);
+    if (a)
+      res.json({
+        unlocked: !!a.grant,
+        expiresAt: a.grant?.expiresAt ?? null,
+        configured: !!deps.verifyPin,
+      });
+  });
+  app.post(prefix + '/unlock', (req, res) => {
+    const a = authorize(req, res, false);
+    if (!a) return;
+    const verify = deps.verifyPin;
+    if (!verify) return fail(res, Error('PLUS_PIN_NOT_CONFIGURED'));
+    const input = financePinSchema.safeParse(req.body);
+    if (!input.success) return fail(res, Error('PLUS_PIN_INVALID'));
+    try {
+      deps.pinAttempts.unlock(a.context, () => verify(input.data.pin), a.now);
+    } catch (error) {
+      return fail(
+        res,
+        Error(
+          error instanceof Error ? error.message.replace(/^FINANCE_/, 'PLUS_') : 'PLUS_UNAVAILABLE',
+        ),
+      );
+    }
+    if (grants.size >= 256) grants.delete(grants.keys().next().value!);
+    const expiresAt = a.now + 15 * 60_000;
+    grants.set(a.key, {
+      id: randomUUID(),
+      accountId: a.context.accountId,
+      actorId: a.context.actorId,
+      binding: a.binding,
+      expiresAt,
+    });
+    res.json({ unlocked: true, expiresAt });
+  });
+  app.post(prefix + '/lock', (req, res) => {
+    const a = authorize(req, res, false);
+    if (a) {
+      grants.delete(a.key);
+      res.status(204).end();
+    }
+  });
+
+  for (const [route, schema] of Object.entries({
+    health: plusHealth,
+    overview: plusOverview,
+    'shipping-classes': plusShipping,
+  })) {
+    app.get(prefix + '/' + route, (req, res) => remoteRead(req, res, '/' + route, schema));
+  }
+  app.get(prefix + '/operations', (req, res) => {
+    const a = guard(req, res);
+    if (!a) return;
+    const input = plusPaging.safeParse(req.query);
+    if (!input.success) return fail(res, Error('PLUS_INVALID'));
+    try {
+      res.json(repo.list(a.context, a.connectionId, input.data.page, input.data.perPage));
+    } catch (error) {
+      fail(res, error);
+    }
+  });
+  app.get(prefix + '/operations/:id', (req, res) => {
+    const a = guard(req, res);
+    if (!a) return;
+    if (!z.uuid().safeParse(req.params.id).success) return fail(res, Error('PLUS_INVALID'));
+    try {
+      res.json(repo.get(a.context, a.connectionId, String(req.params.id)));
+    } catch (error) {
+      fail(res, error);
+    }
+  });
+  app.post(prefix + '/operations/:id/retry', (req, res) => {
+    const a = guard(req, res);
+    if (!a) return;
+    if (!z.uuid().safeParse(req.params.id).success) return fail(res, Error('PLUS_INVALID'));
+    try {
+      res.status(202).json(repo.queue(a.context, a.connectionId, String(req.params.id), a.grantId));
+    } catch (error) {
+      fail(res, error);
+    }
+  });
+  // Only authenticated owners with an open Plus grant can access the larger JSON parser.
+  app.post(
+    prefix + '/media',
+    (req, res, next) => {
+      if (guard(req, res)) next();
+    },
+    express.json({ limit: '5600kb', inflate: false }),
+  );
+  for (const resource of plusResource.options) {
+    const path = prefix + '/' + resource;
+    app.get(path, async (req, res) => {
+      if (!guard(req, res)) return;
+      const query = plusListQuery.safeParse(req.query);
+      if (!query.success) return fail(res, Error('PLUS_INVALID'));
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(query.data)) params.set(key, String(value));
+      await remoteRead(req, res, '/' + resource + '?' + params, plusPage(resource));
+    });
+    app.get(path + '/:id', async (req, res) => {
+      if (!guard(req, res)) return;
+      if (!/^[1-9]\d{0,14}$/.test(String(req.params.id))) return fail(res, Error('PLUS_INVALID'));
+      await remoteRead(
+        req,
+        res,
+        '/' + resource + '/' + String(req.params.id),
+        plusOutputs[resource],
+      );
+    });
+    app.post(path, (req, res) => {
+      const a = guard(req, res);
+      if (!a) return;
+      const input = plusCommand.safeParse(req.body);
+      if (!input.success) return fail(res, Error('PLUS_INVALID'));
+      const payload = plusInputs[resource].safeParse(input.data.data);
+      if (!payload.success) return fail(res, Error('PLUS_INVALID'));
+      const data = payload.data;
+      if ('base64' in data && !imageHeader(Buffer.from(data.base64, 'base64'), data.filename))
+        return fail(res, Error('PLUS_INVALID'));
+      try {
+        res.status(202).json(
+          repo.queue(a.context, a.connectionId, input.data.operationId, a.grantId, {
+            resource,
+            data,
+          }),
+        );
+      } catch (error) {
+        fail(res, error);
+      }
+    });
+  }
+
+  async function refresh(
+    ctx: AccountContext,
+    connectionId: string,
+    resource: PlusResource,
+    id: number,
+  ) {
+    if (resource !== 'products' && resource !== 'categories') return;
+    const fetchedAfter = new Date().toISOString();
+    const url = resource === 'products' ? '/mirror/' : '/categories/';
+    const raw = await bridge(url + id);
+    if (!raw || typeof raw !== 'object' || !('id' in raw) || raw.id !== id)
+      throw Error('PLUS_UNAVAILABLE');
+    const record = normalizeCatalogRecord(resource, raw);
+    const items = toCatalogItems({ kind: resource, items: [record], page: 1, totalPages: 1 });
+    if (connectionFor(ctx) !== connectionId) throw Error('PLUS_STORE_MISMATCH');
+    const saved = deps.store.upsertCatalogPage(ctx, {
+      connectionId,
+      cursor: '',
+      pages: 1,
+      items,
+      singleRefresh: true,
+      fetchedAfter,
+    });
+    if (saved.insertedOrUpdated !== items.length) throw Error('PLUS_UNAVAILABLE');
+  }
+  const effect: ApiJobEffect = async (job, execution) => {
+    const { operationId, connectionId, grantId } = jobPayload.parse(job.payload);
+    const work = repo.work(job.accountId, connectionId, job.id, operationId);
+    if (!work) return;
+    const ctx: AccountContext = {
+      accountId: job.accountId,
+      actorId: work.actorId,
+      role: 'owner',
+      correlationId: execution.correlationId,
+    };
+    const check = () => {
+      if (execution.signal.aborted) throw Error('PLUS_UNAVAILABLE');
+      const grant = [...grants.values()].find(
+        (g) => g.id === grantId && g.accountId === job.accountId && g.actorId === work.actorId,
+      );
+      if (!grant || grant.expiresAt <= Date.now() || !repo.isActive(ctx, grant.binding))
+        throw Error('PLUS_LOCKED');
+      repo.owner(ctx);
+      if (connectionFor(ctx) !== connectionId) throw Error('PLUS_STORE_MISMATCH');
+    };
+    try {
+      check();
+      const { resource } = work;
+      const data = plusInputs[resource].parse(work.data);
+      let id = work.id;
+      if (id === null) {
+        if (!work.inspected) {
+          const old =
+            'id' in data && data.id
+              ? plusOutputs[resource].parse(await bridge('/' + resource + '/' + data.id))
+              : {};
+          repo.recordChanges(ctx, job.id, changes(old, data));
+        }
+        check();
+        // Reuse the exact command on uncertain delivery. WordPress verifies its hash
+        // before returning a stored receipt, including after a crash before recordReceipt.
+        const result = plusReceipt.parse(await bridge('/' + resource, { operationId, data }));
+        id = result.id;
+        repo.recordReceipt(ctx, job.id, id);
+      }
+      check();
+      await refresh(ctx, connectionId, resource, id);
+      repo.finish(ctx, job.id, operationId, null, false);
+    } catch (error) {
+      const code = codeOf(error);
+      const transient =
+        error instanceof BridgeError
+          ? error.status >= 500 || error.status === 429
+          : code === 'PLUS_UNAVAILABLE';
+      if (transient && job.attempts < job.maxAttempts) throw Error(code);
+      repo.finish(
+        ctx,
+        job.id,
+        operationId,
+        code,
+        transient || code === 'PLUS_LOCKED' || code === 'PLUS_STORE_MISMATCH',
+      );
+      throw Error(code);
+    }
+  };
+  return {
+    effect,
+    guard,
+    bridge,
+    lockAccount(accountId: string) {
+      for (const [key, grant] of grants) if (grant.accountId === accountId) grants.delete(key);
+    },
+  };
+}

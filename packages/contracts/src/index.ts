@@ -511,6 +511,7 @@ export const durableJobTypeSchema = z.enum([
   'manual.import',
   'webhook.process',
   'sync.initial',
+  'woo-plus.save',
   'sync.incremental',
   'sync.reconcile',
   'bulk.process',
@@ -553,3 +554,5 @@ export const connectionRotateSchema = wooCredentialSchema;
 export const connectionWebhookSecretSchema = z
   .object({ secret: z.string().trim().min(16).max(512) })
   .strict();
+
+export * from './woo-plus.js';

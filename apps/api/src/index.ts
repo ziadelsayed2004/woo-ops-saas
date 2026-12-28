@@ -119,6 +119,8 @@ import { migrateLegacyHostingerDatabase } from './legacy-hostinger-migration.js'
 import { purgeAccountPrivateFiles } from './account-reset-files.js';
 import { FinanceRepository, InventoryRepository } from '@woo-ops/persistence';
 import { readFinancePin, registerFinanceRoutes } from './finance.js';
+import { readPlusBridge } from './plus-bridge.js';
+import { registerWooPlus } from './woo-plus.js';
 import { readInventoryBridge, registerInventoryRoutes } from './inventory.js';
 import { createPublicContent } from './public-content.js';
 import { registerPublicMcp } from './public-mcp.js';
@@ -184,6 +186,7 @@ const jobRunner = createApiJobRunner(store, {
   ...(configuredLeaseSeconds === undefined ? {} : { leaseSeconds: configuredLeaseSeconds }),
   ...(configuredPollIntervalMs === undefined ? {} : { pollIntervalMs: configuredPollIntervalMs }),
   effects: {
+    plus: (job, execution) => plusAccess.effect(job, execution),
     sync: createWooSyncEffect(store),
     export: createExportEffect(store, exportStorageRoot),
     document: createDocumentEffect(store, documentStorageRoot, documentFontBytes),
@@ -426,6 +429,7 @@ const documentFormatForAction = (
         : undefined;
 
 const inventoryBridge = readInventoryBridge();
+const plusBridge = readPlusBridge();
 const configuredStoreOrigin =
   'storeUrl' in inventoryBridge ? new URL(inventoryBridge.storeUrl).origin : undefined;
 const catalogImageOrigin =
@@ -433,6 +437,13 @@ const catalogImageOrigin =
     ? configuredStoreOrigin
     : undefined;
 
+const imageOrigins = [
+  ...new Set(
+    [catalogImageOrigin, plusBridge ? new URL(plusBridge.storeUrl).origin : undefined].filter(
+      (origin) => origin && /^https:\/\/[a-z0-9.-]+$/iu.test(origin),
+    ),
+  ),
+].join(' ');
 app.disable('x-powered-by');
 app.use((_request, response, next) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -442,7 +453,7 @@ app.use((_request, response, next) => {
   response.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'self'" +
-      (catalogImageOrigin ? `; img-src 'self' ${catalogImageOrigin}` : ''),
+      (imageOrigins ? `; img-src 'self' ${imageOrigins}` : ''),
   );
   if (process.env.NODE_ENV === 'production')
     response.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -459,6 +470,9 @@ app.use((request, response, next) => {
 registerPublicMcp(app, { origin: publicSite.origin, resources: publicSite.pages });
 app.use(
   express.json({
+    type: (request) =>
+      !/^\/api\/v1\/woo-plus\/media\/?(?:\?|$)/i.test(request.url ?? '') &&
+      /^application\/json(?:[;\s]|$)/i.test(request.headers['content-type'] ?? ''),
     limit: '256kb',
     verify: (request, _response, buffer) => {
       (request as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
@@ -566,6 +580,17 @@ const inventoryAccess = registerInventoryRoutes(app, {
   csrf: (request) => auth.csrfValid(request),
   error: sendApiError,
 });
+const plusAccess = registerWooPlus(app, {
+  store,
+  bridge: plusBridge,
+  pinAttempts: financeRepository,
+  verifyPin: verifyFinancePin,
+  user: authenticatedUser,
+  context: operationContext,
+  binding: (request) => auth.sessionBinding(request),
+  csrf: (request) => auth.csrfValid(request),
+  error: sendApiError,
+});
 const healthBody = (): {
   body: ReturnType<typeof healthResponseSchema.parse>;
   healthy: boolean;
@@ -634,6 +659,7 @@ const operationJobInput = (value: {
     | 'sync.incremental'
     | 'sync.reconcile'
     | 'bulk.process'
+    | 'woo-plus.save'
     | 'manual.import'
     | 'export.generate'
     | 'document.generate'
@@ -2085,6 +2111,7 @@ app.post('/api/v1/account/reset', (request, response) => {
     const result = store.resetAccountOperationalData(operationContext(user, response));
     financeAccess.lockAccount(user.accountId);
     inventoryAccess.lockAccount(user.accountId);
+    plusAccess.lockAccount(user.accountId);
     purgeAccountPrivateFiles(
       [documentStorageRoot, exportStorageRoot, paymentProofStorageRoot],
       user.accountId,

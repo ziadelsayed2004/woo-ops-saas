@@ -229,6 +229,7 @@ const syncCatalog = async (context: SyncContext, cursor: SyncCursor): Promise<Sy
         ? (current.catalogSweepStartedAt ??
           (pageNumber === 1 ? new Date().toISOString() : undefined))
         : undefined;
+    let fetchedAfter = new Date().toISOString();
     for await (const page of context.connector.pullCatalog(kind, 100, pageNumber)) {
       if (await context.execution.isCancellationRequested()) throw new Error('JOB_CANCELLED');
       if (!page.snapshotComplete) sweepStartedAt = undefined;
@@ -276,11 +277,13 @@ const syncCatalog = async (context: SyncContext, cursor: SyncCursor): Promise<Sy
         connectionId: context.connectionId,
         cursor: encodeCursor(nextCursor),
         items,
+        fetchedAfter,
         pages: page.totalPages,
         ...(isLastPage && sweepStartedAt !== undefined ? { sweepStartedAt } : {}),
         complete: nextKind === undefined,
       });
       current = nextCursor;
+      fetchedAfter = new Date().toISOString();
       await updateProgress(context.execution, ((kindIndex * 100 + page.page) / 500) * 40);
     }
   }

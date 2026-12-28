@@ -17,6 +17,7 @@ export type ApiJobRunnerOptions = Readonly<{
   leaseSeconds?: number;
   pollIntervalMs?: number;
   effects?: Readonly<{
+    plus?: ApiJobEffect;
     sync?: ApiJobEffect;
     export?: ApiJobEffect;
     document?: ApiJobEffect;
@@ -86,6 +87,7 @@ export const createApiJobRunner = (
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
 
+  runner.register('woo-plus.save', requiredEffect('WOO_PLUS', options.effects?.plus));
   runner.register('webhook.process', async (job, context) => {
     const payload = job.payload;
     if (!isRecord(payload)) throw new Error('WEBHOOK_JOB_PAYLOAD_INVALID');

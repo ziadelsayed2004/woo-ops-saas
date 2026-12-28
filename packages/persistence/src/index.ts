@@ -1,4 +1,6 @@
 import { SqliteDatabase } from './sqlite.js';
+import { plusMigration, publicCatalogFilter } from './woo-plus.js';
+export { PlusRepository } from './woo-plus.js';
 import { inventoryMigration } from './inventory.js';
 export { InventoryRepository } from './inventory.js';
 import {
@@ -1923,7 +1925,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = 33;
+export const schemaVersion = plusMigration.version;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2655,6 +2657,7 @@ const migrations: readonly Migration[] = [
   financeLookupMigration,
   financeGatewayMigration,
   inventoryMigration,
+  plusMigration,
 ];
 
 const MAX_SELECTION_IDS = 5_000;
@@ -3814,6 +3817,7 @@ export class SqliteStore {
       if (running.count > 0) throw new Error('ACCOUNT_RESET_BUSY');
       this.db.pragma('defer_foreign_keys = ON');
       const tables = [
+        'plus_operations',
         'finance_gateway_collections',
         'manual_import_orders',
         'manual_imports',
@@ -10701,6 +10705,8 @@ export class SqliteStore {
       cursor: string;
       items: readonly CatalogItem[];
       pages: number;
+      fetchedAfter?: string;
+      singleRefresh?: boolean;
     },
   ): { insertedOrUpdated: number } {
     const connection = this.assertConnection(context, input.connectionId);
@@ -10709,7 +10715,9 @@ export class SqliteStore {
     const statement = this.db.prepare(
       `INSERT INTO catalog_items (id, account_id, connection_id, kind, external_id, parent_external_id, name, sku, source_json, source_hash, remote_modified_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(account_id, connection_id, kind, external_id) DO UPDATE SET parent_external_id = excluded.parent_external_id, name = excluded.name, sku = excluded.sku, source_json = excluded.source_json, source_hash = excluded.source_hash, remote_modified_at = excluded.remote_modified_at, remote_deleted_at = NULL, updated_at = excluded.updated_at`,
+       ON CONFLICT(account_id, connection_id, kind, external_id) DO UPDATE SET parent_external_id = excluded.parent_external_id, name = excluded.name, sku = excluded.sku, source_json = excluded.source_json, source_hash = excluded.source_hash, remote_modified_at = excluded.remote_modified_at, remote_deleted_at = NULL, updated_at = excluded.updated_at WHERE (? IS NULL OR catalog_items.updated_at <= ?)
+       AND (excluded.remote_modified_at IS NULL OR catalog_items.remote_modified_at IS NULL OR excluded.remote_modified_at >= catalog_items.remote_modified_at)
+       AND (excluded.kind <> 'variation' OR excluded.sku IS NOT NULL OR catalog_items.sku IS NULL)`,
     );
     const run = this.db.transaction(() => {
       let count = 0;
@@ -10719,7 +10727,12 @@ export class SqliteStore {
       );
       for (const item of uniqueItems.values()) {
         if (item.sourceJson.length > 256 * 1024) throw new Error('CATALOG_SOURCE_TOO_LARGE');
-        statement.run(
+        const source = JSON.parse(item.sourceJson) as {
+          remoteModifiedAt?: unknown;
+          date_modified_gmt?: unknown;
+        };
+        const modified = source.remoteModifiedAt ?? source.date_modified_gmt;
+        const saved = statement.run(
           `${context.accountId}:${input.connectionId}:${item.identity}`,
           context.accountId,
           input.connectionId,
@@ -10730,17 +10743,39 @@ export class SqliteStore {
           item.sku,
           item.sourceJson,
           requireHash(item.sourceJson),
-          null,
+          typeof modified === 'string' ? modified : null,
           now,
           now,
+          input.fetchedAfter ?? null,
+          input.fetchedAfter ?? null,
         );
-        count += 1;
+        count += Number(saved.changes);
+        // Woo pages often contain variation IDs only. Keep a detailed Plus snapshot,
+        // but mark the row as seen so the full-catalog sweep cannot retire it.
+        if (!saved.changes && !input.singleRefresh) {
+          this.db
+            .prepare(
+              `UPDATE catalog_items SET updated_at=?,remote_deleted_at=NULL
+          WHERE account_id=? AND connection_id=? AND kind=? AND external_id=?
+          AND (? IS NULL OR updated_at <= ?)`,
+            )
+            .run(
+              now,
+              context.accountId,
+              input.connectionId,
+              item.kind,
+              item.externalId,
+              input.fetchedAfter ?? null,
+              input.fetchedAfter ?? null,
+            );
+        }
       }
-      this.db
-        .prepare(
-          `UPDATE connections SET catalog_cursor = ?, catalog_status = 'running', catalog_last_error = NULL, updated_at = ? WHERE id = ? AND account_id = ?`,
-        )
-        .run(input.cursor, now, input.connectionId, context.accountId);
+      if (!input.singleRefresh)
+        this.db
+          .prepare(
+            `UPDATE connections SET catalog_cursor = ?, catalog_status = 'running', catalog_last_error = NULL, updated_at = ? WHERE id = ? AND account_id = ?`,
+          )
+          .run(input.cursor, now, input.connectionId, context.accountId);
       return count;
     })();
     return { insertedOrUpdated: run };
@@ -10770,7 +10805,7 @@ export class SqliteStore {
     const limit = input.limit ?? 50;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100)
       throw new Error('CATALOG_LIMIT_INVALID');
-    const clauses = ['account_id = ?', 'remote_deleted_at IS NULL'];
+    const clauses = ['account_id = ?', 'remote_deleted_at IS NULL', publicCatalogFilter];
     const params: (string | number)[] = [context.accountId];
     if (input.kind) {
       if (!['product', 'variation', 'category', 'tag', 'shipping_class'].includes(input.kind))
@@ -10883,6 +10918,30 @@ export class SqliteStore {
       .get(...totalParams) as { count: number };
     const hasMore = rows.length > limit;
     const pageRows = rows.slice(0, limit);
+    // A renamed category may be fresher than the categories embedded in a product's immutable snapshot.
+    const categoryNames = new Map<string, string>();
+    const pageCategoryIds = new Set(
+      pageRows.flatMap((row) =>
+        parseJsonArray(row.effective_categories_json).flatMap((v) =>
+          isRecord(v) && (typeof v.id === 'string' || typeof v.id === 'number')
+            ? [String(v.id)]
+            : [],
+        ),
+      ),
+    );
+    if (pageCategoryIds.size) {
+      const names = this.db
+        .prepare(
+          `SELECT connection_id,external_id,name FROM catalog_items WHERE account_id=? AND kind='category'
+      AND remote_deleted_at IS NULL AND external_id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(context.accountId, JSON.stringify([...pageCategoryIds]));
+      for (const term of names)
+        categoryNames.set(
+          JSON.stringify([term.connection_id, term.external_id]),
+          String(term.name),
+        );
+    }
     const last = pageRows.at(-1);
     return {
       totalCount: Number(count.count),
@@ -10900,7 +10959,8 @@ export class SqliteStore {
         const categories = parseJsonArray(row.effective_categories_json).flatMap((value) => {
           const category = isRecord(value) ? value : {};
           const id = category.id;
-          const name = category.name;
+          const name =
+            categoryNames.get(JSON.stringify([row.connection_id, String(id)])) ?? category.name;
           return (typeof id === 'number' || typeof id === 'string') && typeof name === 'string'
             ? [{ id: String(id), name }]
             : [];
@@ -11073,7 +11133,7 @@ export class SqliteStore {
       const row = this.db
         .prepare(
           `SELECT source_json, parent_external_id FROM catalog_items WHERE account_id = ? AND connection_id = ?
-        AND external_id = ? AND kind = ? AND remote_deleted_at IS NULL`,
+        AND external_id = ? AND kind = ? AND remote_deleted_at IS NULL AND ${publicCatalogFilter}`,
         )
         .get(
           context.accountId,
@@ -11416,7 +11476,7 @@ export class SqliteStore {
       const row = this.db
         .prepare(
           `SELECT kind, source_json FROM catalog_items
-           WHERE account_id = ? AND external_id = ? AND kind = ? AND remote_deleted_at IS NULL`,
+           WHERE account_id = ? AND external_id = ? AND kind = ? AND remote_deleted_at IS NULL AND ${publicCatalogFilter}`,
         )
         .get(context.accountId, externalId, line.variationId ? 'variation' : 'product') as
         { kind: string; source_json: string } | undefined;
@@ -12201,7 +12261,7 @@ export class SqliteStore {
       .prepare(
         `UPDATE jobs SET status = 'queued', attempts = 0, progress = 0, cancel_requested = 0,
           lease_until = NULL, available_at = ?, last_error = NULL, updated_at = ?
-         WHERE account_id = ? AND id = ? AND status = 'dead-lettered'`,
+         WHERE account_id = ? AND id = ? AND type <> 'woo-plus.save' AND status = 'dead-lettered'`,
       )
       .run(now, now, context.accountId, id);
     if (result.changes !== 1) {
@@ -12309,7 +12369,16 @@ export class SqliteStore {
       if (row.status === 'dead-lettered') return;
       throw new Error('JOB_STATE_INVALID');
     }
-    const deadLettered = row.attempts >= row.max_attempts;
+    const deadLettered =
+      row.attempts >= row.max_attempts ||
+      (row.type === 'woo-plus.save' &&
+        Boolean(
+          this.db
+            .prepare(
+              "SELECT 1 FROM plus_operations WHERE account_id=? AND job_id=? AND status='failed'",
+            )
+            .get(context.accountId, id),
+        ));
     const delayMs = Math.min(
       JOB_RETRY_MAX_MS,
       JOB_RETRY_BASE_MS * 2 ** Math.max(0, row.attempts - 1),
@@ -12338,6 +12407,8 @@ export class SqliteStore {
 
   cancelJob(context: AccountContext, id: string): void {
     this.requireMutationActor(context);
+    if (this.getJob(context, id).type === 'woo-plus.save')
+      throw new Error('JOB_REPLAY_NOT_AVAILABLE');
     const now = new Date().toISOString();
     const result = this.db
       .prepare(

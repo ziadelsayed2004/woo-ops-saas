@@ -1,3 +1,4 @@
+import { publicCatalogFilter } from './woo-plus.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   egyptianGovernorate,
@@ -161,7 +162,7 @@ export class ManualOrderImports {
     if (!taxes.policy || taxes.error || !taxes.hash) throw new Error('STORE_TAX_NOT_SYNCED');
     const rates = this.store.listWooShippingRates(context);
     const findSku = this.store.db.prepare(
-      "SELECT external_id, parent_external_id, kind, name, sku, source_json FROM catalog_items WHERE account_id = ? AND sku = ? AND kind IN ('product', 'variation') AND remote_deleted_at IS NULL LIMIT 2",
+      `SELECT external_id, parent_external_id, kind, name, sku, source_json FROM catalog_items WHERE account_id = ? AND sku = ? AND kind IN ('product', 'variation') AND remote_deleted_at IS NULL AND ${publicCatalogFilter} LIMIT 2`,
     );
     for (const [reference, group] of groups) {
       const first = group[0]!;

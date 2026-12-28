@@ -1,8 +1,7 @@
-import { lookup } from 'node:dns/promises';
+import { wordpressRequest } from './wordpress-request.js';
 import { existsSync, readFileSync } from 'node:fs';
-import { request as httpsRequest } from 'node:https';
 import { parseEnv } from 'node:util';
-import { assertPublicStoreUrl, canonicalizeStoreUrl } from '@woo-ops/connectors';
+import { canonicalizeStoreUrl } from '@woo-ops/connectors';
 import {
   financePinSchema,
   inventoryMovementIdSchema,
@@ -67,83 +66,7 @@ const sendToWordPress =
         lines: movement.lines.map(({ productId, quantity }) => ({ productId, quantity })),
         ...(movement.reason ? { reason: movement.reason } : {}),
       });
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), movement ? 8_000 : 3_000);
-    try {
-      const addresses = await Promise.race([
-        lookup(target.hostname, { all: true, order: 'verbatim' }),
-        new Promise<never>((_, reject) =>
-          controller.signal.addEventListener(
-            'abort',
-            () => reject(new Error('INVENTORY_REMOTE_UNAVAILABLE')),
-            { once: true },
-          ),
-        ),
-      ]);
-      await assertPublicStoreUrl(target, async () => addresses);
-      const address =
-        addresses.find((candidate) => candidate.family === 4) ??
-        addresses.find((candidate) => /^[23][\da-f]{3}:/iu.test(candidate.address));
-      if (!address || controller.signal.aborted) throw new Error('INVENTORY_REMOTE_UNAVAILABLE');
-
-      return await new Promise<RemoteBody>((resolve, reject) => {
-        const outgoing = httpsRequest(
-          target,
-          {
-            agent: false,
-            family: address.family,
-            rejectUnauthorized: true,
-            lookup: (_hostname, _options, callback) =>
-              callback(null, address.address, address.family),
-            signal: controller.signal,
-            method: movement ? 'POST' : 'GET',
-            headers: {
-              accept: 'application/json',
-              authorization: `Bearer ${token}`,
-              ...(requestBody
-                ? {
-                    'content-type': 'application/json',
-                    'content-length': Buffer.byteLength(requestBody),
-                  }
-                : {}),
-            },
-          },
-          (incoming) => {
-            const status = incoming.statusCode ?? 500;
-            if (!/^application\/json(?:[;\s]|$)/iu.test(incoming.headers['content-type'] ?? '')) {
-              incoming.destroy();
-              resolve({ status, body: null });
-              return;
-            }
-            let size = 0;
-            const chunks: Buffer[] = [];
-            incoming.on('data', (chunk: Buffer) => {
-              size += chunk.length;
-              if (size > 64 * 1024) {
-                incoming.destroy(new Error('INVENTORY_REMOTE_UNAVAILABLE'));
-                return;
-              }
-              chunks.push(chunk);
-            });
-            incoming.on('error', reject);
-            incoming.on('end', () => {
-              try {
-                resolve({
-                  status,
-                  body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown,
-                });
-              } catch {
-                resolve({ status, body: null });
-              }
-            });
-          },
-        );
-        outgoing.on('error', reject);
-        outgoing.end(requestBody);
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    return wordpressRequest(target, token, requestBody, movement ? 8_000 : 3_000, 64 * 1024);
   };
 
 export const readInventoryBridge = (
