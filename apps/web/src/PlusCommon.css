@@ -141,3 +141,44 @@
 .plus-dialog .MuiDialogContent-root {
   overflow-wrap: anywhere;
 }
+
+/* Keep the icon, message and action separated in both reading directions.
+   Short cards wrap the action as a unit instead of stacking Arabic letters. */
+:is(.plus-workspace, .plus-dialog) .MuiAlert-root {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 8px 14px;
+  min-inline-size: 0;
+}
+:is(.plus-workspace, .plus-dialog) .MuiAlert-icon {
+  margin-inline: 0;
+  align-self: flex-start;
+}
+:is(.plus-workspace, .plus-dialog) .MuiAlert-message {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  color: var(--text);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+:is(.plus-workspace, .plus-dialog) .MuiAlert-action {
+  flex: none;
+  padding: 0;
+  margin-inline: auto 0;
+  white-space: nowrap;
+}
+.plus-workspace .MuiTab-root:not(.Mui-selected) {
+  color: var(--muted);
+}
+.plus-workspace .MuiTab-root.Mui-selected {
+  color: var(--primary);
+}
+.plus-workspace .plus-actions > .MuiButton-root {
+  white-space: normal;
+  overflow-wrap: normal;
+}
+.plus-workspace .plus-card {
+  grid-template-columns: minmax(0, 1fr);
+}

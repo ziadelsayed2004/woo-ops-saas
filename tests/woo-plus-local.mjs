@@ -132,7 +132,12 @@ test('offline HTTP round trip between the API runner, SQLite and the installed W
   assert.equal(live.images[0].alt, 'Cover');
   assert.equal(live.stockQuantity, 0);
   assert.equal(store.listCatalog(ctx, { kind: 'product' }).items[0].sku, data.sku);
-  assert.equal((await read('products?search=' + data.sku)).total, 1);
+  const page = await read('products?search=' + data.sku);
+  assert.equal(page.total, 1);
+  assert.equal(page.items[0].id, live.id);
+  assert.equal(page.items[0].sku, data.sku);
+  assert.ok(!('description' in page.items[0]) && !('variations' in page.items[0]));
+  assert.equal((await read('products/' + live.id)).version, live.version);
   const attr = { name: 'Edition', options: ['A', 'B'], variation: true };
   const variable = await write('products', {
     ...data,
@@ -152,6 +157,10 @@ test('offline HTTP round trip between the API runner, SQLite and the installed W
     })),
   });
   assert.equal(variable.variations.length, 2);
+  const byVariation = await read('products?perPage=1&search=A' + suffix);
+  assert.equal(byVariation.items[0].id, variable.id);
+  assert.equal(byVariation.items[0].type, 'variable');
+  assert.ok(!('variations' in byVariation.items[0]));
   for (const path of [
     'overview',
     'products',

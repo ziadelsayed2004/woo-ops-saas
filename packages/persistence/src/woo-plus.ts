@@ -89,6 +89,46 @@ export class PlusRepository {
     if (!member || ctx.role !== 'owner' || !ctx.actorId) throw Error('PLUS_PERMISSION_DENIED');
     return String(member.actor);
   }
+  // Only a default browse page can be reconstructed reliably. In particular, the
+  // local mirror has no author/brand mapping and does not index variation SKUs here.
+  productSnapshot(ctx: AccountContext, connectionId: string, page: number, perPage: number) {
+    this.owner(ctx);
+    const where = `account_id = ? AND connection_id = ? AND kind = 'product'
+      AND remote_deleted_at IS NULL AND external_id NOT GLOB '*[^0-9]*'
+      AND CAST(external_id AS INTEGER) BETWEEN 1 AND 9007199254740991 AND json_valid(source_json)`;
+    const args = [ctx.accountId, connectionId];
+    const rows = this.db
+      .prepare(
+        `SELECT external_id,name,sku,source_json FROM catalog_items
+      WHERE ${where} ORDER BY CAST(external_id AS INTEGER) DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...args, perPage, (page - 1) * perPage);
+    if (!rows.length) return null;
+    const total = Number(
+      this.db.prepare(`SELECT COUNT(*) AS n FROM catalog_items WHERE ${where}`).get(...args)?.n,
+    );
+    const items = rows.map((row) => {
+      const data = JSON.parse(String(row.source_json));
+      const source = data.source ?? data;
+      return {
+        id: Number(row.external_id),
+        name: row.name,
+        sku: row.sku ?? '',
+        type: data.type ?? '',
+        status: data.status ?? '',
+        regularPrice: String(source.regular_price || source.price || ''),
+        salePrice: String(source.sale_price ?? ''),
+        manageStock: source.manage_stock === true,
+        stockStatus: source.stock_status ?? '',
+        stockQuantity: source.stock_quantity ?? null,
+        categories: data.categories ?? [],
+        authors: [],
+        brands: [],
+        images: [],
+      };
+    });
+    return { items, total, page, pages: Math.ceil(total / perPage) };
+  }
   // Only the owner setup flow reads this envelope. Connection summaries never include it.
   savedPairing(ctx: AccountContext) {
     this.owner(ctx);

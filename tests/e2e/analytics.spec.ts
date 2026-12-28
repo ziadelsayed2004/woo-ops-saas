@@ -210,6 +210,67 @@ test('manual analytics stays isolated, uses manual statuses and survives refresh
   await expect.poll(() => bodies.at(-1)?.source).toBe('woo');
 });
 
+test('book sales search spans all products and uses exact IDs, active filters and the selected source @analytics', async ({
+  page,
+}) => {
+  const dashboard = await mockAnalyticsApi(page);
+  const requests: Record<string, unknown>[] = [];
+  await page.route('**/api/v1/analytics/breakdown', async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    requests.push(body);
+    const book = {
+      key: '15',
+      label: 'Biology',
+      sku: 'BIO-555',
+      orderCount: 3,
+      lineCount: 5,
+      currency: 'EGP',
+      totals,
+    };
+    const items = body.dailyProductKey
+      ? [{ ...book, date: '2026-08-29' }]
+      : [
+          ...Array.from({ length: 105 }, (_, i) => ({
+            ...book,
+            key: 'other' + i,
+            sku: 'X' + i,
+            label: 'Biology',
+            lineCount: 9,
+          })),
+          book,
+        ];
+    await route.fulfill({ json: { breakdown: { items } } });
+  });
+  await openAnalytics(page);
+  await page.getByLabel('From date').fill('2026-08-01');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect.poll(() => requests.at(-1)?.from).toBe('2026-08-01');
+  const search = page.getByRole('combobox', { name: /Search by book title/ });
+  await search.fill('BIO-555');
+  await page.getByRole('option', { name: /BIO-555/ }).click();
+  await expect(page.getByTestId('book-sales-totals')).toContainText('1,450.00 EGP');
+  await expect(page.getByTestId('book-sales-trend')).toContainText('2026-08-29');
+  expect(requests.at(-1)).toMatchObject({
+    dailyProductKey: '15',
+    currency: 'EGP',
+    source: 'woo',
+    from: '2026-08-01',
+  });
+  const before = dashboard.length;
+  await page.getByRole('tab', { name: 'Category', exact: true }).click();
+  await expect.poll(() => requests.at(-1)?.dimension).toBe('category');
+  expect(dashboard.length).toBe(before);
+  await page.getByRole('tab', { name: 'Manual orders', exact: true }).click();
+  await expect(page.getByTestId('book-sales-totals')).toHaveCount(0);
+  await search.fill('Biology');
+  await page.getByRole('option', { name: /BIO-555/ }).click();
+  await expect(page.getByTestId('book-sales-trend')).toBeVisible();
+  expect(requests.at(-1)).toMatchObject({ dailyProductKey: '15', source: 'manual' });
+  await page.setViewportSize({ width: 375, height: 740 });
+  const card = page.getByTestId('book-sales');
+  expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 test('shows an explicit empty state when filters have no facts @analytics', async ({ page }) => {
   await mockAnalyticsApi(page, true);
   await openAnalytics(page);

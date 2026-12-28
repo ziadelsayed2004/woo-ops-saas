@@ -43,6 +43,7 @@ type Health = {
   lastVerifiedAt: string | null;
   checkedAt: string;
 };
+type Latest = Pick<Health, 'lastVerifiedAt' | 'lastVerifiedPaidAt'>;
 const states = ['paid', 'failed', 'pending', 'refunded', 'voided', 'unknown'] as const;
 const matches = [
   'issues',
@@ -67,6 +68,10 @@ type Row = {
   method: string;
   currency: string;
   amountMinor: string;
+  mode: 'live' | 'test' | null;
+  settlement: 'settled' | 'unsettled' | null;
+  settlementMinor: string | null;
+  receivedMinor: string | null;
   refundMinor: string | null;
   status: (typeof states)[number];
   match: (typeof matches)[number];
@@ -89,6 +94,14 @@ type Page = {
     refunds: string;
     issues: number;
     unknownRefunds: number;
+    confirmedCount: number;
+    received: string | null;
+    unknownLiveRefunds: number;
+    unknownModeCount: number;
+    testCount: number;
+    settledCount: number;
+    settled: string | null;
+    unknownSettlements: number;
   }[];
 };
 const base = '/api/v1/woo-plus/paymob';
@@ -106,6 +119,10 @@ const example: Page = {
       method: 'Paymob',
       currency: 'EGP',
       amountMinor: '18000',
+      mode: 'live',
+      settlement: 'unsettled',
+      settlementMinor: null,
+      receivedMinor: '18000',
       refundMinor: '0',
       status: 'paid',
       match: 'matched',
@@ -128,12 +145,20 @@ const example: Page = {
       refunds: '0',
       issues: 0,
       unknownRefunds: 0,
+      confirmedCount: 1,
+      received: '18000',
+      unknownLiveRefunds: 0,
+      unknownModeCount: 0,
+      testCount: 0,
+      settledCount: 0,
+      settled: null,
+      unknownSettlements: 0,
     },
   ],
 };
 const amounts = new Intl.NumberFormat('en-US');
 const money = (value: string | null, iso: string | null) => {
-  if (value === null || !iso) return '—';
+  if (!value || !iso) return '—';
   const digits = value.padStart(3, '0');
   return amounts.format(BigInt(digits.slice(0, -2))) + '.' + digits.slice(-2) + ' ' + iso;
 };
@@ -163,6 +188,8 @@ export function PlusPaymob({ locale, preview, csrfToken, onLocked, onPlans, onOp
     inquiry: t('استعلام مباشر', 'Direct inquiry'),
     live: t('فعلي', 'Live'),
     test: t('تجريبي', 'Test'),
+    settled: t('تمت التسوية', 'Settled'),
+    unsettled: t('لم تتم التسوية', 'Unsettled'),
   };
   const [health, setHealth] = useState<Health | null>(null);
   const [page, setPage] = useState<Page | null>(null);
@@ -244,27 +271,29 @@ export function PlusPaymob({ locale, preview, csrfToken, onLocked, onPlans, onOp
         setQuery(search);
         setStack(history);
       };
+      const initialRead = read();
       const refresh = async () => {
         try {
           const info: Health = await (await request('/status')).json();
           setHealth(info);
           setMore(false);
           if (info.callbackAvailable) {
-            const events: { count: number; more: boolean } = await (
+            const events: { count: number; more: boolean; latest?: Latest } = await (
               await request('/sync', {})
             ).json();
             setMore(events.more);
             if (events.count) {
+              await initialRead;
+              if (events.latest) setHealth({ ...info, ...events.latest });
               await read();
-              setHealth(await (await request('/status')).json());
             }
           }
         } catch {
           if (!signal.aborted) setProblem('gateway');
         }
       };
-      await read();
-      if (check) await refresh();
+      const [result] = await Promise.allSettled([initialRead, check ? refresh() : undefined]);
+      if (result.status === 'rejected') throw result.reason;
     });
   useEffect(() => {
     if (!preview) void load('', [], true);
@@ -272,11 +301,23 @@ export function PlusPaymob({ locale, preview, csrfToken, onLocked, onPlans, onOp
   }, [preview]);
   const inquire = (id: string) =>
     run(async (request) => {
-      await request('/inquire', { transactionId: id });
-      const result: Page = await (await request('/transactions?transactionId=' + id)).json();
-      setSelected(result.items.find((row) => row.key === selected?.key) ?? result.items[0] ?? null);
-      setPage(await (await request('/transactions?' + filtered(query, stack.at(-1)))).json());
-      setHealth(await (await request('/status')).json());
+      const { latest }: { latest?: Latest } = await (
+        await request('/inquire', { transactionId: id })
+      ).json();
+      if (latest) setHealth((previous) => previous && { ...previous, ...latest });
+      const updated: Page = await (
+        await request('/transactions?' + filtered(query, stack.at(-1)))
+      ).json();
+      setPage(updated);
+      // A status change can move a result outside the active page or filters.
+      let row = updated.items.find(
+        (r) => r.transactionId === id && (!selected || r.key === selected.key),
+      );
+      if (!row) {
+        const result: Page = await (await request('/transactions?transactionId=' + id)).json();
+        row = result.items.find((r) => r.key === selected?.key) ?? result.items[0];
+      }
+      setSelected(row ?? null);
     });
   const download = () =>
     run(async (request) => {
@@ -299,6 +340,19 @@ export function PlusPaymob({ locale, preview, csrfToken, onLocked, onPlans, onOp
   const enabled = (isEnabled: boolean) =>
     isEnabled ? t('مفعّل', 'Enabled') : t('غير مفعّل', 'Disabled');
   const paymobId = t('رقم معاملة Paymob', 'Paymob transaction ID');
+  const mode = t('وضع المعاملة', 'Transaction mode');
+  const receipt = t('صافي الدفع المؤكد من Paymob', 'Confirmed Paymob payments after refunds');
+  const settlement = t('حالة التسوية لدى Paymob', 'Paymob settlement status');
+  const settledAmount = t('قيمة التسوية لدى Paymob', 'Paymob settlement amount');
+  const receiptValue = (r: Row) => {
+    if (r.match === 'duplicate') return labels.duplicate;
+    if (r.source === 'woo') return labels.unverified;
+    if (r.mode === 'test') return labels.test;
+    if (!['paid', 'refunded'].includes(r.status)) return labels[r.status];
+    if (!r.mode) return t('الوضع غير معروف', 'Mode unknown');
+    if (!r.receivedMinor) return t('قيمة الاسترداد غير معروفة', 'Refund amount unknown');
+    return money(r.receivedMinor, r.currency);
+  };
   const state = t('حالة الدفع', 'Payment status');
   const reconciliation = t('المطابقة', 'Reconciliation');
   const order = t('طلب WooCommerce', 'WooCommerce order');
@@ -477,6 +531,14 @@ export function PlusPaymob({ locale, preview, csrfToken, onLocked, onPlans, onOp
               </MenuItem>
             ))}
           </TextField>
+          <TextField size="small" name="mode" select defaultValue="" label={mode}>
+            <MenuItem value="">{t('الكل', 'All')}</MenuItem>
+            {(['live', 'test', 'unknown'] as const).map((s) => (
+              <MenuItem value={s} key={s}>
+                {labels[s]}
+              </MenuItem>
+            ))}
+          </TextField>
           <TextField size="small" name="match" select defaultValue="" label={reconciliation}>
             <MenuItem value="">{t('الكل', 'All')}</MenuItem>
             {matches.map((s) => (
@@ -505,35 +567,84 @@ export function PlusPaymob({ locale, preview, csrfToken, onLocked, onPlans, onOp
         </form>
         <small>
           {t(
-            'للقراءة فقط. السجل يجمع الطلبات المتزامنة وإشعارات الدفع الموثّقة والاستعلامات المباشرة. أرقام الطلبات وحدها لا تؤكد الدفع. تُستبعد المراجع المكررة من المبالغ. كل التواريخ بتوقيت UTC.',
-            'Read only. Includes synced orders, verified callbacks and direct inquiries. An order alone does not confirm payment. Monetary totals exclude duplicate references. Dates use UTC.',
+            'يظهر الصافي للمعاملات الفعلية التي أكدها الاستعلام المباشر بعد خصم المبالغ المستردة المعروفة. لا تشمل الأرقام طلبات WooCommerce وحدها أو المراجع المكررة أو المعاملات التجريبية. تسوية Paymob لا تؤكد وصول التحويل إلى حسابك البنكي.',
+            'Net payments include live inquiries with known refunds. WooCommerce alone, duplicate references and test transactions are excluded. Paymob settlement does not confirm a deposit in your bank account.',
           )}
         </small>
         <div className={preview ? 'plus-paymob-demo' : undefined}>
           {data?.totals.map((group) => (
-            <div key={group.currency}>
+            <div className="plus-paymob-summary" key={group.currency}>
+              <h4>
+                {t('التحصيل حسب الفلاتر', 'Filtered collections')} · {group.currency}
+              </h4>
               {info([
-                [t('المعاملات', 'Transactions'), amounts.format(group.total)],
-                [labels.paid, pct(group.successful, group.total)],
-                [labels.failed, pct(group.failed, group.total)],
-                [labels.pending, amounts.format(group.pending)],
-                [labels.refunded, amounts.format(group.refunded)],
-                [labels.woo, amounts.format(group.wooOnly)],
+                [receipt, money(group.received, group.currency)],
                 [
-                  t('إجمالي المدفوع قبل الرد', 'Paid before refunds'),
-                  money(group.paid, group.currency),
+                  t('المعاملات المحتسبة', 'Payments included'),
+                  amounts.format(group.confirmedCount ?? 0),
                 ],
-                [refund, money(group.refunds, group.currency)],
-                [labels.issues, amounts.format(group.issues)],
+                [settledAmount, money(group.settled, group.currency)],
+                [
+                  t('معاملات تمت تسويتها', 'Settled payments'),
+                  amounts.format(group.settledCount ?? 0),
+                ],
               ])}
-              {group.unknownRefunds > 0 && (
+              {!group.confirmedCount && (
                 <small>
                   {t(
-                    'بعض مبالغ الاسترداد غير معروفة وغير مدرجة في الإجمالي.',
-                    'Some refund amounts are unknown and excluded from totals.',
+                    'لا يوجد مبلغ فعلي مؤكد ضمن النتائج. افتح تفاصيل معاملة برقم Paymob واضغط «تحقق من Paymob».',
+                    'No confirmed live amount in these results. Open a transaction with a Paymob ID and select Check with Paymob.',
                   )}
                 </small>
               )}
+              {group.unknownModeCount > 0 && (
+                <small>
+                  {t(
+                    'مدفوعات لا نعرف إن كانت فعلية أو تجريبية وتم استبعادها',
+                    'Payments excluded because the mode is unknown',
+                  )}{' '}
+                  · {amounts.format(group.unknownModeCount)}
+                </small>
+              )}
+              {(group.unknownLiveRefunds > 0 || group.unknownSettlements > 0) && (
+                <Alert severity="warning">
+                  {t(
+                    'الإجماليات جزئية. استبعدنا المعاملات ذات الاسترداد غير المحدد من الصافي والتسويات بلا قيمة من إجمالي التسوية.',
+                    'Partial totals. Payments with unknown refunds are omitted from net receipts and settlements with unknown amounts are omitted from settlement totals.',
+                  )}
+                </Alert>
+              )}
+              <details>
+                <summary>
+                  {t(
+                    'كل السجلات بما فيها طلبات WooCommerce والمعاملات التجريبية',
+                    'All records including WooCommerce orders and test transactions',
+                  )}
+                </summary>
+                {info([
+                  [t('المعاملات', 'Transactions'), amounts.format(group.total)],
+                  [labels.paid, pct(group.successful, group.total)],
+                  [labels.failed, pct(group.failed, group.total)],
+                  [labels.pending, amounts.format(group.pending)],
+                  [labels.refunded, amounts.format(group.refunded)],
+                  [labels.woo, amounts.format(group.wooOnly)],
+                  [labels.test, amounts.format(group.testCount ?? 0)],
+                  [
+                    t('إجمالي المدفوع قبل الرد', 'Paid before refunds'),
+                    money(group.paid, group.currency),
+                  ],
+                  [refund, money(group.refunds, group.currency)],
+                  [labels.issues, amounts.format(group.issues)],
+                ])}
+                {group.unknownRefunds > 0 && (
+                  <small>
+                    {t(
+                      'بعض مبالغ الاسترداد غير معروفة وغير مدرجة في الإجمالي.',
+                      'Some refund amounts are unknown and excluded from totals.',
+                    )}
+                  </small>
+                )}
+              </details>
             </div>
           ))}
           {data?.items.length === 0 ? (
@@ -546,19 +657,38 @@ export function PlusPaymob({ locale, preview, csrfToken, onLocked, onPlans, onOp
                 <Table size="small" aria-label={t('معاملات Paymob', 'Paymob transactions')}>
                   <TableHead>
                     <TableRow>
-                      {[order, paymobId, when, method, amount, state, source, reconciliation].map(
-                        (label) => (
-                          <TableCell key={label}>{label}</TableCell>
-                        ),
-                      )}
                       <TableCell />
+                      {[
+                        order,
+                        paymobId,
+                        receipt,
+                        settlement,
+                        when,
+                        method,
+                        amount,
+                        state,
+                        source,
+                        mode,
+                        reconciliation,
+                      ].map((label) => (
+                        <TableCell key={label}>{label}</TableCell>
+                      ))}
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {data.items.map((r) => (
                       <TableRow key={r.key}>
+                        <TableCell>
+                          <Button onClick={() => (preview ? onPlans() : setSelected(r))}>
+                            {details}
+                          </Button>
+                        </TableCell>
                         <TableCell>{r.orderNumber ?? '—'}</TableCell>
                         <TableCell>{r.transactionId ?? '—'}</TableCell>
+                        <TableCell>
+                          <bdi>{receiptValue(r)}</bdi>
+                        </TableCell>
+                        <TableCell>{labels[r.settlement ?? 'unknown']}</TableCell>
                         <TableCell>{date(r.createdAt)}</TableCell>
                         <TableCell>{r.method}</TableCell>
                         <TableCell>
@@ -566,12 +696,8 @@ export function PlusPaymob({ locale, preview, csrfToken, onLocked, onPlans, onOp
                         </TableCell>
                         <TableCell>{labels[r.status]}</TableCell>
                         <TableCell>{labels[r.source]}</TableCell>
+                        <TableCell>{labels[r.mode ?? 'unknown']}</TableCell>
                         <TableCell>{labels[r.match]}</TableCell>
-                        <TableCell>
-                          <Button onClick={() => (preview ? onPlans() : setSelected(r))}>
-                            {details}
-                          </Button>
-                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -605,6 +731,14 @@ export function PlusPaymob({ locale, preview, csrfToken, onLocked, onPlans, onOp
           {selected &&
             info([
               [paymobId, selected.transactionId ?? '—'],
+              [receipt, receiptValue(selected)],
+              [mode, labels[selected.mode ?? 'unknown']],
+              [settlement, labels[selected.settlement ?? 'unknown']],
+              [settledAmount, money(selected.settlementMinor, selected.currency)],
+              [
+                t('الوصول للحساب البنكي', 'Bank deposit'),
+                t('غير متاح من استعلام الدفع', 'Unavailable from payment inquiry'),
+              ],
               [when, date(selected.createdAt)],
               [method, selected.method],
               [amount, money(selected.amountMinor, selected.currency)],

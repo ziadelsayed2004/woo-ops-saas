@@ -75,6 +75,21 @@ export type Operation = {
   error: string | null;
   retryable: boolean;
 };
+export type ProductRow = Pick<
+  Product,
+  | 'id'
+  | 'name'
+  | 'sku'
+  | 'type'
+  | 'status'
+  | 'regularPrice'
+  | 'salePrice'
+  | 'manageStock'
+  | 'stockStatus'
+  | 'stockQuantity'
+  | 'images'
+> &
+  Record<Taxonomy, Pick<Term, 'id' | 'name'>[]>;
 export type Page<T> = { items: T[]; total: number; page: number; pages: number };
 export type Health = {
   version: string;
@@ -142,6 +157,11 @@ export function errorText(code: string, t: PlusCopy) {
       return t.keyUnavailable;
     case 'PLUS_ENV_CONFIGURED':
       return t.environment;
+    case 'PLUS_INVALID_RESPONSE':
+      return t.invalidResponse;
+    case 'PRODUCTS_UNAVAILABLE':
+    case 'TERMS_UNAVAILABLE':
+      return t.productReadError;
     case 'PLUS_INVALID':
       return t.invalid;
     default:
@@ -265,7 +285,15 @@ export function useQuery<T>(path: string | null, sample?: T) {
       })
       .catch((e: unknown) => {
         if (!controller.signal.aborted)
-          setResult({ path, error: e instanceof Error ? e.message : 'PLUS_UNAVAILABLE' });
+          setResult({
+            path,
+            error:
+              e instanceof Error
+                ? e.name === 'TimeoutError'
+                  ? e.name
+                  : e.message
+                : 'PLUS_UNAVAILABLE',
+          });
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);

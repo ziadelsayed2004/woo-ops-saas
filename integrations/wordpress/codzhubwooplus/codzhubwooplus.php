@@ -2,7 +2,7 @@
 /**
  * Plugin Name: CodzHub Woo Plus
  * Description: Owner-approved catalog, media and stock operations for CodzHub WOO with payment diagnostics.
- * Version: 1.0.1
+ * Version: 1.0.2
  * Requires Plugins: woocommerce
  * Requires PHP: 7.4
  * Author: CodzHub
@@ -28,7 +28,7 @@ final class CodzHub_Woo_Plus {
 	private const MIME = array( 'jpg|jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp' );
 	private const STATUS = array( 'publish', 'draft', 'pending', 'private' );
 	private const API = 'codzhubwooplus/v1';
-	private const VERSION = '1.0.1';
+	private const VERSION = '1.0.2';
 	private const UUID = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
 	private static $warnings = array();
 	private static $touched = array();
@@ -161,7 +161,7 @@ final class CodzHub_Woo_Plus {
 				case 'health':
 					return self::health();
 				case 'overview':
-					return self::overview();
+					return self::overview( $request->get_query_params() );
 				case 'operations':
 					$receipt = self::receipt( $args['key'] );
 					self::check( $receipt && $receipt->result_json, 'OPERATION_NOT_FOUND', 404 );

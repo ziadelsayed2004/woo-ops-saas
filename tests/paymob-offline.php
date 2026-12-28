@@ -73,6 +73,7 @@ $payment = array(
 	'owner' => 3, 'pending' => false, 'source_data' => array( 'pan' => 'masked', 'sub_type' => 'Visa', 'type' => 'card' ),
 	'success' => true, 'refunded_amount_cents' => 99, 'billing' => array( 'name' => 'private' ),
 );
+$payment += array( 'is_live' => true, 'is_settled' => true, 'settlement_amount_cents_int' => 1800 );
 $requests = array();
 $sign = new ReflectionMethod( CodzHub_Paymob::class, 'valid_signature' );
 $observe = new ReflectionMethod( CodzHub_Paymob::class, 'observation' );
@@ -95,6 +96,16 @@ foreach ( array(
 }
 $direct = CodzHub_Paymob::inquire( new WP_REST_Request() );
 check( count( $requests ) === 2 && 'refunded' === $direct['status'] && '99' === $direct['refundMinor'], 'partial refund' );
+check( ! isset( $callback['mode'] ) && ! isset( $callback['settlement'] ) && ! isset( $callback['settlementMinor'] ), 'ignore unsigned live and settlement flags' );
+check( 'live' === $direct['mode'] && 'settled' === $direct['settlement'] && '1800' === $direct['settlementMinor'], 'live inquiry settlement' );
+$payment['is_settled'] = false;
+$unsettled = $observe->invoke( null, $payment, true );
+check( 'unsettled' === $unsettled['settlement'] && ! isset( $unsettled['settlementMinor'] ), 'unsettled' );
+$payment['is_live'] = false;
+$test = $observe->invoke( null, $payment, true );
+check( 'test' === $test['mode'] && ! isset( $test['settlement'] ), 'test charge' );
+$payment['is_refund'] = true;
+check( 'unknown' === $observe->invoke( null, $payment, true )['status'], 'child refund cannot count as payment' );
 $payment['integration_id'] = 99;
 check( null === $observe->invoke( null, $payment, false ), 'ignore unrelated integration' );
 check( is_wp_error( CodzHub_Paymob::inquire( new WP_REST_Request() ) ), 'reject unrelated inquiry' );

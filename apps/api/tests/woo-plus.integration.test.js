@@ -245,3 +245,105 @@ test('lost response reuses the exact operation on retry, media bytes never appea
   assert.ok(!JSON.stringify(history).includes(media.data.base64));
   assert.equal(db.prepare('SELECT request_data FROM plus_operations').get().request_data, null);
 });
+
+test('Plus browse projects compact and legacy rows identically without requiring the editor payload', async (t) => {
+  const row = {
+    id: 12,
+    name: 'Book',
+    sku: 'A',
+    type: 'simple',
+    status: 'publish',
+    regularPrice: '29',
+    salePrice: '',
+    manageStock: true,
+    stockQuantity: -3,
+    stockStatus: 'onbackorder',
+    categories: [{ id: 9, name: 'Books' }],
+    authors: [],
+    brands: [],
+    images: [],
+  };
+  let legacy = true;
+  const { call, unlock } = await plusFixture(t, (path) => {
+    const url = new URL(path, 'https://example.test');
+    assert.equal(url.searchParams.get('compact'), '1');
+    assert.equal(url.searchParams.get('search'), 'فيزياء');
+    return {
+      items: [
+        legacy
+          ? {
+              ...row,
+              stockQuantity: '-3',
+              saleFrom: '0000-00-00',
+              images: [null],
+              description: 'editor only',
+              variations: [null],
+              categories: [{ id: 9, name: 'Books', description: 'unused' }],
+            }
+          : row,
+      ],
+      page: 1,
+      total: 1,
+      pages: 1,
+    };
+  });
+  await unlock();
+  for (legacy of [true, false]) {
+    const res = await call('products?search=' + encodeURIComponent('فيزياء'));
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.items, [row]);
+  }
+  assert.equal((await call('products?compact=1')).status, 400);
+});
+
+test('a read-only fallback is scoped to the active owner/store and never masks auth or filter failures', async (t) => {
+  let code = 'PLUS_UNAVAILABLE';
+  const { call, unlock, db, owner, other } = await plusFixture(t, () => {
+    throw new BridgeError(503, code);
+  });
+  for (const [user, id, name] of [
+    [owner, 1, 'History'],
+    [owner, 2, 'Biology'],
+    [other, 3, 'Other account'],
+  ]) {
+    db.prepare(
+      `INSERT INTO catalog_items(id,account_id,connection_id,kind,external_id,name,sku,source_json,source_hash,created_at,updated_at)
+      VALUES(?,?,?,'product',?,?,?,?,'test','now','now')`,
+    ).run(
+      String(id),
+      user.accountId,
+      user.connectionId,
+      String(id),
+      name,
+      'B' + id,
+      JSON.stringify({
+        type: 'simple',
+        status: 'publish',
+        source: { stock_quantity: 7, price: '90', description: 'private text' },
+      }),
+    );
+  }
+  assert.equal((await call('products')).status, 403);
+  await unlock();
+  const res = await call('products?perPage=1');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.snapshot, true);
+  assert.equal(res.body.total, 2);
+  assert.equal(res.body.pages, 2);
+  assert.equal(res.body.items[0].name, 'Biology');
+  assert.equal(res.body.items[0].stockQuantity, 7);
+  assert.equal(res.body.items[0].regularPrice, '90');
+  assert.ok(!JSON.stringify(res.body).includes('private text'));
+  assert.equal((await call('products?page=2&perPage=1')).body.items[0].name, 'History');
+  for (const path of [
+    'products/1',
+    'products?search=History',
+    'products?categoryId=2',
+    'products?status=draft',
+    'products?sort=name',
+  ]) {
+    assert.equal((await call(path)).status, 503);
+  }
+  code = 'PLUS_UNAUTHORIZED';
+  assert.equal((await call('products')).body.error.code, 'PLUS_UNAUTHORIZED');
+});

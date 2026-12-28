@@ -109,6 +109,18 @@ plus_call( '/products', plus_command( $product + $published + array( 'stockQuant
 plus_call( '/shipping-classes' );
 $rows = plus_call( '/products', null, 200, WOO_OPS_PLUS_TOKEN, array( 'search' => $product['sku'], 'categoryId' => $ids['categories'], 'authorId' => $ids['authors'], 'brandId' => $ids['brands'], 'perPage' => 1 ) );
 plus_expect( 1 === $rows['total'] && $rows['items'][0]['id'] === $result['id'], 'filtered list' );
+plus_expect( $rows['items'][0]['version'] === $published['version'], 'legacy list retains full editor contract' );
+$compact = array( 'compact' => '1', 'search' => $product['sku'], 'categoryId' => $ids['categories'], 'authorId' => $ids['authors'], 'brandId' => $ids['brands'], 'perPage' => 1 );
+$page = plus_call( '/products', null, 200, WOO_OPS_PLUS_TOKEN, $compact );
+plus_expect( 1 === $page['total'] && 1 === $page['pages'] && 1 === count( $page['items'] ), 'compact filters' );
+$summary = $page['items'][0];
+foreach ( array( 'id', 'name', 'sku', 'status', 'type', 'regularPrice', 'salePrice', 'manageStock', 'stockQuantity', 'stockStatus', 'images' ) as $field ) {
+	plus_expect( $summary[ $field ] === $rows['items'][0][ $field ], 'compact field ' . $field );
+}
+foreach ( $ids as $kind => $id ) {
+	plus_expect( array( 'id' => $id, 'name' => $draft[ $kind ][0]['name'] ) === $summary[ $kind ][0], 'compact term ' . $kind );
+}
+plus_expect( ! array_intersect( array_keys( $summary ), array( 'description', 'shortDescription', 'attributes', 'variations', 'version' ) ), 'compact omits editor data' );
 plus_expect( $cover === plus_read( '/mirror', $published )['images'][0]['id'], 'mirror' );
 echo "PASS simple product, zero stock, publish, replay, SKU and stale version, filtered list\n";
 
@@ -144,4 +156,26 @@ plus_expect( '125' === $edited['variations'][0]['regularPrice'], 'edited variabl
 plus_expect( in_array( 'Medium', $edited['attributes'][0]['options'], true ), 'edited attribute' );
 $overview = plus_call( '/overview' );
 plus_expect( $overview['total'] >= 2 && $overview['published'] >= 2 && $overview['recent'], 'overview' );
+$compact_overview = plus_call( '/overview', null, 200, WOO_OPS_PLUS_TOKEN, array( 'compact' => 1 ) );
+plus_expect( array_column( $overview['recent'], 'id' ) === array_column( $compact_overview['recent'], 'id' ) && ! isset( $compact_overview['recent'][0]['description'] ), 'compact recent' );
+$translate = static function ( $terms ) {
+	foreach ( $terms as $index => $term ) {
+		if ( $term instanceof WP_Term && 'product_type' === $term->taxonomy ) {
+			$terms[ $index ] = clone $term;
+			$terms[ $index ]->name = 'Translated type';
+		}
+	}
+	return $terms;
+};
+add_filter( 'wp_get_object_terms', $translate );
+$page = plus_call( '/products', null, 200, WOO_OPS_PLUS_TOKEN, $compact );
+remove_filter( 'wp_get_object_terms', $translate );
+plus_expect( 2 === $page['total'] && 2 === $page['pages'] && 'variable' === $page['items'][0]['type'] && ! isset( $page['items'][0]['variations'] ), 'compact variable first page' );
+$next = plus_call( '/products', null, 200, WOO_OPS_PLUS_TOKEN, $compact + array( 'page' => 2 ) );
+plus_expect( 2 === $next['page'] && $summary['id'] === $next['items'][0]['id'] && 5 === $next['items'][0]['stockQuantity'], 'compact second page' );
+$empty = plus_call( '/products', null, 200, WOO_OPS_PLUS_TOKEN, $compact + array( 'page' => 3 ) );
+plus_expect( array() === $empty['items'] && 2 === $empty['total'], 'compact empty page' );
+$child = plus_call( '/products', null, 200, WOO_OPS_PLUS_TOKEN, array( 'compact' => '1', 'search' => $product['variations'][0]['sku'] ) );
+plus_expect( 1 === $child['total'] && $result['id'] === $child['items'][0]['id'], 'compact variation SKU search' );
+echo "PASS compact listing, directory filters, pagination, variation SKU and overview\n";
 echo "PASS variable create, update, mirror and overview\n";

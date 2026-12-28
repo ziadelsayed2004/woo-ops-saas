@@ -180,6 +180,10 @@ async function mockPlus(page: Page, locked = false, setup?: PlusSetupInfo, arabi
             match: inquiries.length ? 'matched' : 'unverified',
             createdAt: now,
             source: inquiries.length ? 'inquiry' : 'woo',
+            mode: inquiries.length ? 'live' : null,
+            settlement: inquiries.length ? 'settled' : null,
+            receivedMinor: inquiries.length ? '123456' : null,
+            settlementMinor: inquiries.length ? '120000' : null,
             verifiedAt: inquiries.length ? now : null,
           },
         ],
@@ -194,6 +198,17 @@ async function mockPlus(page: Page, locked = false, setup?: PlusSetupInfo, arabi
             refunds: '0',
             issues: 0,
             unknownRefunds: 0,
+            confirmedCount: inquiries.length,
+            received: inquiries.length ? '123456' : null,
+            settled: inquiries.length ? '120000' : null,
+            settledCount: inquiries.length,
+            testCount: 0,
+            pending: 0,
+            refunded: 0,
+            wooOnly: inquiries.length ? 0 : 1,
+            unknownLiveRefunds: 0,
+            unknownSettlements: 0,
+            unknownModeCount: 0,
           },
         ],
       });
@@ -366,8 +381,8 @@ test('Plus preview exposes only two checkout plans and unlocks with a six-digit 
   await expect(modal.getByRole('article')).toHaveCount(2);
   await expect(modal.getByText('Lifetime')).toHaveCount(0);
   for (const [plan, price] of [
-    ['Monthly', '$35'],
-    ['Annual', '$250'],
+    ['Monthly', '$50'],
+    ['Annual', '$400'],
   ] as const) {
     const offer = modal.getByRole('article').filter({ hasText: plan });
     await expect(offer.getByText(price, { exact: true })).toBeVisible();
@@ -559,6 +574,9 @@ test('Paymob connection, filtering and transaction checks leave the catalog unch
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Check with Paymob' }).click();
   await expect(dialog.getByText('Matched')).toBeVisible();
+  await expect(dialog.getByText('Settled', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('1,200.00 EGP')).toBeVisible();
+  await expect(dialog.getByText('Unavailable from payment inquiry')).toBeVisible();
   expect(inquiries).toEqual(['789123']);
   expect(writes).toHaveLength(0);
 });
@@ -622,3 +640,62 @@ test('confirmed retry of a failed operation reuses its job history instead of sa
   expect(writes).toHaveLength(1);
   expect(calls).toContain('operations/' + writes[0]!.operationId + '/retry');
 });
+
+for (const width of [360, 1366]) {
+  test(
+    'Arabic product list separates errors, read-only snapshots and live retry at ' + width,
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 850 });
+      const { writes } = await mockPlus(page, false, undefined, true);
+      let stage = 'offline';
+      await page.route('**/api/v1/woo-plus/products?*', async (route) => {
+        if (stage === 'offline')
+          return route.fulfill({ status: 503, json: { error: { code: 'PLUS_UNAVAILABLE' } } });
+        if (stage === 'snapshot')
+          return route.fulfill({
+            json: {
+              snapshot: true,
+              ...paged([
+                {
+                  ...blankProduct(),
+                  id: 9,
+                  sku: 'BK-98',
+                  name: 'كتاب الفيزياء من آخر مزامنة',
+                  stockStatus: 'instock',
+                  stockQuantity: 18,
+                  status: 'publish',
+                },
+              ]),
+            },
+          });
+        await route.fallback();
+      });
+      await page.getByTestId('plus-tab-products').click();
+      const panel = page.locator('#plus-panel-products');
+      const alert = panel.getByRole('alert');
+      await expect(alert).toContainText('1.0.2');
+      const retry = alert.getByRole('button');
+      await expect(retry).toBeVisible();
+      const textRect = await alert.locator('.MuiAlert-message').boundingBox();
+      const actionRect = await retry.boundingBox();
+      expect(
+        actionRect!.x + actionRect!.width <= textRect!.x ||
+          actionRect!.y >= textRect!.y + textRect!.height,
+      ).toBeTruthy();
+      stage = 'snapshot';
+      await retry.click();
+      await expect(alert).toContainText('آخر مزامنة');
+      await expect(panel.getByRole('table')).toContainText('BK-98');
+      await expect(panel.locator('tbody button')).toHaveCount(0);
+      if (process.env.PLUS_SHOTS)
+        await page.screenshot({ path: 'artifacts/T0995-products-' + width + '.png' });
+      stage = 'live';
+      await retry.click();
+      await expect(alert).toHaveCount(0);
+      await expect(panel.getByRole('table')).toContainText('Chemistry');
+      await expect(panel.locator('tbody button')).toHaveCount(1);
+      expect(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1)).toBeTruthy();
+      expect(writes).toEqual([]);
+    },
+  );
+}

@@ -5,6 +5,17 @@
     "contact": "Contact",
     "terms": "Terms of use"
   },
+  "bookSales": {
+    "title": "Sales by book",
+    "choose": "Search by book title, SKU or ID",
+    "basis": "Pick a book in this period to see its daily sales. Amounts include line discounts and exclude shipping, order-level adjustments and returns.",
+    "daily": "Daily book sales",
+    "noMatches": "No books match this search in the selected period.",
+    "units": "Copies sold",
+    "sales": "Book sales",
+    "day": "Date",
+    "overview": "The dashboard below covers all books in the selected period."
+  },
   "theme": {
     "light": "Switch to light theme",
     "dark": "Switch to dark theme"
@@ -1200,6 +1211,9 @@
     "operationId": "Operation ID",
     "saved": "Changes confirmed by WooCommerce.",
     "processing": "Waiting for confirmation. Review activity before submitting another change.",
+    "invalidResponse": "The plugin response was incompatible. Update CodzHub Woo Plus and retry.",
+    "productReadError": "Could not load store products. Retry or update CodzHub Woo Plus to 1.0.2 or later if this persists.",
+    "snapshotNotice": "Live products are unavailable. This read-only copy from the last sync may be incomplete. Retry to refresh and edit.",
     "notConfigured": "The store needs a separate Plus pairing key.",
     "unauthorized": "The store rejected the Plus key. Check the selected store and use its current key.",
     "storeMismatch": "The connected store does not match the Plus URL.",

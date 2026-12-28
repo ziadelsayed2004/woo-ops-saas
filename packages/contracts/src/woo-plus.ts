@@ -197,6 +197,40 @@ const product = z.object({
     }),
   ),
 });
+// A list must not depend on editable descriptions, dates, attributes or variations.
+// Also project legacy (pre-1.0.2) responses down to these fields before sending to the browser.
+const productTerms = z.array(term.pick({ id: true, name: true }));
+const productRow = product
+  .pick({
+    id: true,
+    name: true,
+    sku: true,
+    type: true,
+    status: true,
+    regularPrice: true,
+    salePrice: true,
+    manageStock: true,
+    stockStatus: true,
+  })
+  .extend({
+    stockQuantity: z
+      .union([
+        z.number(),
+        z
+          .string()
+          .regex(/^-?\d+(?:\.\d+)?$/)
+          .transform(Number)
+          .pipe(z.number()),
+      ])
+      .nullable(),
+    images: z.array(z.unknown()).transform((images) => {
+      const cover = media.safeParse(images[0]);
+      return cover.success ? [cover.data] : [];
+    }),
+    categories: productTerms,
+    authors: productTerms,
+    brands: productTerms,
+  });
 export const plusOutputs = {
   products: product,
   categories: term,
@@ -206,7 +240,7 @@ export const plusOutputs = {
 };
 export const plusPage = (key: PlusResource) =>
   z.object({
-    items: z.array(plusOutputs[key]).max(50),
+    items: z.array(key === 'products' ? productRow : plusOutputs[key]).max(50),
     total: optionalId,
     page: id,
     pages: optionalId,
@@ -242,7 +276,7 @@ export const plusOverview = z.object({
   categories: optionalId,
   authors: optionalId,
   brands: optionalId,
-  recent: z.array(product),
+  recent: z.array(productRow),
 });
 export const plusShipping = z.object({ items: z.array(z.object({ slug: text, name: text })) });
 export const plusReceipt = z.object({ id, version: version.optional() });

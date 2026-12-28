@@ -142,7 +142,86 @@ trait CodzHub_Products {
 		);
 	}
 
-	private static function products( array $query, string $search, int $page, int $size ): array {
+	/**
+	 * Read a bounded page of list fields only. A book can have a large description,
+	 * gallery or hundreds of variations. Load the WC editor model only on detail.
+	 */
+	private static function product_summaries( array $posts ): array {
+		global $wpdb;
+		if ( ! $posts ) {
+			return array();
+		}
+		$ids = array_map( 'intval', array_column( $posts, 'ID' ) );
+		$in = implode( ',', $ids );
+		$fields = $wpdb->get_results( "SELECT post_id,meta_key,meta_value FROM {$wpdb->postmeta}
+			WHERE post_id IN ($in) AND meta_key IN ('_sku','_regular_price','_sale_price','_manage_stock','_stock','_stock_status','_thumbnail_id')
+			ORDER BY meta_id ASC" );
+		self::check( ! $wpdb->last_error, 'PRODUCTS_UNAVAILABLE', 503 );
+		$meta = array();
+		foreach ( $fields as $field ) {
+			// Match get_post_meta(..., true) even if a legacy import left duplicate keys.
+			$value = (string) $field->meta_value;
+			$meta[ $field->post_id ][ $field->meta_key ] ??= is_serialized( $value ) ? '' : $value;
+		}
+
+		$directories = array_flip( array_filter( self::$tax, 'taxonomy_exists' ) );
+		$terms = wp_get_object_terms( $ids, array_merge( array_keys( $directories ), array( 'product_type' ) ), array(
+			'fields' => 'all_with_object_id', 'update_term_meta_cache' => false,
+		) );
+		self::check( ! is_wp_error( $terms ) && ! $wpdb->last_error, 'TERMS_UNAVAILABLE', 503 );
+		$groups = array();
+		foreach ( $terms as $term ) {
+			if ( ! ( $term instanceof WP_Term ) || empty( $term->object_id ) || $term->term_id <= 0 ) {
+				continue;
+			}
+			if ( 'product_type' === $term->taxonomy ) {
+				// The display name can be translated. Keep the stable Woo type slug.
+				$groups[ $term->object_id ]['type'] ??= (string) $term->slug;
+			} elseif ( isset( $directories[ $term->taxonomy ] ) ) {
+				$groups[ $term->object_id ][ $directories[ $term->taxonomy ] ][] = array(
+					'id' => (int) $term->term_id, 'name' => (string) $term->name,
+				);
+			}
+		}
+
+		// Keep the same attachment visibility checks as detail, without per-row queries.
+		$covers = array();
+		foreach ( $meta as $id => $data ) {
+			$image_id = filter_var( $data['_thumbnail_id'] ?? '', FILTER_VALIDATE_INT );
+			if ( $image_id > 0 && $image_id <= 9007199254740991 ) {
+				$covers[ $id ] = $image_id;
+			}
+		}
+		if ( $covers ) {
+			$attachments = array_values( array_unique( $covers ) );
+			_prime_post_caches( $attachments, false, true );
+			$parents = array_filter( array_unique( array_map( 'wp_get_post_parent_id', $attachments ) ) );
+			if ( $parents ) {
+				_prime_post_caches( $parents, false, false );
+			}
+		}
+		$items = array();
+		foreach ( $posts as $post ) {
+			$id = (int) $post->ID;
+			$data = $meta[ $id ] ?? array();
+			$cover = self::image( $covers[ $id ] ?? 0 );
+			$items[] = array(
+				'id' => $id, 'name' => $post->post_title, 'status' => $post->post_status,
+				'type' => $groups[ $id ]['type'] ?? 'simple', 'sku' => $data['_sku'] ?? '',
+				'regularPrice' => $data['_regular_price'] ?? '', 'salePrice' => $data['_sale_price'] ?? '',
+				'manageStock' => 'yes' === ( $data['_manage_stock'] ?? 'no' ),
+				'stockStatus' => $data['_stock_status'] ?? 'instock',
+				'stockQuantity' => is_numeric( $data['_stock'] ?? null ) ? wc_stock_amount( $data['_stock'] ) : null,
+				'images' => $cover ? array( $cover ) : array(),
+				'categories' => $groups[ $id ]['categories'] ?? array(),
+				'authors' => $groups[ $id ]['authors'] ?? array(),
+				'brands' => $groups[ $id ]['brands'] ?? array(),
+			);
+		}
+		return $items;
+	}
+
+	private static function products( array $query, string $search, int $page, int $size, ?int $known_total = null ): array {
 		global $wpdb;
 		$table = $wpdb->prefix . 'wc_product_meta_lookup';
 		$where = "p.post_type='product' AND p.post_status IN ('publish','draft','private','pending')";
@@ -168,9 +247,18 @@ trait CodzHub_Products {
 		}
 		$order = array( 'oldest' => 'p.ID ASC', 'name' => 'p.post_title ASC,p.ID ASC', 'newest' => 'p.ID DESC', 'modified' => 'p.post_modified_gmt DESC,p.ID DESC' );
 		$sort = $order[ $query['sort'] ?? 'newest' ] ?? $order['newest'];
-		$from = "FROM {$wpdb->posts} p LEFT JOIN $table l ON l.product_id=p.ID WHERE $where";
-		$total = (int) $wpdb->get_var( "SELECT COUNT(*) $from" );
-		$ids = $wpdb->get_col( "SELECT p.ID $from ORDER BY $sort" . $wpdb->prepare( ' LIMIT %d OFFSET %d', $size, ( $page - 1 ) * $size ) );
+		$lookup = '' !== $search || ! empty( $query['stockStatus'] ) ? "LEFT JOIN $table l ON l.product_id=p.ID" : '';
+		$from = "FROM {$wpdb->posts} p $lookup WHERE $where";
+		$total = $known_total ?? (int) $wpdb->get_var( "SELECT COUNT(*) $from" );
+		self::check( ! $wpdb->last_error, 'PRODUCTS_UNAVAILABLE', 503 );
+		$limit = $wpdb->prepare( ' LIMIT %d OFFSET %d', $size, ( $page - 1 ) * $size );
+		// Older OPS versions still expect the full editor payload.
+		if ( in_array( $query['compact'] ?? null, array( 1, '1' ), true ) ) {
+			$rows = $wpdb->get_results( "SELECT p.ID,p.post_title,p.post_status $from ORDER BY $sort $limit" );
+			self::check( ! $wpdb->last_error, 'PRODUCTS_UNAVAILABLE', 503 );
+			return self::page( self::product_summaries( $rows ), $total, $page, $size );
+		}
+		$ids = $wpdb->get_col( "SELECT p.ID $from ORDER BY $sort $limit" );
 		self::check( ! $wpdb->last_error, 'PRODUCTS_UNAVAILABLE', 503 );
 		if ( $ids ) {
 			_prime_post_caches( $ids, true, true );
@@ -181,7 +269,7 @@ trait CodzHub_Products {
 		return self::page( $items, $total, $page, $size );
 	}
 
-	private static function overview(): array {
+	private static function overview( array $query ): array {
 		global $wpdb;
 		$totals = $wpdb->get_row( "SELECT COUNT(*) total,
 			SUM(p.post_status='publish') published,SUM(p.post_status='draft') drafts,
@@ -197,7 +285,7 @@ trait CodzHub_Products {
 			$count = $taxonomy ? wp_count_terms( array( 'taxonomy' => $taxonomy, 'hide_empty' => false ) ) : 0;
 			$totals[ $kind ] = is_wp_error( $count ) ? 0 : (int) $count;
 		}
-		$totals['recent'] = self::products( array( 'sort' => 'modified' ), '', 1, 5 )['items'];
+		$totals['recent'] = self::products( array( 'sort' => 'modified', 'compact' => $query['compact'] ?? null ), '', 1, 5, $totals['total'] )['items'];
 		return $totals;
 	}
 

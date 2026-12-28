@@ -337,6 +337,7 @@ export const analyticsFilterSchema = z
   .strict();
 export const analyticsBreakdownSchema = analyticsFilterSchema
   .extend({
+    dailyProductKey: z.string().min(1).max(2048).optional(),
     dimension: z
       .enum([
         'source',
@@ -358,7 +359,12 @@ export const analyticsBreakdownSchema = analyticsFilterSchema
       ])
       .optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (query) =>
+      query.dailyProductKey === undefined ||
+      (query.dimension === 'product' && query.currency !== undefined),
+  );
 export const costRuleCreateSchema = z
   .object({
     scope: z.enum(['product', 'variation', 'shipping', 'payment', 'return']),

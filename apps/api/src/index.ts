@@ -3476,6 +3476,9 @@ app.post('/api/v1/analytics/breakdown', (request, response) => {
       breakdown: store.getAnalyticsBreakdown(operationContext(user, response), {
         ...filter,
         ...(parsed.data.dimension === undefined ? {} : { dimension: parsed.data.dimension }),
+        ...(parsed.data.dailyProductKey === undefined
+          ? {}
+          : { dailyProductKey: parsed.data.dailyProductKey }),
       }),
     });
   } catch (error) {

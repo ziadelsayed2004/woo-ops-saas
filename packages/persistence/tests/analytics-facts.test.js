@@ -44,7 +44,7 @@ const otherContext = {
 };
 
 test('cost rules are effective-dated and analytics facts rebuild deterministically', () => {
-  assert.equal(schemaVersion, 35);
+  assert.equal(schemaVersion, 37);
   store.createCostRule(context, {
     scope: 'product',
     key: 'p1',
@@ -236,6 +236,143 @@ test('product breakdown counts line sales rather than repeating whole order tota
   assert.equal(bookA?.totals.shippingCollectedMinor, '0');
   assert.equal(bookB?.totals.shippingCollectedMinor, '0');
   assert.equal(store.getAnalyticsBreakdown(otherContext, { dimension: 'product' }).items.length, 0);
+});
+
+test('daily book sales isolate lines, dates, currency, order source and account', () => {
+  const connectionId = randomUUID();
+  store.db
+    .prepare(
+      "INSERT INTO connections (id,account_id,platform,store_url,status,created_at,updated_at) VALUES (?,?,'woocommerce','https://books.example.test','active',?,?)",
+    )
+    .run(connectionId, accountId, now, now);
+  const book = {
+    productId: 15,
+    name: 'Biology',
+    sku: 'BIO',
+    quantity: 2,
+    subtotalMinor: '3000',
+    totalMinor: '2900',
+    taxMinor: '45',
+  };
+  const add = (id, day, lines, remoteStatus = 'processing', currency = 'EGP') =>
+    store.upsertRemoteOrder(context, connectionId, {
+      externalOrderId: String(id),
+      orderNumber: String(id),
+      createdAt: `2026-08-${day}T10:00:00.000Z`,
+      modifiedAt: now,
+      currency,
+      remoteStatus,
+      grandTotalMinor: '99999',
+      customer: {},
+      billing: {},
+      shipping: {},
+      lines,
+      refunds: [],
+      sourceJson: JSON.stringify({ id }),
+      sourceHash: `hash-${id}`,
+    });
+  add(1, '20', [book, book, { ...book, sku: 'BIO2', productId: 150 }]);
+  add(2, '20', [book]);
+  add(3, '21', [book]);
+  add(4, '22', [book], 'cancelled');
+  add(5, '20', [book], 'completed', 'USD');
+  store.createManualOrder(context, {
+    currency: 'EGP',
+    lines: [
+      {
+        productId: '15',
+        name: 'Biology',
+        sku: 'BIO',
+        quantity: 1,
+        unitPriceMinor: '1300',
+        taxMinor: '50',
+        discountMinor: '100',
+      },
+    ],
+  });
+  store.rebuildAnalyticsFacts(context);
+  const query = { dimension: 'product', dailyProductKey: '15', currency: 'EGP', source: 'woo' };
+  const daily = store.getAnalyticsBreakdown(context, query).items;
+  assert.deepEqual(
+    daily.map(({ date, sku, orderCount, lineCount, totals }) => [
+      date,
+      sku,
+      orderCount,
+      lineCount,
+      totals.netMerchandiseMinor,
+      totals.discountMinor,
+    ]),
+    [
+      ['2026-08-20', 'BIO', 2, 6, '8700', '300'],
+      ['2026-08-21', 'BIO', 1, 2, '2900', '100'],
+    ],
+  );
+  const filtered = store.getAnalyticsBreakdown(context, {
+    ...query,
+    from: '2026-08-21',
+    to: '2026-08-21',
+  });
+  assert.deepEqual(filtered.items, [daily[1]]);
+  assert.equal(
+    store.getAnalyticsBreakdown(context, { ...query, source: 'manual' }).items[0].totals
+      .netMerchandiseMinor,
+    '1200',
+  );
+  assert.equal(
+    store.getAnalyticsBreakdown(context, { ...query, dailyProductKey: '1' }).items.length,
+    0,
+  );
+  assert.equal(store.getAnalyticsBreakdown(otherContext, query).items.length, 0);
+});
+
+test('upgrading queues one full book refresh per populated account and preserves old facts', () => {
+  const path = join(directory, 'before-books.sqlite');
+  const legacy = new SqliteStore(path);
+  try {
+    for (const id of [accountId, otherAccountId]) {
+      legacy.db
+        .prepare('INSERT INTO accounts (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
+        .run(id, 'Fixture', now, now);
+    }
+    legacy.db
+      .prepare(
+        'INSERT INTO users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(actorId, 'reader@example.test', 'fixture', now, now);
+    legacy.db
+      .prepare(
+        "INSERT INTO account_memberships (account_id, user_id, role, created_at) VALUES (?, ?, 'admin', ?)",
+      )
+      .run(accountId, actorId, now);
+    for (const name of ['Book one', 'Book two']) {
+      legacy.createManualOrder(context, {
+        currency: 'EGP',
+        lines: [{ name, quantity: 1, unitPriceMinor: '100' }],
+      });
+    }
+    legacy.rebuildAnalyticsFacts(context);
+    legacy.db.exec('DELETE FROM schema_migrations WHERE version = 37');
+  } finally {
+    legacy.db.close();
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    const upgraded = new SqliteStore(path);
+    try {
+      const jobs = upgraded.db
+        .prepare(
+          "SELECT account_id, payload_json, status FROM jobs WHERE type='analytics.rebuild' AND idempotency_key='book-sales-37'",
+        )
+        .all();
+      assert.equal(jobs.length, 1);
+      assert.equal(jobs[0].account_id, accountId);
+      assert.equal(jobs[0].status, 'queued');
+      assert.deepEqual(JSON.parse(jobs[0].payload_json), {});
+      assert.equal(upgraded.listAnalyticsFacts(context).length, 2);
+      if (!pass) upgraded.db.exec('DELETE FROM schema_migrations WHERE version = 37');
+    } finally {
+      upgraded.db.close();
+    }
+  }
 });
 
 test.after(() => {

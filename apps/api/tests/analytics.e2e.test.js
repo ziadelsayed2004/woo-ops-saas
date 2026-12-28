@@ -79,7 +79,9 @@ const request = async (path, options = {}) => {
 };
 const waitForJob = async (jobId, headers) => {
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const result = await request(`/api/v1/operations/jobs/${encodeURIComponent(jobId)}`, { headers });
+    const result = await request(`/api/v1/operations/jobs/${encodeURIComponent(jobId)}`, {
+      headers,
+    });
     if (result.body?.job?.status === 'succeeded') return result.body.job;
     if (['failed', 'dead-lettered'].includes(result.body?.job?.status))
       throw new Error(`ANALYTICS_JOB_FAILED ${JSON.stringify(result.body.job)}`);
@@ -142,6 +144,32 @@ try {
   assert.equal(summary.body.summary.currencies[0].currency, 'EGP');
   assert.equal(summary.body.summary.currencies[0].totals.cogsMinor, '700');
   assert.equal(summary.body.summary.definitions.length, 12);
+  const bookQuery = {
+    source: 'manual',
+    dimension: 'product',
+    currency: 'EGP',
+    dailyProductKey: 'p1',
+  };
+  const daily = await request('/api/v1/analytics/breakdown', {
+    method: 'POST',
+    headers: { cookie: cookies },
+    body: JSON.stringify(bookQuery),
+  });
+  assert.equal(daily.response.status, 200);
+  assert.equal(daily.body.breakdown.items.length, 1);
+  assert.match(daily.body.breakdown.items[0].date, /^\d{4}-\d{2}-\d{2}$/u);
+  assert.equal(daily.body.breakdown.items[0].totals.netMerchandiseMinor, '1500');
+  const invalid = await request('/api/v1/analytics/breakdown', {
+    method: 'POST',
+    headers: { cookie: cookies },
+    body: JSON.stringify({ ...bookQuery, dimension: 'customer' }),
+  });
+  assert.equal(invalid.response.status, 400);
+  const privateBooks = await request('/api/v1/analytics/breakdown', {
+    method: 'POST',
+    body: JSON.stringify(bookQuery),
+  });
+  assert.equal(privateBooks.response.status, 401);
   const unauthenticated = await request('/api/v1/analytics/summary', {
     method: 'POST',
     body: JSON.stringify({}),

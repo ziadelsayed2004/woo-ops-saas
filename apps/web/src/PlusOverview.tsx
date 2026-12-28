@@ -14,7 +14,7 @@ import {
   usePlus,
   useQuery,
   useWrite,
-  type Product,
+  type ProductRow,
   type Operation,
   type Health,
   type Page,
@@ -39,7 +39,7 @@ const metrics = [
   ['categories', 'authors', 'brands'],
   ['noImage', 'noPrice', 'noSku'],
 ] as const;
-type Summary = Record<(typeof metrics)[number][number], number> & { recent: Product[] };
+type Summary = Record<(typeof metrics)[number][number], number> & { recent: ProductRow[] };
 const OperationStatus = ({ op }: { op: Operation }) => {
   const { t } = usePlus();
   return (

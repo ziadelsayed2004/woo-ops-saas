@@ -181,10 +181,16 @@ final class CodzHub_Paymob {
 			&& $obj['refunded_amount_cents'] >= 0 && $obj['refunded_amount_cents'] <= $obj['amount_cents'] ) {
 			$refund = (string) $obj['refunded_amount_cents'];
 		}
-		if ( $obj['is_voided'] ) {
+		if ( $direct && ( ! empty( $obj['is_refund'] ) || ! empty( $obj['is_void'] ) ) ) {
+			// Child operations are not the original charge.
+			$status = 'unknown';
+		} elseif ( $obj['is_voided'] ) {
 			$status = 'voided';
 		} elseif ( $obj['is_refunded'] || (int) $refund > 0 ) {
-			$status = 'refunded';
+			if ( $obj['success'] && ! $obj['pending'] && ( $obj['is_capture'] || ( $obj['is_standalone_payment'] && ! $obj['is_auth'] && ! $obj['has_parent_transaction'] ) ) ) {
+				$status = 'refunded';
+				$refund = '0' === $refund ? null : $refund;
+			}
 		} elseif ( $obj['pending'] || ( $obj['is_auth'] && ! $obj['is_capture'] && $obj['success'] ) ) {
 			$status = 'pending';
 		} elseif ( ! $obj['success'] ) {
@@ -198,7 +204,7 @@ final class CodzHub_Paymob {
 			return null;
 		}
 		$type = $obj['source_data']['type'] ?? '';
-		return array(
+		$fact = array(
 			'transactionId' => (string) $obj['id'],
 			'currency' => $obj['currency'],
 			'amountMinor' => (string) $obj['amount_cents'],
@@ -208,6 +214,18 @@ final class CodzHub_Paymob {
 			'createdAt' => gmdate( 'Y-m-d\TH:i:s\Z', $created->getTimestamp() ),
 			'verifiedAt' => gmdate( 'Y-m-d\TH:i:s\Z' ),
 		);
+		// These fields are not covered by the processed callback signature.
+		if ( $direct && is_bool( $obj['is_live'] ?? null ) ) {
+			$fact['mode'] = $obj['is_live'] ? 'live' : 'test';
+			if ( $obj['is_live'] && in_array( $status, array( 'paid', 'refunded' ), true ) && is_bool( $obj['is_settled'] ?? null ) ) {
+				$fact['settlement'] = $obj['is_settled'] ? 'settled' : 'unsettled';
+				$amount = $obj['settlement_amount_cents_int'] ?? null;
+				if ( $obj['is_settled'] && is_int( $amount ) && $amount >= 0 && $amount <= $obj['amount_cents'] ) {
+					$fact['settlementMinor'] = (string) $amount;
+				}
+			}
+		}
+		return $fact;
 	}
 
 	/** Observe the existing WordPress endpoint, without taking ownership of its request or response. */

@@ -1,5 +1,6 @@
 import { SqliteDatabase } from './sqlite.js';
 import { plusMigration, plusSetupMigration, publicCatalogFilter } from './woo-plus.js';
+import { plusPaymentMigration } from './plus-paymob.js';
 export * from './plus-paymob.js';
 export { PlusRepository } from './woo-plus.js';
 import { inventoryMigration } from './inventory.js';
@@ -1926,7 +1927,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = plusSetupMigration.version;
+export const schemaVersion = 37;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2660,6 +2661,22 @@ const migrations: readonly Migration[] = [
   inventoryMigration,
   plusMigration,
   plusSetupMigration,
+  plusPaymentMigration,
+  {
+    version: 37,
+    name: 'refresh-book-sales-and-woo-order-dates',
+    // Rebuild in the regular worker. Existing reports remain readable until it commits.
+    sql: `
+      INSERT INTO jobs (id, account_id, type, idempotency_key, status, attempts,
+        created_at, updated_at, payload_json, max_attempts, available_at)
+      SELECT 'book-sales-37:' || a.id, a.id, 'analytics.rebuild', 'book-sales-37',
+        'queued', 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+        '{}', 3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      FROM accounts a
+      WHERE EXISTS (SELECT 1 FROM orders o WHERE o.account_id = a.id)
+      ON CONFLICT(account_id, type, idempotency_key) DO NOTHING;
+    `,
+  },
 ];
 
 const MAX_SELECTION_IDS = 5_000;
@@ -6698,6 +6715,7 @@ export class SqliteStore {
   getAnalyticsBreakdown(
     context: AccountContext,
     input: AnalyticsFilter & {
+      dailyProductKey?: string;
       dimension?:
         | 'source'
         | 'currency'
@@ -6724,6 +6742,8 @@ export class SqliteStore {
       {
         key: string;
         label?: string;
+        sku?: string;
+        date?: string;
         currency: string;
         orderCount: number;
         lineCount: number;
@@ -6731,24 +6751,37 @@ export class SqliteStore {
       }
     >();
     for (const row of rows) {
-      const dimensions = dailyAnalyticsFact(row).dimensions;
+      const fact = dailyAnalyticsFact(row);
+      const dimensions = fact.dimensions;
       if (dimension === 'product' || dimension === 'category') {
         const products = Array.isArray(dimensions.products) ? dimensions.products : [];
         const countedOrders = new Set<string>();
         for (const item of products) {
           if (!isRecord(item)) continue;
+          const sku = typeof item.sku === 'string' ? item.sku.trim() : '';
+          // Deleted Woo products may have ID zero. Keep distinct snapshot books separate.
+          const productId = [item.product, item.variation].find(
+            (value) => value != null && value !== '' && String(value) !== '0',
+          );
+          const productKey = String(
+            productId ?? (sku ? 'sku:' + sku : 'name:' + (item.name ?? '')),
+          );
+          // This is an exact line key. The normal product search matches entire orders.
+          if (input.dailyProductKey !== undefined && productKey !== input.dailyProductKey) continue;
           const keys =
             dimension === 'product'
-              ? [item.product ?? item.variation ?? item.name]
+              ? [productKey]
               : Array.isArray(item.categories)
                 ? item.categories
                 : [];
           const gross = analyticsMinor(String(item.subtotalMinor ?? '0'));
           const net = analyticsMinor(String(item.totalMinor ?? '0'));
           for (const rawKey of new Set(keys.map(String).filter(Boolean))) {
-            const mapKey = `${row.currency}|${rawKey}`;
+            const date = input.dailyProductKey === undefined ? undefined : row.fact_date;
+            const mapKey = `${row.currency}|${date ?? rawKey}`;
             const current = values.get(mapKey) ?? {
               key: rawKey,
+              ...(date === undefined ? {} : { date }),
               ...(dimension === 'product' && typeof item.name === 'string'
                 ? { label: item.name }
                 : {}),
@@ -6758,13 +6791,18 @@ export class SqliteStore {
               totals: emptyAnalyticsTotals(),
             };
             // A line report must never repeat the entire order's shipping, tax or sales for each product.
-            const lineTotals = {
-              ...emptyAnalyticsTotals(),
-              grossSalesMinor: gross.toString(),
-              discountMinor: (gross - net).toString(),
-              netMerchandiseMinor: net.toString(),
-            };
-            current.totals = addAnalyticsTotals(current.totals, lineTotals);
+            if (dimension === 'product' && sku) current.sku = sku;
+            current.totals.grossSalesMinor = (
+              analyticsMinor(current.totals.grossSalesMinor) + gross
+            ).toString();
+            current.totals.discountMinor = (
+              analyticsMinor(current.totals.discountMinor) +
+              gross -
+              net
+            ).toString();
+            current.totals.netMerchandiseMinor = (
+              analyticsMinor(current.totals.netMerchandiseMinor) + net
+            ).toString();
             current.lineCount += Number.isSafeInteger(item.quantity) ? Number(item.quantity) : 0;
             if (!countedOrders.has(mapKey)) {
               current.orderCount += row.order_count;
@@ -6805,14 +6843,18 @@ export class SqliteStore {
         };
         current.orderCount += row.order_count;
         current.lineCount += row.line_count;
-        current.totals = addAnalyticsTotals(current.totals, dailyAnalyticsFact(row).totals);
+        current.totals = addAnalyticsTotals(current.totals, fact.totals);
         values.set(mapKey, current);
       }
     }
     return {
       dimension,
       source: input.source ?? 'combined',
-      items: [...values.values()].sort((left, right) => left.key.localeCompare(right.key)),
+      items: [...values.values()].sort(
+        (left, right) =>
+          (left.date ?? left.key).localeCompare(right.date ?? right.key) ||
+          left.currency.localeCompare(right.currency),
+      ),
     };
   }
 
@@ -6999,7 +7041,14 @@ export class SqliteStore {
         currency: row.currency,
         grandTotalMinor: row.grand_total_minor,
         remoteCreatedAt: row.remote_created_at ?? row.remote_modified_at,
-        createdAt: row.created_at,
+        // A Woo sale belongs to the day it was placed, even when imported much later.
+        createdAt:
+          rowSource === 'woo'
+            ? (row.remote_created_at ??
+              normalized.createdAt ??
+              row.remote_modified_at ??
+              row.created_at)
+            : row.created_at,
         lines,
       };
       const result = calculateOrderMetrics(order, rules);

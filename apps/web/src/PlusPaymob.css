@@ -53,6 +53,35 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.plus-paymob-summary {
+  display: grid;
+  min-width: 0;
+  gap: 0.5rem;
+  margin-block-end: 1rem;
+}
+.plus-paymob-summary h4 {
+  margin: 0;
+}
+.plus-paymob-summary summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 0.5rem;
+}
+.plus-paymob-summary > .plus-paymob-metrics dd {
+  font-size: 1.125rem;
+}
+.plus-paymob-summary > .plus-paymob-metrics div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.plus-paymob-panel .MuiTableContainer-root {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.plus-paymob-panel th {
+  background: var(--surface-soft);
+}
 .plus-paymob-demo {
   filter: blur(5px);
   user-select: none;

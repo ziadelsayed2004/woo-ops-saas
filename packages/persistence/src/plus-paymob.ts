@@ -21,8 +21,20 @@ CREATE INDEX IF NOT EXISTS plus_paymob_events ON plus_paymob(account_id,connecti
 CREATE INDEX IF NOT EXISTS plus_paymob_orders ON orders(account_id,connection_id,${reference},paid_at)
  WHERE ${paymobOrders};`;
 
+export const plusPaymentMigration = {
+  version: 36,
+  name: 'woo-plus-paymob-receipts',
+  sql: `
+ALTER TABLE plus_paymob ADD COLUMN mode TEXT CHECK(mode IN ('test','live'));
+ALTER TABLE plus_paymob ADD COLUMN settlement TEXT CHECK(settlement IN ('settled','unsettled'));
+ALTER TABLE plus_paymob ADD COLUMN settlement_minor TEXT;
+`,
+};
+
 export function migratePlusPaymob(db: DatabaseSync) {
   db.exec(PLUS_PAYMOB_SCHEMA);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('plus_paymob') WHERE name='mode'").get())
+    db.exec(plusPaymentMigration.sql);
 }
 
 export type PaymobFact = {
@@ -34,8 +46,18 @@ export type PaymobFact = {
   method: string;
   createdAt: string;
   verifiedAt: string;
+  mode?: 'live' | 'test' | undefined;
+  settlement?: 'settled' | 'unsettled' | undefined;
+  settlementMinor?: string | undefined;
 };
-export type PaymobRow = Omit<PaymobFact, 'transactionId' | 'verifiedAt'> & {
+export type PaymobRow = Omit<
+  PaymobFact,
+  'transactionId' | 'verifiedAt' | 'mode' | 'settlement' | 'settlementMinor'
+> & {
+  mode: 'live' | 'test' | null;
+  settlement: 'settled' | 'unsettled' | null;
+  settlementMinor: string | null;
+  receivedMinor: string | null;
   key: string;
   orderId: string | null;
   orderNumber: string | null;
@@ -58,6 +80,7 @@ export type PaymobRow = Omit<PaymobFact, 'transactionId' | 'verifiedAt'> & {
 };
 export type PaymobFilters = {
   source?: string | undefined;
+  mode?: string | undefined;
   currency?: string | undefined;
   method?: string | undefined;
   transactionId?: string | undefined;
@@ -91,6 +114,7 @@ const records = `WITH raw AS (
  coalesce(w.title,f.method,'Paymob') AS method,coalesce(f.amount_minor,w.total) AS amountMinor,
  coalesce(f.currency,w.iso) AS currency,CASE WHEN f.transaction_id IS NULL THEN w.refund ELSE f.refund_minor END AS refundMinor,
  coalesce(f.source,'woo') AS source,f.verified_at AS verifiedAt,
+ f.mode,f.settlement,f.settlement_minor AS settlementMinor,
  CASE WHEN r.copies>1 THEN 'duplicate' WHEN f.transaction_id IS NULL THEN 'unverified'
   WHEN w.iso<>f.currency THEN 'currency' WHEN w.total<>f.amount_minor THEN 'amount'
   WHEN f.status='unknown' OR w.state='unknown' THEN 'unverified'
@@ -100,8 +124,13 @@ const records = `WITH raw AS (
  FROM woo w LEFT JOIN refs r ON r.tx=w.tx LEFT JOIN facts f ON f.transaction_id=w.tx AND r.copies=1
  UNION ALL
  SELECT 'p:'||f.transaction_id,NULL,NULL,NULL,f.transaction_id,NULL,NULL,NULL,
- f.created_at,f.status,f.method,f.amount_minor,f.currency,f.refund_minor,f.source,f.verified_at,'unlinked'
+ f.created_at,f.status,f.method,f.amount_minor,f.currency,f.refund_minor,f.source,f.verified_at,f.mode,f.settlement,f.settlement_minor,'unlinked'
  FROM facts f LEFT JOIN refs r ON f.transaction_id=r.tx WHERE r.copies IS NULL
+), receipts AS (
+ SELECT *, CASE WHEN mode='live' AND source='inquiry' THEN
+   CASE WHEN status='paid' THEN amountMinor
+        WHEN status='refunded' AND refundMinor IS NOT NULL THEN CAST(CAST(amountMinor AS INTEGER)-CAST(refundMinor AS INTEGER) AS TEXT) END
+   END AS receivedMinor FROM joined
 )`;
 
 export class PaymobRepository {
@@ -151,14 +180,17 @@ export class PaymobRepository {
   ) {
     const scope = this.scope(ctx, id);
     const save = this.db
-      .prepare(`INSERT INTO plus_paymob(account_id,connection_id,transaction_id,status,amount_minor,refund_minor,currency,method,created_at,verified_at,source,event_seq)
-   VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,connection_id,transaction_id) DO UPDATE SET
+      .prepare(`INSERT INTO plus_paymob(account_id,connection_id,transaction_id,status,amount_minor,refund_minor,currency,method,created_at,verified_at,source,event_seq,mode,settlement,settlement_minor)
+   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,connection_id,transaction_id) DO UPDATE SET
    status=excluded.status,amount_minor=excluded.amount_minor,refund_minor=excluded.refund_minor,currency=excluded.currency,
    method=excluded.method,created_at=excluded.created_at,verified_at=excluded.verified_at,source=excluded.source,
+   mode=excluded.mode,settlement=excluded.settlement,settlement_minor=excluded.settlement_minor,
    event_seq=max(event_seq,excluded.event_seq)
    WHERE excluded.verified_at>=verified_at AND (excluded.source='inquiry' OR (
     excluded.event_seq>event_seq AND (status NOT IN ('refunded','voided') OR excluded.status IN ('refunded','voided'))
-    AND (status<>'paid' OR excluded.status IN ('paid','refunded','voided'))))`);
+    AND (status<>'paid' OR excluded.status IN ('paid','refunded','voided'))
+    AND NOT (source='inquiry' AND mode IS NOT NULL AND status='paid' AND excluded.status='paid'
+     AND excluded.amount_minor=amount_minor AND excluded.currency=currency)))`);
     const advance = this.db.prepare(
       `UPDATE plus_paymob SET event_seq=? WHERE account_id=? AND connection_id=? AND transaction_id=? AND event_seq<?`,
     );
@@ -177,6 +209,9 @@ export class PaymobRepository {
           fact.verifiedAt,
           source,
           seq,
+          source === 'inquiry' ? (fact.mode ?? null) : null,
+          source === 'inquiry' ? (fact.settlement ?? null) : null,
+          source === 'inquiry' ? (fact.settlementMinor ?? null) : null,
         );
         if (!result.changes) advance.run(seq, ...scope, fact.transactionId, seq);
       }
@@ -213,6 +248,13 @@ export class PaymobRepository {
     if (filter.source) {
       clauses.push('source=?');
       args.push(filter.source);
+    }
+    if (filter.mode) {
+      if (filter.mode === 'unknown') clauses.push('mode IS NULL');
+      else {
+        clauses.push('mode=?');
+        args.push(filter.mode);
+      }
     }
     if (filter.currency) {
       clauses.push('currency=?');
@@ -260,8 +302,16 @@ export class PaymobRepository {
      sum(CASE WHEN match NOT IN ('matched','unverified') THEN 1 ELSE 0 END) AS issues,
      cast(sum(CASE WHEN status IN ('paid','refunded') AND match<>'duplicate' THEN CAST(amountMinor AS INTEGER) ELSE 0 END) AS TEXT) AS paid,
      cast(sum(CASE WHEN match<>'duplicate' THEN CAST(coalesce(refundMinor,'0') AS INTEGER) ELSE 0 END) AS TEXT) AS refunds,
-     sum(CASE WHEN status='refunded' AND refundMinor IS NULL THEN 1 ELSE 0 END) AS unknownRefunds
-    FROM joined WHERE ${where} GROUP BY currency ORDER BY currency`,
+     sum(CASE WHEN status='refunded' AND refundMinor IS NULL THEN 1 ELSE 0 END) AS unknownRefunds,
+     count(receivedMinor) AS confirmedCount,
+     CAST(sum(CAST(receivedMinor AS INTEGER)) AS TEXT) AS received,
+     sum(CASE WHEN mode='live' AND status='refunded' AND refundMinor IS NULL THEN 1 ELSE 0 END) AS unknownLiveRefunds,
+     sum(CASE WHEN source<>'woo' AND mode IS NULL AND status IN ('paid','refunded') THEN 1 ELSE 0 END) AS unknownModeCount,
+     sum(CASE WHEN mode='test' THEN 1 ELSE 0 END) AS testCount,
+     sum(CASE WHEN settlement='settled' THEN 1 ELSE 0 END) AS settledCount,
+     CAST(sum(CAST(settlementMinor AS INTEGER)) AS TEXT) AS settled,
+     sum(CASE WHEN settlement='settled' AND settlementMinor IS NULL THEN 1 ELSE 0 END) AS unknownSettlements
+    FROM receipts WHERE ${where} GROUP BY currency ORDER BY currency`,
       )
       .all(...args);
     if (filter.cursor) {
@@ -271,7 +321,7 @@ export class PaymobRepository {
     const rows = this.db
       .prepare(
         records +
-          ` SELECT * FROM joined WHERE ${clauses.join(' AND ')}
+          ` SELECT * FROM receipts WHERE ${clauses.join(' AND ')}
       ORDER BY createdAt DESC,key DESC LIMIT ?`,
       )
       .all(...args, limit + 1) as PaymobRow[];

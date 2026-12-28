@@ -183,7 +183,7 @@ export default function WooPlusWorkspace(props: PlusProps) {
         open={plans}
         onClose={() => setPlans(false)}
         id="woo-plus"
-        prices={{ monthly: 35, annual: 250 }}
+        prices={{ monthly: 50, annual: 400 }}
         copy={{
           ...copy,
           plansTitle: t.plansTitle,
@@ -219,11 +219,12 @@ function PlusManager({
       setConnectionVersion((version) => version + 1);
     },
   };
-  const { t, locale, csrfToken, preview, onLocked, onPlans } = usePlus();
+  const { t, locale, csrfToken, preview, onLocked, onPlans, notify } = usePlus();
   const [tab, setTab] = useState<PlusTab>('overview');
   const [create, setCreate] = useState(false);
   const [initialFilter, filterBy] = useState<{ resource: Taxonomy; item: Term }>();
   const go: Navigate = (next, adding = false) => {
+    notify('');
     filterBy(undefined);
     setTab(next);
     setCreate(adding);

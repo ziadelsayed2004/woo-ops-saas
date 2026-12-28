@@ -107,8 +107,8 @@ for (const [width, height] of viewports)
             await page.getByTestId('plus-new-product').click();
             const dialog = page.getByRole('dialog');
             await expect(dialog.getByRole('article')).toHaveCount(2);
-            await expect(dialog).toContainText('$35');
-            await expect(dialog).toContainText('$250');
+            await expect(dialog).toContainText('$50');
+            await expect(dialog).toContainText('$400');
             await checkFit(page);
             if (shot)
               await page.screenshot({

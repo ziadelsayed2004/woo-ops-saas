@@ -31,6 +31,31 @@ item. Opening an order or rechecking a transaction does not change the order or 
    installation after activation and runs through the WordPress loading hook. The observer reads
    the signed fields of the processed POST and never replaces the provider's callback handler.
 
+## Confirming a payment
+
+Install the updated Plus plugin, configure `WOO_OPS_PAYMOB_API_KEY` and
+`WOO_OPS_PAYMOB_INTEGRATIONS` on the WordPress server, then open **Transaction details** and
+select **Check with Paymob**. You can also enter a numeric Paymob transaction ID above the
+filters. Run a new inquiry when you need an updated refund or settlement status.
+
+- **Confirmed Paymob payments after refunds** includes live direct inquiries for paid or
+  refunded charges. It subtracts known refunds per transaction before grouping by transaction
+  currency. A full refund shows zero. A dash means no confirmed amount is available. Pending
+  authorizations, failed or voided payments, tests, duplicates and unknown refund amounts are
+  excluded. The measure is before gateway fees. Check discrepancies separately, including any
+  confirmed payment without a corresponding Woo order.
+- **Paymob settlement status** reflects the provider's `is_settled` field for that live
+  transaction. **Paymob settlement amount** uses `settlement_amount_cents_int` only if the
+  provider marks the transaction settled and supplies a usable amount. A missing value stays
+  unknown. Verify the actual bank deposit against the bank statement.
+- The transaction mode comes from `is_live` on the provider response. The gateway's current
+  mode cannot identify historical payments. Signed callbacks still confirm payment events,
+  but their signature excludes the mode and settlement fields. The report shows these as
+  unknown until a direct inquiry confirms them. A later refund or void notification can change
+  a previous confirmation. Recheck that transaction before counting it.
+- The expanded **All records** section includes historical Woo records and tests. The main
+  figures use only the confirmed subset for each currency and selected filters.
+
 ## Reading the report
 
 - The order snapshot must contain a Paymob method identifier or title. Only a numeric
@@ -66,13 +91,24 @@ omit provider bodies and credentials.
 | POST `/sync` | Empty JSON object. Returns imported batch size and whether more events are available. |
 | POST `/inquire` | JSON object with a numeric string `transactionId`. Returns the allowlisted provider observation. |
 
-Filters include `search`, `transactionId`, `source`, `method`, `currency`, `status`,
+Filters include `search`, `transactionId`, `source`, `mode`, `method`, `currency`, `status`,
 `match`, `from`, and `to`. Use calendar dates in YYYY-MM-DD format. Only the transaction
 list accepts an opaque `cursor`. The Plus bridge authenticates GET `/paymob/status`,
 POST `/paymob/events` with a numeric `since`, and POST `/paymob/inquire` with the same
 transaction ID under `codzhubwooplus/v1`.
 
+The mode filter accepts `live`, `test` and `unknown`. Transaction rows include `receivedMinor`,
+`mode`, `settlement` and `settlementMinor`. The workbook includes corresponding columns.
+Monetary fields in API results are strings in minor units or null when unknown. The totals
+`received` and `settled` cover all filtered pages per currency. Both `/inquire` and non-empty
+`/sync` responses include the latest verification timestamps.
+
 ## Storage and rollback
+
+SQLite migration 36 adds three nullable columns to `plus_paymob`. Existing observations
+keep their original status with unknown transaction mode and settlement until rechecked.
+Back up the database before deploying. Older Plus bridges can continue reporting historical
+and gateway data while the additional fields remain unknown.
 
 Plus activation creates the WordPress `codzhub_paymob_events` table with the site's configured
 prefix. It stores a fingerprint, minimal payment observations and timestamps. OPS stores

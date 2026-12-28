@@ -1,4 +1,4 @@
-# CodzHub Woo Plus 1.0.1
+# CodzHub Woo Plus 1.0.2
 
 This bridge receives authorized store management commands from OPS. Install the release ZIP only on a disposable store for review. Keep the regular WooCommerce connector and its read-only key unchanged.
 

@@ -1,0 +1,56 @@
+.book-sales {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 16px;
+  padding: 16px;
+}
+.book-sales__heading {
+  display: grid;
+  gap: 16px;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+}
+.book-sales__metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 166px), 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.book-sales__metrics > div {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.book-sales__heading h2,
+.book-sales__metrics dd {
+  font-weight: 700;
+}
+.book-sales .book-sales__units {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.book-sales__metrics dd {
+  margin: 0;
+}
+.book-sales__trend {
+  max-height: 300px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+.book-sales__trend .MuiLinearProgress-root {
+  flex: 1;
+  min-width: 56px;
+  border-radius: 4px;
+}
+@media (min-width: 900px) {
+  .book-sales__heading {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 42%);
+  }
+}

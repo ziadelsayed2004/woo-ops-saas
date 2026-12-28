@@ -35,12 +35,32 @@ const factSchema = z
     verifiedAt: z.iso.datetime(),
   })
   .refine((f) => f.refundMinor === null || BigInt(f.refundMinor) <= BigInt(f.amountMinor));
+const inquirySchema = factSchema
+  .safeExtend({
+    mode: z.enum(['live', 'test']).optional(),
+    settlement: z.enum(['settled', 'unsettled']).optional(),
+    settlementMinor: minor.optional(),
+  })
+  .refine(
+    (f) => !f.settlement || (f.mode === 'live' && (f.status === 'paid' || f.status === 'refunded')),
+  )
+  .refine(
+    (f) =>
+      f.settlementMinor === undefined ||
+      (f.settlement === 'settled' && BigInt(f.settlementMinor) <= BigInt(f.amountMinor)),
+  )
+  .refine((f) =>
+    f.status === 'refunded'
+      ? f.refundMinor !== '0'
+      : f.status !== 'paid' || f.refundMinor === null || f.refundMinor === '0',
+  );
 const eventsSchema = z.object({
   more: z.boolean(),
   items: z.array(z.object({ seq: z.int().positive(), fact: factSchema })).max(100),
 });
 const querySchema = z
   .strictObject({
+    mode: z.enum(['live', 'test', 'unknown']).optional(),
     source: z.enum(['woo', 'inquiry', 'callback']).optional(),
     currency: z
       .string()
@@ -109,6 +129,10 @@ const headers = {
   orderAmount: 'Woo total',
   orderRefund: 'Woo refund',
   match: 'Reconciliation',
+  mode: 'Transaction mode',
+  receivedMinor: 'Paymob confirmed after known refunds',
+  settlement: 'Paymob settlement status',
+  settlementMinor: 'Paymob settlement amount',
 };
 const decimal = (minor: string | null) =>
   minor === null ? '' : minor.padStart(3, '0').replace(/(\d\d)$/u, '.$1');
@@ -116,6 +140,10 @@ function workbook(items: PaymobRow[]) {
   const rows = items.map((r) => ({
     ...r,
     amountMinor: decimal(r.amountMinor),
+    mode: r.mode ?? 'unknown',
+    settlement: r.settlement ?? 'unknown',
+    receivedMinor: decimal(r.receivedMinor),
+    settlementMinor: decimal(r.settlementMinor),
     refundMinor: decimal(r.refundMinor),
     orderAmount: decimal(r.orderAmount),
     orderRefund: decimal(r.orderRefund),
@@ -154,6 +182,10 @@ export function registerPlusPaymob(
 ) {
   const repo = new PaymobRepository(deps.db);
   const base = '/api/v1/woo-plus/paymob';
+  const latest = (ctx: AccountContext, id: string) => {
+    const { lastVerifiedAt, lastVerifiedPaidAt } = repo.latest(ctx, id);
+    return { lastVerifiedAt, lastVerifiedPaidAt };
+  };
   const error = (res: Response, status: number, code: string) =>
     deps.error(res, status, code, 'Payment monitoring unavailable');
   const route = (
@@ -217,19 +249,23 @@ export function registerPlusPaymob(
     )
       return error(res, 502, 'PAYMOB_UNAVAILABLE');
     repo.observe(context, connectionId, items, 'callback');
-    res.json({ more, count: items.length });
+    res.json({
+      more,
+      count: items.length,
+      ...(items.length ? { latest: latest(context, connectionId) } : {}),
+    });
   });
   route('post', '/inquire', async (req, res, { context, connectionId }, active) => {
     const body = z.strictObject({ transactionId }).safeParse(req.body);
     if (!body.success) return error(res, 400, 'PAYMOB_INPUT');
-    const fact = factSchema.parse(
+    const fact = inquirySchema.parse(
       await deps.bridge('/paymob/inquire', body.data, { context, connectionId }),
     );
     if (!active()) return;
     if (fact.transactionId !== body.data.transactionId)
       return error(res, 502, 'PAYMOB_UNAVAILABLE');
     repo.observe(context, connectionId, [{ fact, seq: 0 }], 'inquiry');
-    res.json(fact);
+    res.json({ ...fact, latest: latest(context, connectionId) });
   });
   route('get', '/transactions', async (req, res, { context, connectionId }) => {
     const filter = filters(req.query);

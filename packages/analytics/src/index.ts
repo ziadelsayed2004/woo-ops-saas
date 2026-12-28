@@ -350,9 +350,13 @@ const dimensionsFor = (order: AnalyticsOrder, source: OrderSource): Record<strin
         product: lineValue(line, ['productId', 'externalProductId', 'productRef']) ?? null,
         variation: lineValue(line, ['variationId', 'externalVariationId']) ?? null,
         name: text(line.name ?? snapshot.name),
+        sku: text(line.sku ?? snapshot.sku)?.trim() || null,
         quantity: Number.isSafeInteger(line.quantity) ? Number(line.quantity) : 0,
         subtotalMinor: minorText(minor(line.subtotalMinor)),
-        totalMinor: minorText(minor(line.totalMinor)),
+        // OPS manual totals include line tax, WooCommerce line totals already exclude it.
+        totalMinor: minorText(
+          minor(line.totalMinor) - (source === 'manual' ? minor(line.taxMinor) : 0n),
+        ),
         categories: textValues(
           line.categories ?? snapshot.categories ?? line.category ?? line.categoryId,
         ),

@@ -50,6 +50,7 @@ import {
 } from '@mui/material';
 import type { AdminSection, AuthenticatedUser } from './AdminWorkspaces';
 import { adminLabel, sessionExpiredLabel } from './adminLabels';
+import { BookSales, loadBreakdown } from './BookSales';
 import { LoginScreen } from './LoginScreen';
 import { WorkspaceShell } from './WorkspaceShell';
 import { CodzHubBoot } from './CodzHubBrand';
@@ -351,6 +352,7 @@ type AnalyticsTimeseriesItem = {
   totals: AnalyticsTotals;
 };
 type AnalyticsBreakdownItem = {
+  sku?: string;
   key: string;
   label?: string;
   currency: string;
@@ -361,7 +363,8 @@ type AnalyticsBreakdownItem = {
 type AnalyticsData = {
   summary: AnalyticsSummary;
   timeseries: AnalyticsTimeseriesItem[];
-  breakdown: AnalyticsBreakdownItem[];
+  books: AnalyticsBreakdownItem[];
+  query: Record<string, string>;
 };
 type AnalyticsRebuildJob = {
   id: string;
@@ -701,7 +704,7 @@ function AnalyticsWorkspace({
   });
   const [filters, setFilters] = useState<AnalyticsFilterState>(initialFilters);
   const [appliedFilters, setAppliedFilters] = useState<AnalyticsFilterState>(initialFilters);
-  const analyticsSequence = useRef(0);
+  const [revision, setRevision] = useState(0);
   const analyticsSource = useRef(filters.source);
   const [dimension, setDimension] = useState<AnalyticsDimension>('product');
   const [data, setData] = useState<AnalyticsData | null>(null);
@@ -709,69 +712,62 @@ function AnalyticsWorkspace({
   const [error, setError] = useState(false);
   const [rebuildJob, setRebuildJob] = useState<AnalyticsRebuildJob | null>(null);
 
-  const loadAnalytics = async (
-    nextFilters: AnalyticsFilterState,
-    nextDimension: AnalyticsDimension,
-  ) => {
-    const sequence = ++analyticsSequence.current;
+  const [otherBreakdown, setOtherBreakdown] = useState<AnalyticsBreakdownItem[] | null>(null);
+  const [breakdownError, setBreakdownError] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const query = Object.fromEntries(
+      Object.entries(appliedFilters).filter(([, value]) => value !== ''),
+    );
+    const request = async <Result,>(path: string): Promise<Result> => {
+      const response = await fetch(`/api/v1/analytics/${path}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(query),
+        signal,
+      });
+      if (!response.ok) throw new Error('ANALYTICS_LOAD_FAILED');
+      return response.json();
+    };
     setLoading(true);
     setError(false);
-    const payload = {
-      ...(nextFilters.source === 'combined' ? {} : { source: nextFilters.source }),
-      ...(nextFilters.currency ? { currency: nextFilters.currency } : {}),
-      ...(nextFilters.from ? { from: nextFilters.from } : {}),
-      ...(nextFilters.to ? { to: nextFilters.to } : {}),
-      ...(nextFilters.store ? { store: nextFilters.store } : {}),
-      ...(nextFilters.status ? { status: nextFilters.status } : {}),
-      ...(nextFilters.shippingMethod ? { shippingMethod: nextFilters.shippingMethod } : {}),
-      ...(nextFilters.product ? { product: nextFilters.product } : {}),
-      ...(nextFilters.category ? { category: nextFilters.category } : {}),
-      ...(nextFilters.author ? { author: nextFilters.author } : {}),
-    };
-    try {
-      const requests = await Promise.all([
-        fetch('/api/v1/analytics/summary', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload),
-        }),
-        fetch('/api/v1/analytics/timeseries', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload),
-        }),
-        fetch('/api/v1/analytics/breakdown', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ ...payload, dimension: nextDimension }),
-        }),
-      ]);
-      if (requests.some((response) => !response.ok)) throw new Error('ANALYTICS_LOAD_FAILED');
-      const [summaryResponse, timeseriesResponse, breakdownResponse] = requests;
-      const summary = (await summaryResponse.json()) as { summary: AnalyticsSummary };
-      const timeseries = (await timeseriesResponse.json()) as {
-        timeseries: { items: AnalyticsTimeseriesItem[] };
-      };
-      const breakdown = (await breakdownResponse.json()) as {
-        breakdown: { items: AnalyticsBreakdownItem[] };
-      };
-      if (sequence !== analyticsSequence.current) return;
-      setData({
-        summary: summary.summary,
-        timeseries: timeseries.timeseries.items,
-        breakdown: breakdown.breakdown.items,
+    setData(null);
+    void Promise.all([
+      request<{ summary: AnalyticsSummary }>('summary'),
+      request<{ timeseries: { items: AnalyticsTimeseriesItem[] } }>('timeseries'),
+      loadBreakdown<AnalyticsBreakdownItem>({ ...query, dimension: 'product' }, signal),
+    ])
+      .then(([{ summary }, { timeseries }, books]) => {
+        if (!signal.aborted) setData({ summary, timeseries: timeseries.items, books, query });
+      })
+      .catch(() => {
+        if (!signal.aborted) setError(true);
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading(false);
       });
-    } catch {
-      if (sequence !== analyticsSequence.current) return;
-      setError(true);
-      setData(null);
-    } finally {
-      if (sequence === analyticsSequence.current) setLoading(false);
-    }
-  };
+    return () => controller.abort();
+  }, [appliedFilters, revision]);
+
+  // Other dimensions do not change the summary, the trend or the available books.
+  useEffect(() => {
+    setOtherBreakdown(null);
+    setBreakdownError(false);
+    if (!data || dimension === 'product') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void loadBreakdown<AnalyticsBreakdownItem>({ ...data.query, dimension }, signal)
+      .then((items) => {
+        if (!signal.aborted) setOtherBreakdown(items);
+      })
+      .catch(() => {
+        if (!signal.aborted) setBreakdownError(true);
+      });
+    return () => controller.abort();
+  }, [data, dimension]);
 
   const rebuildAnalytics = async () => {
     const source = appliedFilters.source;
@@ -818,7 +814,7 @@ function AnalyticsWorkspace({
         if (source !== analyticsSource.current) return;
         setRebuildJob(statusBody.job);
         if (['succeeded', 'failed', 'dead-lettered'].includes(statusBody.job.status)) {
-          if (statusBody.job.status === 'succeeded') await loadAnalytics(appliedFilters, dimension);
+          if (statusBody.job.status === 'succeeded') setRevision((value) => value + 1);
           break;
         }
       }
@@ -832,10 +828,6 @@ function AnalyticsWorkspace({
       });
     }
   };
-
-  useEffect(() => {
-    void loadAnalytics(appliedFilters, dimension);
-  }, [appliedFilters, dimension]);
 
   const summary = data?.summary;
   const maxRevenue =
@@ -857,7 +849,6 @@ function AnalyticsWorkspace({
   ) => setFilters((current) => ({ ...current, [key]: value }));
   const changeSource = (source: 'woo' | 'manual') => {
     analyticsSource.current = source;
-    analyticsSequence.current += 1;
     const next = { ...emptyAnalyticsFilters(), source };
     setFilters(next);
     setAppliedFilters(next);
@@ -1028,6 +1019,13 @@ function AnalyticsWorkspace({
         </Alert>
       )}
 
+      <BookSales
+        key={appliedFilters.source}
+        locale={locale}
+        items={data?.books ?? []}
+        query={data?.query}
+        formatMoney={formatMinor}
+      />
       {summary && summary.currencies.length > 0 && (
         <>
           <Stack className="app-l806c11">
@@ -1281,6 +1279,13 @@ function AnalyticsWorkspace({
               <Tab value="shippingMethod" label={t.dimensionShipping} />
               <Tab value="paymentMethod" label={t.payment} />
             </Tabs>
+            {dimension !== 'product' &&
+              !otherBreakdown &&
+              (breakdownError ? (
+                <Alert severity="error">{t.analyticsError}</Alert>
+              ) : (
+                <LinearProgress aria-label={t.loading} />
+              ))}
             <TableContainer
               className="analytics-breakdown__scroll"
               data-testid="analytics-breakdown-scroll"
@@ -1304,7 +1309,7 @@ function AnalyticsWorkspace({
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {data.breakdown.map((item) => (
+                  {(dimension === 'product' ? data.books : (otherBreakdown ?? [])).map((item) => (
                     <TableRow key={`${item.key}-${item.currency}`}>
                       <TableCell>
                         {dimension === 'governorate'

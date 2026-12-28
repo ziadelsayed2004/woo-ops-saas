@@ -1,15 +1,55 @@
+.plus-products {
+  container-type: inline-size;
+}
 .plus-product-filters {
   display: grid;
-  gap: 16px 12px;
+  gap: 18px 12px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  padding-block-start: 4px;
 }
-@media (max-width: 1200px) {
+.plus-product-filters > .plus-actions {
+  gap: 6px;
+}
+.plus-product-filters .MuiButton-root {
+  flex: 1 0 auto;
+}
+.plus-products .plus-table th {
+  color: var(--text);
+  font-size: 0.9rem;
+}
+.plus-products .plus-table td {
+  padding-block: 8px;
+}
+.plus-products .plus-table td:first-child {
+  min-inline-size: 220px;
+  line-height: 1.65;
+}
+.plus-products .plus-thumb img {
+  object-fit: contain;
+}
+.plus-products .plus-table del {
+  color: var(--muted);
+  margin-inline-end: 4px;
+}
+@container (max-width: 1020px) {
   .plus-product-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 580px) {
+@container (max-width: 545px) {
   .plus-product-filters {
     grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .plus-products .plus-row > .plus-actions {
+    inline-size: 100%;
+    justify-content: space-between;
+  }
+  .plus-products .plus-table td:first-child {
+    min-inline-size: 155px;
+  }
+  .plus-products .plus-table :is(td, th) {
+    padding-inline: 10px;
   }
 }

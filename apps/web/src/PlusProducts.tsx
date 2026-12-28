@@ -1,6 +1,8 @@
 import './PlusProducts.css';
-import { useState } from 'react';
+import { useState, lazy, Suspense } from 'react';
 import {
+  Alert,
+  LinearProgress,
   Button,
   Chip,
   Menu,
@@ -19,13 +21,15 @@ import {
   usePlus,
   useQuery,
   type Page,
-  type Product,
+  type ProductRow,
   type Term,
 } from './wooPlus';
 import { statusLabels, stockLabels } from './plusProduct';
 import { Pager, QueryState, Thumbnail } from './PlusCommon';
 import { Selector, TermPicker } from './PlusPickers';
-import { PlusProductEditor } from './PlusProductEditor';
+const PlusProductEditor = lazy(() =>
+  import('./PlusProductEditor').then((m) => ({ default: m.PlusProductEditor })),
+);
 
 const columns = [
   'image',
@@ -81,7 +85,7 @@ export function PlusProducts({
   const [visible, setVisible] = useState<Column[]>(columns.slice(0, 7));
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [editor, setEditor] = useState<number | null>(create ? 0 : null);
-  const query = useQuery<Page<Product>>(
+  const query = useQuery<Page<ProductRow> & { snapshot?: boolean }>(
     listPath('products', page, {
       search: filters.search.trim(),
       status: filters.status,
@@ -95,7 +99,7 @@ export function PlusProducts({
   );
   const selected = columns.filter((c) => visible.includes(c));
   const columnLabel = (key: Column) => (key === 'sku' ? 'SKU' : t[key]);
-  const cell = (key: Column, item: Product) => {
+  const cell = (key: Column, item: ProductRow) => {
     switch (key) {
       case 'image':
         return <Thumbnail item={item.images[0]} />;
@@ -114,7 +118,7 @@ export function PlusProducts({
       case 'stockStatus':
         return (
           <bdi className="plus-figure">
-            {stockLabels(t)[item.stockStatus] || item.stockStatus}{' '}
+            {stockLabels(t)[item.stockStatus] || item.stockStatus || t.unknown}{' '}
             {item.stockQuantity !== null && count(item.stockQuantity)}
           </bdi>
         );
@@ -123,7 +127,10 @@ export function PlusProducts({
           <Chip
             size="small"
             color={item.status === 'publish' ? 'success' : 'default'}
-            label={statusLabels(t)[item.status] || item.status}
+            label={
+              statusLabels(t)[item.status] ||
+              (item.status === 'unknown' ? t.unknown : item.status || t.unknown)
+            }
           />
         );
       case 'type':
@@ -131,7 +138,7 @@ export function PlusProducts({
           ? t.simple
           : item.type === 'variable'
             ? t.variable
-            : item.type;
+            : item.type || t.unknown;
       case 'categories':
       case 'authors':
       case 'brands':
@@ -141,7 +148,7 @@ export function PlusProducts({
     }
   };
   return (
-    <div className="plus-grid">
+    <div className="plus-grid plus-products">
       <Paper variant="outlined" className="plus-card">
         <div className="plus-row">
           <Typography component="h2">{t.products}</Typography>
@@ -230,18 +237,33 @@ export function PlusProducts({
           </div>
         </form>
       </Paper>
-      <QueryState query={query} />
+      <QueryState
+        query={{
+          ...query,
+          error:
+            query.errorCode === 'PLUS_UNAVAILABLE' || query.errorCode === 'TimeoutError'
+              ? t.productReadError
+              : query.error,
+        }}
+      />
+      {query.data?.snapshot && !query.loading && (
+        <Alert severity="warning" action={<Button onClick={query.reload}>{t.retry}</Button>}>
+          {t.snapshotNotice}
+        </Alert>
+      )}
       {query.data && (
         <Paper variant="outlined" className="plus-card">
-          <div className="plus-table" tabIndex={0}>
+          <div className="plus-table" role="region" aria-label={t.products} tabIndex={0}>
             <table>
               <thead>
                 <tr>
-                  <th>{t.productName}</th>
+                  <th scope="col">{t.productName}</th>
                   {selected.map((c) => (
-                    <th key={c}>{columnLabel(c)}</th>
+                    <th scope="col" key={c}>
+                      {columnLabel(c)}
+                    </th>
                   ))}
-                  <th>{t.edit}</th>
+                  <th scope="col">{t.edit}</th>
                 </tr>
               </thead>
               <tbody>
@@ -263,7 +285,8 @@ export function PlusProducts({
                       </td>
                     ))}
                     <td>
-                      {['simple', 'variable'].includes(item.type) &&
+                      {!query.data?.snapshot &&
+                      ['simple', 'variable'].includes(item.type) &&
                       ['draft', 'publish', 'private', 'pending'].includes(item.status) ? (
                         <Button
                           variant="outlined"
@@ -284,7 +307,11 @@ export function PlusProducts({
           <Pager page={query.data} setPage={setPage} />
         </Paper>
       )}
-      {editor !== null && <PlusProductEditor productId={editor} close={() => setEditor(null)} />}
+      {editor !== null && (
+        <Suspense fallback={<LinearProgress />}>
+          <PlusProductEditor productId={editor} close={() => setEditor(null)} />
+        </Suspense>
+      )}
     </div>
   );
 }

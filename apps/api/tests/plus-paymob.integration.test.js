@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import express from 'express';
 import ExcelJS from 'exceljs';
 import { SqliteStore, migratePlusPaymob, PaymobRepository } from '@woo-ops/persistence';
@@ -29,8 +32,8 @@ const fact = (id, fields = {}) => ({
   method: 'card',
   ...fields,
 });
-const fixture = async (t) => {
-  const db = new SqliteStore(':memory:').db.native;
+const fixture = async (t, path = ':memory:') => {
+  const db = new SqliteStore(path).db.native;
   migratePlusPaymob(db);
   db.exec(`INSERT INTO accounts(id,name,created_at,updated_at) VALUES ('a','Store','now','now'),('b','Other','now','now');
  INSERT INTO users(id,email,password_hash,created_at,updated_at) VALUES ('u','owner@example.invalid','x','now','now');
@@ -90,7 +93,7 @@ const fixture = async (t) => {
   await once(server, 'listening');
   t.after(() => {
     server.close();
-    db.close();
+    if (db.isOpen) db.close();
   });
   const call = (path, body, csrf = 'csrf') =>
     fetch(
@@ -166,7 +169,11 @@ test('verified callbacks reconcile order differences, preserve stronger facts an
   };
   const result = await call('/sync', {});
   assert.equal(result.status, 200);
-  assert.deepEqual(await result.json(), { count: 7, more: true });
+  assert.deepEqual(await result.json(), {
+    count: 7,
+    more: true,
+    latest: { lastVerifiedAt: time, lastVerifiedPaidAt: time },
+  });
   api.bridge = async (path, { since }) => {
     assert.equal(since, 7);
     return { items: [{ seq: 8, fact: fact(5) }], more: false };
@@ -206,6 +213,7 @@ test('Paymob rejects malformed, unauthorized, revoked and inconsistent inquiry r
     '/transactions?to=2026-01-01&from=2026-01-02',
     '/transactions?cursor=bad',
     '/transactions?status=invalid',
+    '/transactions?mode=invalid',
     '/export?extra=1',
   ])
     assert.equal((await call(path)).status, 400);
@@ -235,7 +243,12 @@ test('direct inquiry, keyset pages and filtered Excel export are read only and a
   assert.equal(new Set([...first.items, ...next.items].map((r) => r.key)).size, 45);
   api.bridge = async (path, { transactionId }) => {
     assert.equal(path, '/paymob/inquire');
-    return fact(transactionId, { secret: 'hidden' });
+    return fact(transactionId, {
+      secret: 'hidden',
+      mode: 'live',
+      settlement: 'settled',
+      settlementMinor: '9700',
+    });
   };
   const res = await call('/inquire', { transactionId: '140' });
   assert.equal(res.status, 200);
@@ -249,6 +262,10 @@ test('direct inquiry, keyset pages and filtered Excel export are read only and a
   assert.equal(sheet.rowCount, 2);
   assert.equal(sheet.getCell('B2').value, '140');
   assert.equal(sheet.getCell('F2').value, '100.55');
+  assert.equal(sheet.getCell('P2').value, 'live');
+  assert.equal(sheet.getCell('Q2').value, '100.55');
+  assert.equal(sheet.getCell('R2').value, 'settled');
+  assert.equal(sheet.getCell('S2').value, '97.00');
   assert.deepEqual(
     db
       .prepare('SELECT action FROM audit_events ORDER BY rowid')
@@ -256,4 +273,102 @@ test('direct inquiry, keyset pages and filtered Excel export are read only and a
       .map((r) => r.action),
     ['plus.paymob.inquiry', 'plus.paymob.export'],
   );
+});
+
+test('live Paymob receipts and settlements stay separate by currency, refund status and source', async (t) => {
+  const { order, api, call, get } = await fixture(t);
+  for (let id = 1; id < 15; id++) order('order-' + id, id);
+  order('duplicate', 8);
+  const payments = [
+    { mode: 'live', settlement: 'settled', settlementMinor: '8900' },
+    { mode: 'live', status: 'refunded', refundMinor: '55', settlement: 'unsettled' },
+    { mode: 'live', status: 'refunded', refundMinor: null, settlement: 'settled' },
+    { mode: 'live', currency: 'USD', amountMinor: '9007199254740993' },
+    { mode: 'test' },
+    { mode: 'live', status: 'pending' },
+    { mode: 'live', status: 'failed' },
+    { mode: 'live' },
+    { mode: 'live', status: 'voided' },
+    { mode: 'live', status: 'refunded', refundMinor: '10055' },
+    {},
+  ];
+  api.bridge = async (path, { transactionId }) =>
+    fact(transactionId, payments[Number(transactionId) - 1]);
+  for (let i = 1; i <= payments.length; i++)
+    assert.equal((await call('/inquire', { transactionId: String(i) })).status, 200);
+  api.bridge = async () => ({
+    more: false,
+    items: [
+      { seq: 1, fact: fact(12, { mode: 'live', settlement: 'settled', settlementMinor: '123' }) },
+      { seq: 2, fact: fact(1, { verifiedAt: '2026-01-02T00:00:00Z' }) },
+    ],
+  });
+  assert.equal((await call('/sync', {})).status, 200);
+  const {
+    items,
+    totals: [egp, usd],
+  } = await get('/transactions');
+  assert.equal(egp.confirmedCount, 3);
+  assert.equal(egp.received, '20055');
+  assert.equal(egp.settled, '8900');
+  assert.equal(egp.settledCount, 2);
+  assert.equal(egp.unknownLiveRefunds, 1);
+  assert.equal(egp.unknownSettlements, 1);
+  assert.equal(egp.unknownModeCount, 2);
+  assert.equal(egp.testCount, 1);
+  assert.equal(usd.received, '9007199254740993');
+  assert.equal(usd.settled, null);
+  const tx = (id) => items.find((row) => row.transactionId === String(id));
+  assert.equal(tx(1).settlementMinor, '8900');
+  assert.equal(tx(2).receivedMinor, '10000');
+  assert.equal(tx(2).settlement, 'unsettled');
+  assert.equal(tx(10).receivedMinor, '0');
+  assert.equal(tx(12).mode, null);
+  assert.equal(tx(12).settlement, null);
+  for (const id of [3, 5, 6, 7, 8, 9, 11, 12, 13, 14]) assert.equal(tx(id).receivedMinor, null);
+  assert.equal((await get('/transactions?mode=unknown')).totals[0].received, null);
+  assert.equal((await get('/transactions?mode=test')).totals[0].received, null);
+  assert.equal(
+    (await get('/transactions?mode=live&currency=egp&status=refunded')).totals[0].received,
+    '10000',
+  );
+});
+test('inconsistent settlement and payment values fail closed', async (t) => {
+  const { api, call, get } = await fixture(t);
+  for (const fields of [
+    { mode: 'test', settlement: 'settled' },
+    { mode: 'live', settlement: 'unsettled', settlementMinor: '123' },
+    { mode: 'live', settlement: 'settled', settlementMinor: '10056' },
+    { mode: 'live', status: 'failed', settlement: 'settled' },
+    { mode: 'live', status: 'paid', refundMinor: '200' },
+  ]) {
+    api.bridge = async () => fact(1, fields);
+    assert.equal((await call('/inquire', { transactionId: '1' })).status, 502);
+  }
+  assert.deepEqual((await get('/transactions')).items, []);
+});
+
+test('schema 35 keeps old Paymob observations without assuming live mode or bank settlement', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'woo-plus-receipts-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'legacy.sqlite');
+  const { db, repo } = await fixture(t, path);
+  repo.observe(context, 'c', [{ seq: 0, fact: fact(1) }], 'inquiry');
+  db.exec(`ALTER TABLE plus_paymob DROP COLUMN mode;
+ ALTER TABLE plus_paymob DROP COLUMN settlement;
+ ALTER TABLE plus_paymob DROP COLUMN settlement_minor;
+ DELETE FROM schema_migrations WHERE version >= 36;`);
+  db.close();
+  const upgraded = new SqliteStore(path);
+  try {
+    assert.equal(upgraded.healthSnapshot().schemaVersion, 37);
+    const { items, totals } = new PaymobRepository(upgraded.db.native).list(context, 'c', {});
+    assert.equal(items[0].transactionId, '1');
+    assert.equal(items[0].mode, null);
+    assert.equal(items[0].settlement, null);
+    assert.equal(items[0].receivedMinor, null);
+    assert.equal(totals[0].received, null);
+  } finally {
+    upgraded.db.close();
+  }
 });

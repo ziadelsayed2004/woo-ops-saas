@@ -49,6 +49,7 @@ const jobPayload = z.strictObject({
 const errors: Record<string, number> = {
   PLUS_NOT_FOUND: 404,
   PLUS_INVALID: 400,
+  PLUS_INVALID_RESPONSE: 502,
   PLUS_CONFLICT: 409,
   PLUS_LOCKED: 403,
   PLUS_UNAUTHORIZED: 502,
@@ -160,15 +161,49 @@ export function registerWooPlus(app: Express, deps: Deps) {
       return null;
     }
   };
-  const remoteRead = async (req: Request, res: Response, path: string, schema: z.ZodType) => {
+  const remoteRead = async (
+    req: Request,
+    res: Response,
+    path: string,
+    schema: z.ZodType,
+    browse?: { page: number; perPage: number },
+  ) => {
     const initial = guard(req, res);
     if (!initial) return;
     try {
-      const result = schema.parse(await initial.bridge.request(path));
+      let failure: string | undefined;
+      let result: unknown;
+      try {
+        const parsed = schema.safeParse(await initial.bridge.request(path));
+        if (!parsed.success) throw Error('PLUS_INVALID_RESPONSE');
+        result = parsed.data;
+      } catch (error) {
+        const code = codeOf(error);
+        if (
+          !browse ||
+          !(error instanceof BridgeError || code === 'PLUS_INVALID_RESPONSE') ||
+          ![
+            'PLUS_INVALID_RESPONSE',
+            'PLUS_UNAVAILABLE',
+            'PRODUCTS_UNAVAILABLE',
+            'TERMS_UNAVAILABLE',
+          ].includes(code)
+        )
+          throw error;
+        failure = code;
+      }
       const current = guard(req, res);
       if (!current) return;
       if (initial.grantId !== current.grantId || initial.connectionId !== current.connectionId)
         throw Error('PLUS_LOCKED');
+      if (failure && browse) {
+        const snapshot = plusPage('products').safeParse(
+          repo.productSnapshot(current.context, current.connectionId, browse.page, browse.perPage),
+        );
+        if (!snapshot.success) throw new BridgeError(502, failure);
+        res.json({ ...snapshot.data, snapshot: true });
+        return;
+      }
       if (
         path === '/health' &&
         canonicalizeStoreUrl(plusHealth.parse(result).storeUrl).href !== initial.bridge.storeUrl
@@ -262,7 +297,9 @@ export function registerWooPlus(app: Express, deps: Deps) {
     overview: plusOverview,
     'shipping-classes': plusShipping,
   })) {
-    app.get(prefix + '/' + route, (req, res) => remoteRead(req, res, '/' + route, schema));
+    app.get(prefix + '/' + route, (req, res) =>
+      remoteRead(req, res, route === 'overview' ? '/overview?compact=1' : '/' + route, schema),
+    );
   }
   app.get(prefix + '/operations', (req, res) => {
     const a = guard(req, res);
@@ -311,7 +348,20 @@ export function registerWooPlus(app: Express, deps: Deps) {
       if (!query.success) return fail(res, Error('PLUS_INVALID'));
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(query.data)) params.set(key, String(value));
-      await remoteRead(req, res, '/' + resource + '?' + params, plusPage(resource));
+      if (resource === 'products') params.set('compact', '1');
+      const browse =
+        resource === 'products' &&
+        Object.keys(query.data).every(
+          (key) =>
+            key === 'page' || key === 'perPage' || (key === 'sort' && query.data.sort === 'newest'),
+        );
+      await remoteRead(
+        req,
+        res,
+        '/' + resource + '?' + params,
+        plusPage(resource),
+        browse ? query.data : undefined,
+      );
     });
     app.get(path + '/:id', async (req, res) => {
       if (!guard(req, res)) return;
