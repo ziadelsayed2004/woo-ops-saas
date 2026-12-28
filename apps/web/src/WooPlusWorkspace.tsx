@@ -1,4 +1,14 @@
 import './WooPlusWorkspace.css';
+import {
+  PlusOverview,
+  PlusDiagnostics,
+  PlusHistory,
+  plusTabs,
+  type PlusTab,
+  type Navigate,
+} from './PlusOverview';
+import { PlusContext, usePlus } from './wooPlus';
+import { Tabs, Tab } from '@mui/material';
 import { useState } from 'react';
 import { Alert, Button, LinearProgress, Paper, Typography } from '@mui/material';
 import StorefrontOutlined from '@mui/icons-material/StorefrontOutlined';
@@ -29,6 +39,8 @@ export default function WooPlusWorkspace(props: PlusProps) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<'invalidPin' | 'rateLimited' | 'unavailable' | null>(null);
   const [preview, setPreview] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [notice, notify] = useState('');
   const [plans, setPlans] = useState(false);
   const openPlans = () => setPlans(true);
   if (access.status === 'checking') return <LinearProgress aria-label={copy.checkingPin} />;
@@ -41,6 +53,7 @@ export default function WooPlusWorkspace(props: PlusProps) {
   const unlocked = access.status === 'unlocked';
   const configured = access.status === 'locked' && access.configured;
   const close = async () => {
+    notify('');
     if (preview) {
       setPreview(false);
       return;
@@ -134,6 +147,26 @@ export default function WooPlusWorkspace(props: PlusProps) {
               {copy.demoNotice}
             </Alert>
           )}
+          <PlusContext.Provider
+            value={{
+              locale,
+              t,
+              preview,
+              onPlans: openPlans,
+              onLocked: expire,
+              csrfToken,
+              refresh: () => setRevision((x) => x + 1),
+              revision,
+              notify,
+            }}
+          >
+            {notice && (
+              <Alert severity={notice === t.saved ? 'success' : 'info'} onClose={() => notify('')}>
+                {notice}
+              </Alert>
+            )}
+            <PlusManager {...props} />
+          </PlusContext.Provider>
         </section>
       )}
       <SubscriptionPlansDialog
@@ -159,6 +192,44 @@ export default function WooPlusWorkspace(props: PlusProps) {
         }
         checkoutLabel={(plan) => translate(locale, 'financeAccess.checkoutLabel', { plan })}
       />
+    </>
+  );
+}
+
+function PlusManager({ onNavigate }: PlusProps) {
+  const { t } = usePlus();
+  const [tab, setTab] = useState<PlusTab>('overview');
+  const [create, setCreate] = useState(false);
+  const go: Navigate = (next, adding = false) => {
+    setTab(next);
+    setCreate(adding);
+  };
+  return (
+    <>
+      <Tabs
+        value={tab}
+        variant="scrollable"
+        scrollButtons="auto"
+        allowScrollButtonsMobile
+        onChange={(_, next: PlusTab) => go(next)}
+        aria-label={t.title}
+      >
+        {plusTabs.map((id) => (
+          <Tab
+            key={id}
+            data-testid={'plus-tab-' + id}
+            label={t[id]}
+            value={id}
+            id={'plus-tab-' + id}
+            aria-controls={'plus-panel-' + id}
+          />
+        ))}
+      </Tabs>
+      <div role="tabpanel" id={'plus-panel-' + tab} aria-labelledby={'plus-tab-' + tab}>
+        {tab === 'overview' && <PlusOverview go={go} shortcut={onNavigate} />}
+        {tab === 'diagnostics' && <PlusDiagnostics />}
+        {tab === 'history' && <PlusHistory />}
+      </div>
     </>
   );
 }

@@ -18,3 +18,28 @@
   filter: blur(5px);
   user-select: none;
 }
+
+.plus-workspace > .MuiTabs-root {
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 4px;
+}
+.plus-workspace .MuiTabs-indicator {
+  display: none;
+}
+.plus-workspace .MuiTab-root {
+  font-size: 0.9rem;
+  min-height: 44px;
+  text-transform: none;
+  border-radius: var(--radius-sm);
+  padding-inline: 14px;
+}
+.plus-workspace .MuiTab-root.Mui-selected {
+  background: var(--navigation-pill);
+  font-weight: 700;
+}
+.plus-workspace .MuiTab-root:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
