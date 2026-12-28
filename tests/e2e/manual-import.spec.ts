@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import ExcelJS from 'exceljs';
 import AxeBuilder from '@axe-core/playwright';
 
 const batch = {
@@ -31,6 +32,9 @@ test('manual Excel template downloads, upload previews before saving and backgro
 }, testInfo) => {
   const { generateManualImportTemplate } = await import('@woo-ops/exports');
   const bytes = Buffer.from(await generateManualImportTemplate());
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(bytes);
+  expect(workbook.worksheets.length).toBeGreaterThan(0);
   let commits = 0;
   let queries = 0;
   await page.route('**/api/v1/**', (route) =>

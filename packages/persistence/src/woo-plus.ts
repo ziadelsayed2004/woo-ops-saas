@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { PLUS_PAYMOB_SCHEMA } from './plus-paymob.js';
 import type { PlusResource } from '@woo-ops/contracts';
 import type { AccountContext, SqliteStore } from './index.js';
 
@@ -6,6 +7,7 @@ export const plusMigration = {
   version: 34,
   name: 'woo-plus-operations',
   sql: `
+${PLUS_PAYMOB_SCHEMA}
 CREATE TABLE plus_operations(
  account_id TEXT NOT NULL REFERENCES accounts(id), connection_id TEXT NOT NULL REFERENCES connections(id),
  operation_id TEXT NOT NULL, actor_id TEXT NOT NULL, actor TEXT NOT NULL, resource TEXT NOT NULL,
@@ -48,7 +50,7 @@ type Row = {
   job_status?: string;
 };
 type Change = { field: string; before: string; after: string };
-const view = (row: Row) => {
+const view = (row: Row, actorId: AccountContext['actorId']) => {
   const interrupted = row.status === 'pending' && row.job_status === 'dead-lettered';
   return {
     operationId: row.operation_id,
@@ -60,7 +62,7 @@ const view = (row: Row) => {
     summary: row.summary,
     changes: JSON.parse(row.changes) as Change[],
     error: interrupted ? 'PLUS_INTERRUPTED' : row.error,
-    retryable: interrupted || !!row.retryable,
+    retryable: row.actor_id === actorId && (interrupted || !!row.retryable),
   };
 };
 const query = `SELECT o.*,j.status AS job_status FROM plus_operations o LEFT JOIN jobs j ON o.job_id=j.id AND o.account_id=j.account_id WHERE o.account_id=? AND o.connection_id=?`;
@@ -93,7 +95,7 @@ export class PlusRepository {
   get(ctx: AccountContext, connection: string, op: string) {
     const row = this.row(ctx, connection, op);
     if (!row) throw Error('PLUS_NOT_FOUND');
-    return view(row);
+    return view(row, ctx.actorId);
   }
   list(ctx: AccountContext, connection: string, page: number, perPage: number) {
     this.owner(ctx);
@@ -106,11 +108,16 @@ export class PlusRepository {
       .prepare(
         query.replace(
           'o.*',
-          'o.operation_id,o.resource,o.result_id,o.actor,o.created_at,o.status,o.summary,o.changes,o.error,o.retryable',
+          'o.operation_id,o.resource,o.result_id,o.actor_id,o.actor,o.created_at,o.status,o.summary,o.changes,o.error,o.retryable',
         ) + ' ORDER BY o.created_at DESC,o.operation_id DESC LIMIT ? OFFSET ?',
       )
       .all(ctx.accountId, connection, perPage, (page - 1) * perPage) as Row[];
-    return { items: rows.map(view), total, page, pages: Math.ceil(total / perPage) };
+    return {
+      items: rows.map((row) => view(row, ctx.actorId)),
+      total,
+      page,
+      pages: Math.ceil(total / perPage),
+    };
   }
   queue(
     ctx: AccountContext,
@@ -132,7 +139,7 @@ export class PlusRepository {
           .digest('hex');
         if (row) {
           if (row.request_hash !== hash) throw Error('PLUS_CONFLICT');
-          return view(row);
+          return view(row, ctx.actorId);
         }
         const summary = String(data.name || data.filename || data.alt || resource).slice(0, 200);
         const inserted = this.db
@@ -155,7 +162,7 @@ export class PlusRepository {
           );
         if (!inserted.changes) throw Error('PLUS_CONFLICT');
       } else {
-        if (!row || !view(row).retryable || !row.request_data || row.actor_id !== ctx.actorId)
+        if (!row || !view(row, ctx.actorId).retryable || !row.request_data)
           throw Error('PLUS_CONFLICT');
         this.db
           .prepare(

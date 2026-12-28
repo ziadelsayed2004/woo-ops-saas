@@ -138,7 +138,7 @@ function workbook(items: PaymobRow[]) {
   );
 }
 
-type Access = { context: AccountContext; connectionId: string };
+type Access = { context: AccountContext; connectionId: string; grantId?: string };
 export function registerPlusPaymob(
   app: Express,
   deps: {
@@ -165,6 +165,7 @@ export function registerPlusPaymob(
         const current = deps.guard(req, res);
         if (!current) return false;
         if (
+          current.grantId === access.grantId &&
           current.connectionId === access.connectionId &&
           current.context.accountId === access.context.accountId &&
           current.context.actorId === access.context.actorId

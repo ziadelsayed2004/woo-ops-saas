@@ -149,7 +149,7 @@ export default function WooPlusWorkspace(props: PlusProps) {
           </header>
           {preview && (
             <Alert severity="info" action={<Button onClick={openPlans}>{copy.viewPlans}</Button>}>
-              {copy.demoNotice}
+              {t.demoNotice}
             </Alert>
           )}
           <PlusContext.Provider

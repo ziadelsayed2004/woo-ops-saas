@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { FinanceRepository, SqliteStore } from '@woo-ops/persistence';
 import express from 'express';
+import { registerPlusPaymob } from '../src/plus-paymob.ts';
 import { registerWooPlus } from '../src/woo-plus.ts';
 import { createApiJobRunner } from '../src/job-runner.ts';
 
@@ -99,6 +100,12 @@ export async function plusFixture(t, request, url = storeUrl) {
     context,
     error: (res, status, code) => res.status(status).json({ error: { code } }),
     bridge: { accountId: owner.accountId, storeUrl: url, request },
+  });
+  registerPlusPaymob(app, {
+    db: db.native,
+    guard: access.guard,
+    bridge: access.bridge,
+    error: (res, status, code) => res.status(status).json({ error: { code } }),
   });
   const runner = createApiJobRunner(store, { effects: { plus: access.effect } });
   const server = app.listen(0, '127.0.0.1');

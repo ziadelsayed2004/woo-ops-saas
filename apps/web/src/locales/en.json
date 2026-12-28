@@ -1105,6 +1105,7 @@
     }
   },
   "wooPlus": {
+    "demoNotice": "This preview uses sample data. Choose a plan to manage your store and review payments.",
     "title": "Store management",
     "lockedHint": "Use your six-digit Finance PIN to manage your catalog and review payments.",
     "pinLabel": "Store management PIN",

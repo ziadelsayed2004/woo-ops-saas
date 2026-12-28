@@ -72,6 +72,10 @@ test('offline HTTP round trip between the API runner, SQLite and the installed W
     assert.equal(res.status, 200, path + ' ' + (res.body.error?.code ?? ''));
     return res.body;
   };
+  const gateway = await read('paymob/status');
+  assert.equal(typeof gateway.enabled, 'boolean');
+  assert.equal((await call('paymob/sync', {})).status, 200);
+  assert.deepEqual((await read('paymob/transactions')).items, []);
   const write = async (path, data) => {
     const cmd = command(data);
     const res = await call(path, cmd);

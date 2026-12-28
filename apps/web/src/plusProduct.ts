@@ -74,7 +74,8 @@ function validPrice(
   { regularPrice, salePrice }: Pick<Product, 'regularPrice' | 'salePrice'>,
   required: boolean,
 ) {
-  if (!decimalPattern.test(regularPrice) || !decimalPattern.test(salePrice)) return false;
+  const pricePattern = /^(?:\d{1,10}(?:\.\d{1,2})?)?$/u;
+  if (!pricePattern.test(regularPrice) || !pricePattern.test(salePrice)) return false;
   if (!regularPrice) return !required && !salePrice;
   return !salePrice || units(salePrice) < units(regularPrice);
 }

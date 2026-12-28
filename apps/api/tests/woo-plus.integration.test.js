@@ -12,15 +12,20 @@ test('Plus requires an owner, CSRF and an independent grant bound to the exact s
   assert.equal((await call('unlock', { pin: 'bad' })).status, 400);
   attempts.unlock(ctx, () => true, Date.now());
   assert.equal((await call('overview')).status, 403);
+  assert.equal((await call('paymob/status')).status, 403);
+  assert.equal((await call('paymob/transactions')).status, 403);
+  assert.equal((await call('paymob/export')).status, 403);
   assert.equal((await unlock()).status, 200);
   assert.equal((await call('access')).body.unlocked, true);
   assert.equal((await call('products', command(), owner, 'no')).status, 403);
+  assert.equal((await call('paymob/inquire', { transactionId: '123' }, owner, 'no')).status, 403);
   assert.equal(
     (await call('overview', undefined, { ...owner, binding: admin.binding })).status,
     403,
   );
   assert.equal((await call('unlock', { pin }, other)).status, 200);
   assert.equal((await call('overview', undefined, other)).status, 409);
+  assert.equal((await call('paymob/transactions', undefined, other)).status, 409);
   assert.equal((await call('lock', {})).status, 204);
   assert.equal((await call('media', command({ id: 5, alt: '' }))).status, 403);
   for (let i = 0; i < 4; i++) assert.equal((await call('unlock', { pin: '000000' })).status, 400);
@@ -182,7 +187,7 @@ test('receipt survives a mirror outage, retry refreshes only, stale term rejecte
 
 test('lock and logout stop queued writes and explicit retry needs a fresh grant', async (t) => {
   let sent = 0;
-  const { call, unlock, run, db } = await plusFixture(t, () => {
+  const { call, unlock, run, db, owner, other } = await plusFixture(t, () => {
     sent++;
     return { id: 4 };
   });
@@ -195,6 +200,17 @@ test('lock and logout stop queued writes and explicit retry needs a fresh grant'
   assert.equal((await call(path + '/retry', {})).status, 403);
   await unlock();
   assert.equal((await call(path)).body.error, 'PLUS_LOCKED');
+  assert.equal((await call(path)).body.retryable, true);
+  const peer = { ...other, accountId: owner.accountId };
+  db.prepare(
+    "INSERT INTO account_memberships(account_id,user_id,role,created_at) VALUES(?,?,'owner',?)",
+  ).run(owner.accountId, peer.id, new Date().toISOString());
+  db.prepare('UPDATE sessions SET account_id=? WHERE user_id=?').run(owner.accountId, peer.id);
+  other.accountId = owner.accountId;
+  assert.equal((await call('unlock', { pin }, peer)).status, 200);
+  assert.equal((await call(path, undefined, peer)).body.retryable, false);
+  assert.equal((await call('operations', undefined, peer)).body.items[0].retryable, false);
+  assert.equal((await call(path + '/retry', {}, peer)).status, 409);
   await call(path + '/retry', {});
   await run();
   assert.equal((await call(path)).body.status, 'succeeded');

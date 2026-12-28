@@ -49,6 +49,7 @@ async function mockPlus(page: Page, locked = false) {
   };
   const inquiries: string[] = [];
   let dropNext = false;
+  let failNext = false;
   await page.addInitScript(() => {
     document.cookie = 'woo_ops_csrf=test-csrf; path=/';
   });
@@ -110,6 +111,14 @@ async function mockPlus(page: Page, locked = false) {
         paymobAvailable: true,
       });
     if (key === 'operations') return json(paged(operations));
+    if (key.startsWith('operations/') && key.endsWith('/retry') && post) {
+      const op = operations.find((item) => item.operationId === key.split('/')[1]);
+      if (!op?.retryable) return json({}, 409);
+      op.status = 'succeeded';
+      op.error = null;
+      op.retryable = false;
+      return json(op, 202);
+    }
     if (key.startsWith('operations/'))
       return json(operations.find((op) => op.operationId === key.split('/')[1]));
     if (key === 'shipping-classes') return json({ items: [] });
@@ -192,6 +201,14 @@ async function mockPlus(page: Page, locked = false) {
       retryable: false,
       createdAt: now,
     };
+    if (failNext) {
+      failNext = false;
+      op.status = 'failed';
+      op.error = 'PLUS_UNAVAILABLE';
+      op.retryable = true;
+      operations.push(op);
+      return json(op, 202);
+    }
     operations.push(op);
     if (key === 'products' && data.id) product.name = data.name;
     return json({ ...op, status: key === 'products' ? 'pending' : 'succeeded' }, 202);
@@ -203,6 +220,9 @@ async function mockPlus(page: Page, locked = false) {
     calls,
     writes,
     inquiries,
+    failNext: () => {
+      failNext = true;
+    },
     dropNext: () => {
       dropNext = true;
     },
@@ -282,6 +302,7 @@ test('owner confirms a draft then reviews a published edit using its original ve
   expect(writes).toHaveLength(0);
   dropNext();
   await confirm.click();
+  // An uncertain transport retry reuses the same request and operationId.
   await expect(
     dialog.getByRole('alert').filter({ hasText: 'Unable to reach the store' }),
   ).toBeVisible();
@@ -462,4 +483,25 @@ test('variable product review rejects duplicate SKUs and saves the chosen option
       ],
     },
   });
+});
+
+test('confirmed retry of a failed operation reuses its job history instead of saving twice', async ({
+  page,
+}) => {
+  const { writes, calls, failNext } = await mockPlus(page);
+  await page.getByTestId('plus-tab-products').click();
+  await page.getByTestId('plus-new-product').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: 'Product name' }).fill('History');
+  await dialog.getByRole('textbox', { name: 'SKU' }).fill('HIS');
+  await dialog.getByTestId('plus-save').click();
+  failNext();
+  await dialog.getByTestId('plus-confirm').click();
+  await expect(
+    dialog.getByRole('alert').filter({ hasText: 'Unable to reach the store' }),
+  ).toBeVisible();
+  await dialog.getByTestId('plus-confirm').click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  expect(calls).toContain('operations/' + writes[0]!.operationId + '/retry');
 });

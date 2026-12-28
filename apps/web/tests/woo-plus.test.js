@@ -18,7 +18,11 @@ test('Plus requires identity, verifies decimal precision, scheduled discounts an
   item.status = 'publish';
   assert.equal(validateProduct(item, t), t.priceError);
   item.regularPrice = '9999999999.9999';
-  item.salePrice = '9999999999.9998';
+  assert.equal(validateProduct(item, t), t.priceError);
+  item.regularPrice = '9999999999.99';
+  item.salePrice = '9999999999.989';
+  assert.equal(validateProduct(item, t), t.priceError);
+  item.salePrice = '9999999999.98';
   assert.equal(validateProduct(item, t), null);
   item.salePrice = item.regularPrice;
   assert.equal(validateProduct(item, t), t.priceError);

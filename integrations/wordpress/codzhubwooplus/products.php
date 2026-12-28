@@ -214,6 +214,7 @@ trait CodzHub_Products {
 	private static function prices( WC_Product $product, array $data, bool $published ): void {
 		$price = self::decimal( $data['regularPrice'] ?? '' );
 		$sale = self::decimal( $data['salePrice'] ?? '' );
+		self::check( ! preg_match( '/\.[0-9]{3,}/', $price . ' ' . $sale ), 'INVALID_PRICE' );
 		self::check( ! $published || '' !== $price, 'MISSING_PRICE' );
 		self::check( '' === $sale || ( '' !== $price && strcmp( self::units( $sale ), self::units( $price ) ) < 0 ), 'INVALID_SALE' );
 		$product->set_regular_price( $price );

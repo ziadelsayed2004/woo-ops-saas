@@ -143,7 +143,7 @@ export const plusListQuery = plusPaging.extend({
 const text = z.string();
 const media = z.object({
   id,
-  version: version.optional(),
+  version,
   url: text,
   thumbnail: text,
   alt: text,

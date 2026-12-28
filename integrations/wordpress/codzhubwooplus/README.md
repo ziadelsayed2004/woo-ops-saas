@@ -5,7 +5,7 @@ This bridge receives authorized store management commands from OPS. Install the 
 ## Installation and migration
 
 1. Back up the database and uploads. Use WordPress with WooCommerce, PHP 7.4+ meeting both applications' requirements, a JPEG/PNG/WebP image editor and standard wpdb with InnoDB. Ensure the server forwards Authorization to PHP over HTTPS. Exclude the bridge routes from proxy caches.
-2. Define WOO_OPS_PLUS_TOKEN as a unique random secret of 32?512 non-whitespace characters in wp-config.php before WordPress loads. Configure the same secret in OPS for this store only. Keep WOO_OPS_INVENTORY_TOKEN separate. Never put either in the URL or client code.
+2. Define WOO_OPS_PLUS_TOKEN as a unique random secret of 64 hexadecimal characters in wp-config.php before WordPress loads. Configure that secret, WOO_OPS_PLUS_ACCOUNT_ID and WOO_OPS_PLUS_STORE_URL in OPS for this store only. Keep WOO_OPS_INVENTORY_TOKEN separate. Never put either in the URL or client code.
 3. Activate CodzHub Woo Plus. If the original Woo OPS stock movements plugin is active, it continues serving its routes. Check both health routes with their respective credentials. During the overlap, Plus reports LEGACY_INVENTORY_ACTIVE.
 4. Check authorSource and brandSource. The bridge uses an existing matching product taxonomy, or registers a private product_author or product_brand if none matches. For ambiguous or custom mappings set WOO_OPS_AUTHOR_TAXONOMY and WOO_OPS_BRAND_TAXONOMY to distinct registered product taxonomy slugs. Check the storefront uses those same terms before editing.
 5. Deactivate the old movements plugin and repeat both checks. Verify a prior movement by its ID. The bundled implementation uses the existing inventory token, namespace and receipt table. Keep the old plugin available for rollback.
@@ -15,7 +15,7 @@ This bridge receives authorized store management commands from OPS. Install the 
 Use Bearer authentication on /wp-json/codzhubwooplus/v1. WordPress also supports /?rest_route=/codzhubwooplus/v1/health with plain permalinks.
 
 - GET /health, /overview, /shipping-classes
-- GET /products, /categories, /authors, /brands, /media and each collection followed by /{id}. Lists accept page, perPage (1?50) and search. Products support status, stockStatus, categoryId, authorId, brandId and sort (newest, oldest, name).
+- GET /products, /categories, /authors, /brands, /media and each collection followed by /{id}. Lists accept page, perPage (1 to 50) and search. Products support status, stockStatus, categoryId, authorId, brandId and sort (newest, oldest, name).
 - POST to a collection with JSON containing operationId (lowercase UUID) and data. Use the full editor payload and send id and version on every edit. Pass imageIds, categoryIds, authorIds and brandIds as ordered lists of numeric IDs for products. Use imageId for individual images. Send filename, base64 and alt for an image upload, with a 4 MiB decoded limit. Send id, version and alt for an alt edit.
 - GET /operations/{operationId} recovers the committed receipt. Retry the identical request with its original operationId after an uncertain response. A 409 conflict requires a fresh review of the item or request identity.
 - GET /mirror/{id} supplies a filtered product snapshot with variation details for local reconciliation.

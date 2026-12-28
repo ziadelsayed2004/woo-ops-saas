@@ -1,5 +1,6 @@
 import { SqliteDatabase } from './sqlite.js';
 import { plusMigration, publicCatalogFilter } from './woo-plus.js';
+export * from './plus-paymob.js';
 export { PlusRepository } from './woo-plus.js';
 import { inventoryMigration } from './inventory.js';
 export { InventoryRepository } from './inventory.js';
@@ -3817,6 +3818,7 @@ export class SqliteStore {
       if (running.count > 0) throw new Error('ACCOUNT_RESET_BUSY');
       this.db.pragma('defer_foreign_keys = ON');
       const tables = [
+        'plus_paymob',
         'plus_operations',
         'finance_gateway_collections',
         'manual_import_orders',

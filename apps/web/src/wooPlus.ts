@@ -266,7 +266,7 @@ export function useWrite() {
   const ctx = usePlus();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const last = useRef<{ payload: string; id: string } | null>(null);
+  const last = useRef<{ payload: string; id: string; retryable?: boolean } | null>(null);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
   async function write(resource: string, data: unknown, specifiedId?: string, retry = false) {
@@ -283,14 +283,15 @@ export function useWrite() {
     const payload = JSON.stringify({ resource, data });
     const operationId =
       specifiedId ?? (last.current?.payload === payload ? last.current.id : crypto.randomUUID());
+    const resume = retry || (last.current?.id === operationId && last.current.retryable);
     last.current = { payload, id: operationId };
     const path = 'operations/' + encodeURIComponent(operationId);
     try {
       let op = await request<Operation>(
         ctx,
-        retry ? path + '/retry' : resource,
+        resume ? path + '/retry' : resource,
         signal,
-        retry ? {} : { operationId, data },
+        resume ? {} : { operationId, data },
       );
       for (let i = 0; i < 12 && op.status === 'pending' && !signal.aborted; i++) {
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
@@ -303,6 +304,7 @@ export function useWrite() {
         return op;
       }
       if (op.status === 'failed') {
+        last.current = { payload, id: operationId, retryable: op.retryable };
         setError(errorText(op.error ?? '', ctx.t));
         return;
       }

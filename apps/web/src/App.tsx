@@ -4613,16 +4613,23 @@ export function App({
   const facetValues = (field: string): string[] =>
     orderFacets.find((facet) => facet.field === field)?.values.map((item) => item.value) ?? [];
 
+  const needsOrderFilters = view === 'orders' || view === 'manual';
+  const needsSavedViews = needsOrderFilters || view === 'exports';
   useEffect(() => {
-    if (authStatus !== 'authenticated') return;
-    void fetch('/api/v1/catalog?limit=100&kind=product', { credentials: 'include' })
+    if (authStatus !== 'authenticated' || !needsOrderFilters) return;
+    const controller = new AbortController();
+    void fetch('/api/v1/catalog?limit=100&kind=product', {
+      credentials: 'include',
+      signal: controller.signal,
+    })
       .then(async (response) => {
         if (!response.ok) return;
         const body = (await response.json()) as { items: CatalogItemView[] };
         setCatalogOptions(body.items ?? []);
       })
       .catch(() => undefined);
-  }, [authStatus]);
+    return () => controller.abort();
+  }, [authStatus, needsOrderFilters]);
 
   const saveCurrentView = async () => {
     if (!viewName.trim()) return;
@@ -5098,9 +5105,9 @@ export function App({
   }, [status, authStatus, view, orderSource]);
 
   useEffect(() => {
-    if (authStatus !== 'authenticated') return;
+    if (authStatus !== 'authenticated' || !needsSavedViews) return;
     void loadSavedViews();
-  }, [authStatus]);
+  }, [authStatus, needsSavedViews]);
 
   const availableColumns = useMemo(
     () =>

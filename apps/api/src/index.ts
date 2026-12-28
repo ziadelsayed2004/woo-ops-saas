@@ -120,6 +120,7 @@ import { purgeAccountPrivateFiles } from './account-reset-files.js';
 import { FinanceRepository, InventoryRepository } from '@woo-ops/persistence';
 import { readFinancePin, registerFinanceRoutes } from './finance.js';
 import { readPlusBridge } from './plus-bridge.js';
+import { registerPlusPaymob } from './plus-paymob.js';
 import { registerWooPlus } from './woo-plus.js';
 import { readInventoryBridge, registerInventoryRoutes } from './inventory.js';
 import { createPublicContent } from './public-content.js';
@@ -589,6 +590,12 @@ const plusAccess = registerWooPlus(app, {
   context: operationContext,
   binding: (request) => auth.sessionBinding(request),
   csrf: (request) => auth.csrfValid(request),
+  error: sendApiError,
+});
+registerPlusPaymob(app, {
+  db: store.db.native,
+  guard: plusAccess.guard,
+  bridge: plusAccess.bridge,
   error: sendApiError,
 });
 const healthBody = (): {
