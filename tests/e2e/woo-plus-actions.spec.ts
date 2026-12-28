@@ -1,0 +1,465 @@
+import { expect, test, type Page } from '@playwright/test';
+import { blankProduct } from '../../apps/web/src/plusProduct';
+import type { Operation, Product, Term } from '../../apps/web/src/wooPlus';
+
+const png =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPoMZcCAAIwAN7BAIaEAAAAAElFTkSuQmCC';
+const prefix = '/api/v1/woo-plus/';
+const paged = (items: unknown[]) => ({
+  page: 1,
+  pages: items.length ? 1 : 0,
+  total: items.length,
+  items,
+});
+type Write = { resource: string; operationId: string; data: Record<string, unknown> };
+const now = '2026-12-02T09:00:00Z';
+
+async function mockPlus(page: Page, locked = false) {
+  const calls: string[] = [];
+  const writes: Write[] = [];
+  const operations: Operation[] = [];
+  const product: Product = {
+    ...blankProduct(),
+    id: 45,
+    version: 'first',
+    name: 'Chemistry',
+    sku: 'CHM',
+    stockQuantity: 7,
+    stockStatus: 'instock',
+    regularPrice: '80',
+    status: 'publish',
+  };
+  const term: Term = {
+    id: 12,
+    name: 'Primary',
+    slug: 'primary',
+    parent: 0,
+    image: null,
+    description: '',
+    count: 1,
+    version: 'v1',
+  };
+  const media = {
+    id: 4,
+    title: 'Workbook',
+    alt: 'Original cover',
+    url: '',
+    thumbnail: '',
+    version: 'media-v1',
+  };
+  const inquiries: string[] = [];
+  let dropNext = false;
+  await page.addInitScript(() => {
+    document.cookie = 'woo_ops_csrf=test-csrf; path=/';
+  });
+  await page.route('**/api/v1/**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const { pathname } = url;
+    const json = (value: unknown, status = 200) => route.fulfill({ status, json: value });
+    if (pathname === '/api/v1/auth/session')
+      return json({
+        user: { id: 'user-1', accountId: 'store-1', email: 'owner@example.test', role: 'owner' },
+      });
+    if (!pathname.startsWith(prefix)) return json({}, 404);
+    const key = pathname.slice(prefix.length);
+    calls.push(key + url.search);
+    const post = req.method() === 'POST';
+    if (post && req.headers()['x-csrf-token'] !== 'test-csrf')
+      return json({ error: { code: 'PLUS_PERMISSION_DENIED' } }, 403);
+    const access = () =>
+      json({ configured: true, unlocked: !locked, expiresAt: locked ? null : Date.now() + 900000 });
+    if (key === 'access') return access();
+    if (key === 'unlock') {
+      if (req.postDataJSON().pin !== '123456')
+        return json({ error: { code: 'PLUS_PIN_INVALID' } }, 400);
+      locked = false;
+      return access();
+    }
+    if (key === 'lock') {
+      locked = true;
+      return route.fulfill({ status: 204 });
+    }
+    if (locked) return json({ error: { code: 'PLUS_LOCKED' } }, 403);
+    if (key === 'overview')
+      return json({
+        total: 1,
+        published: 1,
+        drafts: 0,
+        inStock: 1,
+        outOfStock: 0,
+        backorders: 0,
+        noImage: 1,
+        noPrice: 0,
+        noSku: 0,
+        categories: 1,
+        authors: 1,
+        brands: 1,
+        recent: [product],
+      });
+    if (key === 'health')
+      return json({
+        version: '1.0',
+        wordpressVersion: '6.8',
+        wooVersion: '10',
+        storeUrl: 'https://sandbox.test/',
+        warnings: [],
+        authorSource: 'product_author',
+        brandSource: 'product_brand',
+        stockReady: true,
+        paymobAvailable: true,
+      });
+    if (key === 'operations') return json(paged(operations));
+    if (key.startsWith('operations/'))
+      return json(operations.find((op) => op.operationId === key.split('/')[1]));
+    if (key === 'shipping-classes') return json({ items: [] });
+    if (key === 'paymob/status')
+      return json({
+        active: true,
+        enabled: true,
+        installed: true,
+        mode: 'test',
+        callbackAvailable: true,
+        inquiryAvailable: true,
+        gateways: [{ id: 'cc', title: 'Test gateway', enabled: true }],
+        checkedAt: now,
+        lastPaidAt: now,
+        lastCallbackAt: null,
+        lastVerifiedAt: null,
+        lastVerifiedPaidAt: null,
+      });
+    if (key === 'paymob/sync') return json({ count: 0, more: false });
+    if (key === 'paymob/inquire') {
+      inquiries.push(req.postDataJSON().transactionId);
+      return json({});
+    }
+    if (key === 'paymob/transactions')
+      return json({
+        items: [
+          {
+            key: 'txn',
+            orderNumber: '123',
+            orderId: 'order-1',
+            orderAmount: '123456',
+            orderCurrency: 'EGP',
+            orderStatus: 'completed',
+            orderRefund: '0',
+            transactionId: '789123',
+            method: 'Visa',
+            currency: 'EGP',
+            amountMinor: '123456',
+            refundMinor: '0',
+            status: 'paid',
+            match: inquiries.length ? 'matched' : 'unverified',
+            createdAt: now,
+            source: inquiries.length ? 'inquiry' : 'woo',
+            verifiedAt: inquiries.length ? now : null,
+          },
+        ],
+        cursor: null,
+        totals: [
+          {
+            currency: 'EGP',
+            total: 1,
+            successful: 1,
+            failed: 0,
+            paid: '123456',
+            refunds: '0',
+            issues: 0,
+            unknownRefunds: 0,
+          },
+        ],
+      });
+    if (key === 'products/45') return json(product);
+    if (!['products', 'categories', 'authors', 'brands', 'media'].includes(key))
+      return json({}, 404);
+    if (!post) return json(paged([key === 'products' ? product : key === 'media' ? media : term]));
+    const { operationId, data } = req.postDataJSON();
+    writes.push({ resource: key, operationId, data });
+    if (dropNext) {
+      dropNext = false;
+      return route.abort('timedout');
+    }
+    const op: Operation = {
+      operationId,
+      resource: key,
+      id: data.id ?? 89,
+      summary: 'Save ' + key,
+      status: 'succeeded',
+      changes: [],
+      actor: 'Operator',
+      error: null,
+      retryable: false,
+      createdAt: now,
+    };
+    operations.push(op);
+    if (key === 'products' && data.id) product.name = data.name;
+    return json({ ...op, status: key === 'products' ? 'pending' : 'succeeded' }, 202);
+  });
+  await page.goto('/woo-plus');
+  await page.getByRole('button', { name: 'English' }).click();
+  await expect(page.getByRole('heading', { name: 'Store management', exact: true })).toBeVisible();
+  return {
+    calls,
+    writes,
+    inquiries,
+    dropNext: () => {
+      dropNext = true;
+    },
+  };
+}
+
+test('Plus preview exposes only two checkout plans and unlocks with a six-digit PIN', async ({
+  page,
+}) => {
+  const { calls } = await mockPlus(page, true);
+  const pin = page.locator('#plus-pin');
+  const unlock = page.getByRole('button', { name: 'Unlock', exact: true });
+  await pin.fill('12a');
+  await expect(unlock).toBeDisabled();
+  await pin.fill('000000');
+  await unlock.click();
+  await expect(pin).toHaveAttribute('aria-invalid', 'true');
+  await page.getByRole('button', { name: 'Try for free' }).click();
+  const workspace = page.getByTestId('woo-plus-workspace');
+  await expect(workspace).toHaveAttribute('data-preview', 'true');
+  await page.getByTestId('plus-tab-products').click();
+  await page.getByTestId('plus-new-product').click();
+  const modal = page.getByRole('dialog', { name: 'Store management plans' });
+  await expect(modal.getByRole('article')).toHaveCount(2);
+  await expect(modal.getByText('Lifetime')).toHaveCount(0);
+  for (const [plan, price] of [
+    ['Monthly', '$35'],
+    ['Annual', '$250'],
+  ] as const) {
+    const offer = modal.getByRole('article').filter({ hasText: plan });
+    await expect(offer.getByText(price, { exact: true })).toBeVisible();
+    const link = new URL((await offer.getByRole('link').getAttribute('href'))!);
+    expect(link.origin + link.pathname).toBe('https://wa.me/201043355777');
+    expect(link.searchParams.get('text')).toContain(plan);
+    expect(link.searchParams.get('text')).toContain(price);
+  }
+  await modal.getByRole('button', { name: 'Close' }).click();
+  await page.getByTestId('plus-tab-paymob').click();
+  await page.getByRole('button', { name: 'Download Excel' }).click();
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Back to PIN' }).click();
+  expect(calls.filter((x) => x !== 'access' && x !== 'unlock')).toEqual([]);
+  await pin.fill('١٢٣ ٤٥٦');
+  await expect(pin).toHaveValue('123456');
+  await unlock.click();
+  await expect(workspace).toHaveAttribute('data-preview', 'false');
+  await expect(workspace.getByText('Chemistry')).toBeVisible();
+  await page.getByRole('button', { name: 'Lock store management' }).click();
+  await expect(pin).toHaveValue('');
+  expect(calls).toContain('lock');
+});
+
+test('owner confirms a draft then reviews a published edit using its original version', async ({
+  page,
+}) => {
+  const { calls, writes, dropNext } = await mockPlus(page);
+  await page.getByTestId('plus-tab-products').click();
+  await page.getByTestId('plus-new-product').click();
+  const dialog = page.getByRole('dialog');
+  const review = dialog.getByTestId('plus-save');
+  const confirm = dialog.getByTestId('plus-confirm');
+  await review.click();
+  await expect(dialog.getByText('Enter a product name and SKU.')).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Product name' }).fill('Biology');
+  await dialog.getByRole('textbox', { name: 'SKU' }).fill('BIO');
+  await dialog.getByRole('textbox', { name: 'Regular price' }).fill('100');
+  await dialog.getByRole('textbox', { name: 'Sale price' }).fill('130');
+  await review.click();
+  await expect(dialog.getByText(/sale price must be lower/i)).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Sale price' }).fill('85');
+  await dialog.getByRole('button', { name: 'Choose image' }).click();
+  await page.getByTestId('plus-media-4').click();
+  await expect(dialog.getByText('Main image')).toBeVisible();
+  await review.click();
+  await expect(confirm).toHaveText('Confirm and save');
+  expect(writes).toHaveLength(0);
+  dropNext();
+  await confirm.click();
+  await expect(
+    dialog.getByRole('alert').filter({ hasText: 'Unable to reach the store' }),
+  ).toBeVisible();
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[0]).toMatchObject({
+    resource: 'products',
+    data: {
+      name: 'Biology',
+      sku: 'BIO',
+      regularPrice: '100',
+      salePrice: '85',
+      imageIds: [4],
+      status: 'draft',
+      type: 'simple',
+    },
+  });
+  expect(writes[0]!.data).not.toHaveProperty('id');
+  expect(calls).toContain('operations/' + writes[0]!.operationId);
+  await page
+    .getByRole('row')
+    .filter({ hasText: 'Chemistry' })
+    .getByRole('button', { name: 'Edit' })
+    .click();
+  await expect(dialog.getByRole('checkbox', { name: 'Manage stock' })).toBeDisabled();
+  await dialog.getByRole('textbox', { name: 'Product name' }).fill('Chemistry 2');
+  await review.click();
+  const diff = dialog.getByRole('row').filter({ hasText: 'Product name' });
+  await expect(diff.getByText('Chemistry', { exact: true })).toBeVisible();
+  await expect(diff.getByText('Chemistry 2', { exact: true })).toBeVisible();
+  await expect(confirm).toHaveText('Confirm and publish');
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('row').filter({ hasText: 'Chemistry 2' })).toBeVisible();
+  expect(writes[2]).toMatchObject({
+    resource: 'products',
+    data: { id: 45, version: 'first', status: 'publish', name: 'Chemistry 2' },
+  });
+  expect(writes[2]!.data).not.toHaveProperty('stockQuantity');
+  expect(writes[2]!.data).not.toHaveProperty('stockStatus');
+});
+
+test('category, author and brand forms save to separate directories with product filters', async ({
+  page,
+}) => {
+  const { calls, writes } = await mockPlus(page);
+  const dialog = page.getByRole('dialog');
+  for (const [resource, filter] of [
+    ['categories', 'categoryId'],
+    ['authors', 'authorId'],
+    ['brands', 'brandId'],
+  ] as const) {
+    await page.getByTestId('plus-tab-' + resource).click();
+    await page.getByTestId('plus-new-' + resource).click();
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('New ' + resource);
+    await dialog.getByTestId('plus-save').click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes.at(-1)).toMatchObject({
+      resource,
+      data: { name: 'New ' + resource, imageId: 0, parent: 0 },
+    });
+    const row = page.getByRole('row').filter({ hasText: 'Primary' });
+    await row.getByRole('button', { name: 'Edit' }).click();
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('Updated ' + resource);
+    await dialog.getByTestId('plus-save').click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes.at(-1)).toMatchObject({
+      resource,
+      data: { id: 12, version: 'v1', name: 'Updated ' + resource },
+    });
+    await row.getByRole('button', { name: /Products/ }).click();
+    await expect(page.getByTestId('plus-tab-products')).toHaveAttribute('aria-selected', 'true');
+    await expect
+      .poll(() =>
+        calls.some((call) => call.startsWith('products?') && call.includes(filter + '=12')),
+      )
+      .toBe(true);
+  }
+  expect(writes).toHaveLength(6);
+});
+
+test('media library checks file bytes, uploads a cover and versions alternative text changes', async ({
+  page,
+}) => {
+  const { writes } = await mockPlus(page);
+  await page.getByTestId('plus-tab-media').click();
+  await page.getByTestId('plus-upload').click();
+  const dialog = page.getByRole('dialog');
+  const picker = dialog.getByTestId('plus-media-files');
+  await picker.setInputFiles({
+    name: 'invalid.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('invalid'),
+  });
+  await expect(dialog.getByText(/Check the image format/)).toBeVisible();
+  await expect(dialog.getByTestId('plus-save')).toBeDisabled();
+  expect(writes).toHaveLength(0);
+  await picker.setInputFiles({
+    name: 'cover.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  });
+  await dialog.getByRole('textbox', { name: 'Alternative text' }).fill('Book cover');
+  await dialog.getByTestId('plus-save').click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes[0]).toMatchObject({
+    resource: 'media',
+    data: { filename: 'cover.png', alt: 'Book cover', base64: png },
+  });
+  await page.getByTestId('plus-media-4').click();
+  await dialog.getByRole('textbox', { name: 'Alternative text' }).fill('Workbook cover');
+  await dialog.getByTestId('plus-save').click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes[1]).toMatchObject({
+    resource: 'media',
+    data: { id: 4, version: 'media-v1', alt: 'Workbook cover' },
+  });
+});
+
+test('Paymob connection, filtering and transaction checks leave the catalog unchanged', async ({
+  page,
+}) => {
+  const { calls, inquiries, writes } = await mockPlus(page);
+  await page.getByTestId('plus-tab-paymob').click();
+  await expect(page.getByText('Payments enabled')).toBeVisible();
+  await expect(page.getByText('Mode · Test')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Order or transaction' }).fill('789123');
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect.poll(() => calls.includes('paymob/transactions?search=789123')).toBe(true);
+  expect(calls).toContain('paymob/sync');
+  const row = page.getByRole('row').filter({ hasText: '789123' });
+  await expect(row).toContainText('Unverified');
+  await expect(row).toContainText('1,234.56 EGP');
+  await row.getByRole('button', { name: 'Transaction details' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Check with Paymob' }).click();
+  await expect(dialog.getByText('Matched')).toBeVisible();
+  expect(inquiries).toEqual(['789123']);
+  expect(writes).toHaveLength(0);
+});
+
+test('variable product review rejects duplicate SKUs and saves the chosen option', async ({
+  page,
+}) => {
+  const { writes } = await mockPlus(page);
+  await page.getByRole('button', { name: 'Add product', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: 'Product name' }).fill('Maths');
+  await dialog.getByRole('textbox', { name: 'SKU' }).fill('M-1');
+  await dialog.getByRole('combobox', { name: /Product type/ }).click();
+  await page.getByRole('option', { name: 'Variable' }).click();
+  await dialog.getByRole('button', { name: 'Add attribute' }).click();
+  await dialog.getByRole('textbox', { name: /^Name/ }).fill('Cover');
+  await dialog.getByRole('textbox', { name: /Options/ }).fill('Paperback,Hardcover');
+  await dialog.getByRole('button', { name: 'Add variation' }).click();
+  await dialog.getByRole('combobox', { name: /Cover/ }).click();
+  await page.getByRole('option', { name: 'Paperback' }).click();
+  const sku = dialog.getByRole('textbox', { name: 'SKU' }).last();
+  await sku.fill('M-1');
+  await dialog.getByTestId('plus-save').click();
+  await expect(dialog.getByText(/Check variation prices/)).toBeVisible();
+  expect(writes).toHaveLength(0);
+  await sku.fill('M-1-P');
+  await dialog.getByRole('textbox', { name: 'Regular price' }).fill('68.5');
+  await dialog.getByTestId('plus-save').click();
+  await dialog.getByTestId('plus-confirm').click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes[0]).toMatchObject({
+    resource: 'products',
+    data: {
+      sku: 'M-1',
+      type: 'variable',
+      attributes: [{ name: 'Cover', variation: true, options: ['Paperback', 'Hardcover'] }],
+      variations: [
+        { id: 0, sku: 'M-1-P', regularPrice: '68.5', attributes: { Cover: 'Paperback' } },
+      ],
+    },
+  });
+});
