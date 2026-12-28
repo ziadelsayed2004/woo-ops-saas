@@ -396,3 +396,13 @@
     transform: translateY(2px);
   }
 }
+
+.workspace-shell__plus-badge {
+  font: 800 0.68rem / 1.5 var(--font-number);
+  letter-spacing: 0.06em;
+  color: var(--primary);
+  background: var(--navigation-pill);
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+}

@@ -1,0 +1,143 @@
+.plus-thumb {
+  display: inline-grid;
+  place-items: center;
+  background: var(--surface-soft);
+  color: var(--muted);
+  inline-size: 44px;
+  block-size: 48px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  flex: none;
+}
+.plus-thumb img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  min-block-size: 0;
+}
+.plus-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-inline-size: 0;
+}
+.plus-card.MuiPaper-root {
+  display: grid;
+  gap: 16px;
+  min-inline-size: 0;
+  align-content: start;
+  padding: clamp(14px, 1.8vw, 22px);
+  overflow-wrap: anywhere;
+}
+.plus-workspace h2,
+.plus-card h2 {
+  font-weight: 750;
+  font-size: 1.1rem;
+}
+.plus-table {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  scrollbar-color: var(--primary) transparent;
+  scrollbar-width: thin;
+}
+.plus-table table {
+  width: 100%;
+  text-align: start;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.plus-table th,
+.plus-table td {
+  text-align: start;
+  white-space: nowrap;
+  padding: 10px 14px;
+}
+.plus-table th {
+  background-color: var(--surface-soft);
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-weight: 700;
+}
+.plus-table tbody tr {
+  border-top: 1px solid var(--border);
+}
+.plus-table tbody tr:hover {
+  background: var(--surface-hover);
+}
+.plus-table .plus-wrap {
+  white-space: normal;
+  min-inline-size: 180px;
+  max-inline-size: 320px;
+  overflow-wrap: anywhere;
+}
+.plus-figure {
+  font-variant-numeric: tabular-nums;
+}
+.plus-rows {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.plus-rows > li {
+  padding-block: 10px;
+}
+.plus-rows > li + li {
+  border-block-start: 1px solid var(--border);
+}
+.plus-rows > li:first-child {
+  padding-block-start: 0;
+}
+.plus-rows > li:last-child {
+  padding-block-end: 0;
+}
+.plus-actions > .MuiButton-root {
+  min-height: 40px;
+}
+.plus-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 12px;
+  align-items: start;
+  min-inline-size: 0;
+}
+.plus-wide {
+  grid-column: 1/-1;
+}
+.plus-dialog .MuiDialogTitle-root + .MuiDialogContent-root {
+  padding-block-start: 14px;
+}
+.plus-dialog .MuiDialogActions-root {
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  gap: 10px;
+  border-block-start: 1px solid var(--border);
+}
+.plus-dialog .MuiDialogActions-root > :not(:first-of-type) {
+  margin-inline-start: 0;
+}
+.plus-dialog .MuiDialogContent-root {
+  overscroll-behavior: contain;
+}
+@media (max-width: 600px) {
+  .plus-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plus-dialog .MuiDialog-paper {
+    margin: 10px;
+    max-height: calc(100% - 20px);
+    width: calc(100% - 20px);
+  }
+  .plus-dialog .MuiDialogContent-root,
+  .plus-dialog .MuiDialogTitle-root,
+  .plus-dialog .MuiDialogActions-root {
+    padding-inline: 16px;
+  }
+}
+
+.plus-dialog-wide .MuiDialog-paper {
+  max-width: 900px;
+}
+.plus-dialog .MuiDialogContent-root {
+  overflow-wrap: anywhere;
+}

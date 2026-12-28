@@ -216,7 +216,7 @@ export function SubscriptionPlansDialog({
   open: boolean;
   onClose: () => void;
   id: string;
-  prices: Record<PlanPeriod, number>;
+  prices: { monthly: number; annual: number; lifetime?: number };
   copy: PlansCopy;
   checkoutMessage: (plan: string, price: string) => string;
   checkoutLabel: (plan: string) => string;
@@ -241,10 +241,12 @@ export function SubscriptionPlansDialog({
         <Typography color="text.secondary" id={descriptionId}>
           {copy.plansHint}
         </Typography>
-        <Box className="finance-plans__grid">
+        <Box className="finance-plans__grid" data-duo={prices.lifetime === undefined}>
           {planPeriods.map((period) => {
             const offer = copy.plans[period];
-            const price = priceFormat.format(prices[period]);
+            const amount = prices[period];
+            if (amount === undefined) return null;
+            const price = priceFormat.format(amount);
             const message = checkoutMessage(offer.title, price);
             return (
               <Paper
