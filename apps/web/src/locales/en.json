@@ -1302,6 +1302,18 @@
     "termHelp": "Leave the slug empty to generate it from the name.",
     "missingName": "Enter a name.",
     "logo": "Logo",
-    "photo": "Portrait"
+    "photo": "Portrait",
+    "selectImages": "Choose files",
+    "dropImages": "Drop images here or choose files from your device.",
+    "uploadHint": "Up to 10 JPEG, PNG or WebP images. Each file must be within 4 MB, 8,192 pixels per side and 20 megapixels.",
+    "fileError": "Check the image format, file size and dimensions.",
+    "batchLimit": "Choose up to 10 images at once.",
+    "alt": "Alternative text",
+    "editAlt": "Edit alternative text",
+    "altHelp": "Describe the image for readers who cannot see it.",
+    "uploading": "Uploading",
+    "uploadNote": "Files are saved to the WordPress media library immediately, even if you cancel editing the product.",
+    "useImage": "Use image",
+    "imageAltHint": "Choose an image to edit its alternative text."
   }
 }

@@ -1,26 +1,3 @@
-.plus-photo-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 125px), 1fr));
-  gap: 10px;
-}
-.plus-photo-grid .MuiButton-root {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-  justify-items: center;
+.plus-dialog .plus-grid bdi {
   overflow-wrap: anywhere;
-  padding: 8px;
-  font-size: 0.85rem;
-}
-.plus-photo-grid .plus-thumb {
-  inline-size: 100%;
-  block-size: 118px;
-}
-.plus-photo-grid .plus-thumb img {
-  object-fit: contain;
-}
-.plus-picker-search {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
 }

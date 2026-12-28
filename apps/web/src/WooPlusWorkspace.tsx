@@ -1,4 +1,6 @@
 import './WooPlusWorkspace.css';
+import { PlusMedia } from './PlusMedia';
+import { PlusPaymob } from './PlusPaymob';
 import { PlusTerms } from './PlusTerms';
 import type { Taxonomy, Term } from './wooPlus';
 import { PlusProducts } from './PlusProducts';
@@ -199,8 +201,8 @@ export default function WooPlusWorkspace(props: PlusProps) {
   );
 }
 
-function PlusManager({ onNavigate }: PlusProps) {
-  const { t } = usePlus();
+function PlusManager({ onNavigate, onOpenOrder }: PlusProps) {
+  const { t, locale, csrfToken, preview, onLocked, onPlans } = usePlus();
   const [tab, setTab] = useState<PlusTab>('overview');
   const [create, setCreate] = useState(false);
   const [initialFilter, filterBy] = useState<{ resource: Taxonomy; item: Term }>();
@@ -244,6 +246,10 @@ function PlusManager({ onNavigate }: PlusProps) {
               filterBy({ resource: tab, item });
             }}
           />
+        )}
+        {tab === 'media' && <PlusMedia create={create} />}
+        {tab === 'paymob' && (
+          <PlusPaymob {...{ locale, csrfToken, preview, onLocked, onPlans, onOpenOrder }} />
         )}
         {tab === 'history' && <PlusHistory />}
       </div>

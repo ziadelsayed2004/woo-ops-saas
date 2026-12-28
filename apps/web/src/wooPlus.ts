@@ -2,7 +2,14 @@ import { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { getWooPlusCopy, type AppLocale } from './i18n';
 
 export type PlusCopy = ReturnType<typeof getWooPlusCopy>;
-export type Media = { id: number; url: string; thumbnail: string; alt: string; title: string };
+export type Media = {
+  id: number;
+  version: string;
+  url: string;
+  thumbnail: string;
+  alt: string;
+  title: string;
+};
 export type Taxonomy = 'categories' | 'authors' | 'brands';
 export type Term = {
   id: number;
@@ -107,6 +114,7 @@ export function errorText(code: string, t: PlusCopy) {
   if (code.endsWith('TAXONOMY_UNAVAILABLE')) return t.mappedOff;
   if (code.endsWith('DUPLICATE_TERM')) return t.duplicateTerm;
   if (code.endsWith('INVALID_PARENT')) return t.invalidParent;
+  if (code.endsWith('INVALID_IMAGE') || code.endsWith('IMAGE_DECODE_FAILED')) return t.fileError;
   if (code.endsWith('STALE_VERSION')) return t.stale;
   if (code.endsWith('DUPLICATE_SKU')) return t.duplicateSku;
   switch (code) {

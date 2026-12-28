@@ -1,0 +1,63 @@
+.plus-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 125px), 1fr));
+  gap: 10px;
+}
+.plus-photo-grid .MuiButton-root {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  justify-items: center;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  font-size: 0.85rem;
+}
+.plus-photo-grid .plus-thumb {
+  inline-size: 100%;
+  block-size: 118px;
+}
+.plus-photo-grid .plus-thumb img {
+  object-fit: contain;
+}
+.plus-picker-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.plus-media-picker.MuiPaper-root {
+  box-shadow: none;
+  background: transparent;
+}
+.plus-dropzone {
+  display: grid;
+  text-align: center;
+  justify-items: center;
+  padding: 22px 14px;
+  gap: 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface-soft);
+  border-radius: var(--radius-md);
+}
+.plus-media-preview {
+  width: 54px;
+  height: 54px;
+  border-radius: var(--radius-sm);
+}
+.plus-media-file {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  padding-block: 8px;
+  border-block-end: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .plus-media-file {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .plus-media-file > .MuiButton-root {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

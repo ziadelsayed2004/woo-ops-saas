@@ -83,6 +83,13 @@ export const uniqueOptions = (options: string[]) => [
 ];
 export function validateProduct(item: Product, t: PlusCopy): string | null {
   if (!item.name.trim() || !item.sku.trim()) return t.required;
+  if (
+    item.name.trim().length > 200 ||
+    item.sku.trim().length > 100 ||
+    item.slug.length > 600 ||
+    [item.categories, item.authors, item.brands, item.images].some((list) => list.length > 100)
+  )
+    return t.invalid;
   if ([item.weight, item.width, item.height, item.length].some((v) => !decimalPattern.test(v)))
     return t.dimensionsError;
   const required = item.status === 'publish';
@@ -91,7 +98,16 @@ export function validateProduct(item: Product, t: PlusCopy): string | null {
   const names = new Set<string>();
   for (const attr of item.attributes) {
     const name = attr.name.trim().toLowerCase();
-    if (!name || names.has(name) || !uniqueOptions(attr.options).length) return t.attributeError;
+    const options = uniqueOptions(attr.options);
+    if (
+      !name ||
+      name.length > 200 ||
+      names.has(name) ||
+      !options.length ||
+      options.length > 100 ||
+      options.some((value) => value.length > 200 || value.includes('|'))
+    )
+      return t.attributeError;
     names.add(name);
   }
   if (item.type === 'variable') {
@@ -105,6 +121,7 @@ export function validateProduct(item: Product, t: PlusCopy): string | null {
       const combination = JSON.stringify(options);
       if (
         !sku ||
+        sku.length > 100 ||
         skus.has(sku) ||
         !validPrice(variation, required) ||
         !attrs.length ||

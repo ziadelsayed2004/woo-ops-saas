@@ -1,7 +1,7 @@
+import { PlusMedia } from './PlusMedia';
 import './PlusPickers.css';
 import { useState, useEffect } from 'react';
 import {
-  Alert,
   Autocomplete,
   Button,
   Dialog,
@@ -20,7 +20,7 @@ import {
   type Page,
   type Taxonomy,
 } from './wooPlus';
-import { QueryState, Pager, Thumbnail } from './PlusCommon';
+import { Thumbnail } from './PlusCommon';
 
 export function Selector({
   label,
@@ -108,10 +108,6 @@ function MediaPicker({
   onClose: () => void;
 }) {
   const { t, locale } = usePlus();
-  const [text, setText] = useState('');
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const query = useQuery<Page<Media>>(listPath('media', page, { search }));
   return (
     <Dialog
       open
@@ -122,40 +118,7 @@ function MediaPicker({
     >
       <DialogTitle>{t.chooseImage}</DialogTitle>
       <DialogContent>
-        <div className="plus-grid">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setPage(1);
-              setSearch(text.trim());
-            }}
-            className="plus-picker-search"
-          >
-            <TextField
-              size="small"
-              label={t.search}
-              value={text}
-              onChange={(e) => setText(e.target.value.slice(0, 120))}
-            />
-            <Button variant="outlined" type="submit">
-              {t.search}
-            </Button>
-          </form>
-          <QueryState query={query} />
-          {query.data && (
-            <>
-              <div className="plus-photo-grid">
-                {query.data.items.map((item) => (
-                  <Button key={item.id} variant="outlined" onClick={() => onChoose(item)}>
-                    <Thumbnail item={item} />
-                    <bdi>{item.title || item.alt || '#' + item.id}</bdi>
-                  </Button>
-                ))}
-              </div>
-              <Pager page={query.data} setPage={setPage} />
-            </>
-          )}
-        </div>
+        <PlusMedia onChoose={onChoose} />
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{t.close}</Button>
