@@ -52,6 +52,7 @@ type InventoryMovement = {
   errorProductId: number | null;
 };
 type LocaleProps = {
+  inventoryFetch: typeof fetch;
   locale: AppLocale;
   csrf: () => string;
   onClose: () => void;
@@ -163,8 +164,12 @@ function InventoryProductPicker({
   );
 }
 
-async function submitMovement(payload: MovementRequest, csrf: () => string) {
-  const response = await fetch(movementUrl, {
+async function submitMovement(
+  payload: MovementRequest,
+  csrf: () => string,
+  inventoryFetch: typeof fetch,
+) {
+  const response = await inventoryFetch(movementUrl, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json', 'x-csrf-token': csrf() },
@@ -205,6 +210,7 @@ const validQuantity = (text: string) =>
 
 export function InventoryMovementDialog({
   locale,
+  inventoryFetch,
   csrf,
   onClose,
   onApplied,
@@ -253,7 +259,7 @@ export function InventoryMovementDialog({
     setChecking(true);
     setError(null);
     try {
-      const movement = await submitMovement(payload, csrf);
+      const movement = await submitMovement(payload, csrf, inventoryFetch);
       if (movement.status === 'applied') {
         onApplied();
         return;
@@ -463,6 +469,7 @@ const historyFilters = [
 
 export function InventoryHistoryDialog({
   locale,
+  inventoryFetch,
   csrf,
   onClose,
   onApplied,
@@ -489,7 +496,10 @@ export function InventoryHistoryDialog({
     if (kind !== 'all') query.set('kind', kind);
     const url = query.size ? movementUrl + '?' + query : movementUrl;
     const timeout = AbortSignal.timeout(5_000);
-    void fetch(url, { credentials: 'same-origin', signal: AbortSignal.any([signal, timeout]) })
+    void inventoryFetch(url, {
+      credentials: 'same-origin',
+      signal: AbortSignal.any([signal, timeout]),
+    })
       .then(async (response) => {
         if (!response.ok) throw await inventoryApiError(response);
         const data = (await response.json()) as {
@@ -511,7 +521,7 @@ export function InventoryHistoryDialog({
         if (!signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [pageRequest, onLocked]);
+  }, [pageRequest, onLocked, inventoryFetch]);
   const changePage = (cursor: string | null) => {
     setLoading(true);
     setLoadError(null);
@@ -538,6 +548,7 @@ export function InventoryHistoryDialog({
           ...(movement.reason ? { reason: movement.reason } : {}),
         },
         csrf,
+        inventoryFetch,
       );
       setMovements((current) =>
         current.map((item) => (item.movementId === updated.movementId ? updated : item)),

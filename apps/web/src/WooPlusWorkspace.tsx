@@ -15,12 +15,12 @@ import {
 } from './PlusOverview';
 import { PlusContext, usePlus } from './wooPlus';
 import { Tabs, Tab } from '@mui/material';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Alert, Button, LinearProgress, Paper, Typography } from '@mui/material';
 import StorefrontOutlined from '@mui/icons-material/StorefrontOutlined';
 import LockOutlined from '@mui/icons-material/LockOutlined';
 import { SixDigitPin, PIN_LENGTH, SubscriptionPlansDialog } from './FinanceAccess';
-import { usePinGrant } from './inventoryAccessSession';
+import { usePinGrant, type StoreInventoryAccess } from './inventoryAccessSession';
 import {
   getWooPlusCopy,
   getFinanceAccessCopy,
@@ -33,7 +33,8 @@ export type PlusProps = {
   locale: AppLocale;
   csrfToken: () => string;
   onOpenOrder: (id: string) => Promise<void>;
-  onNavigate: (view: 'finance' | 'catalog') => void;
+  onNavigate: (view: 'finance') => void;
+  renderInventory: (access: StoreInventoryAccess) => ReactNode;
 };
 
 export default function WooPlusWorkspace(props: PlusProps) {
@@ -174,7 +175,7 @@ export default function WooPlusWorkspace(props: PlusProps) {
                 {notice}
               </Alert>
             )}
-            <PlusManager {...props} initialSetup={unlocked ? access.setup : undefined} />
+            <PlusManager {...props} grant={unlocked ? access : undefined} />
           </PlusContext.Provider>
         </section>
       )}
@@ -183,7 +184,7 @@ export default function WooPlusWorkspace(props: PlusProps) {
         open={plans}
         onClose={() => setPlans(false)}
         id="woo-plus"
-        prices={{ monthly: 50, annual: 400 }}
+        prices={{ monthly: 75, annual: 500 }}
         copy={{
           ...copy,
           plansTitle: t.plansTitle,
@@ -192,6 +193,7 @@ export default function WooPlusWorkspace(props: PlusProps) {
             products: t.featureProducts,
             terms: t.featureTax,
             media: t.featureMedia,
+            stock: t.featureStock,
             payments: t.featurePay,
           },
         }}
@@ -208,9 +210,10 @@ export default function WooPlusWorkspace(props: PlusProps) {
 function PlusManager({
   onNavigate,
   onOpenOrder,
-  initialSetup,
-}: PlusProps & { initialSetup: PlusSetupInfo | undefined }) {
-  const [setup, setSetup] = useState(initialSetup);
+  grant,
+  renderInventory,
+}: PlusProps & { grant: StoreInventoryAccess['grant'] | undefined }) {
+  const [setup, setSetup] = useState(grant?.setup);
   const [connectionVersion, setConnectionVersion] = useState(0);
   const connection = {
     setup,
@@ -257,6 +260,26 @@ function PlusManager({
           <PlusOverview key={connectionVersion} {...connection} go={go} shortcut={onNavigate} />
         )}
         {tab === 'diagnostics' && <PlusDiagnostics key={connectionVersion} {...connection} />}
+        {tab === 'stock' &&
+          (preview || !grant ? (
+            <Paper className="plus-card" variant="outlined">
+              <Typography component="h2">{t.stock}</Typography>
+              <Typography color="text.secondary">{t.featureStock}</Typography>
+              <div className="plus-actions">
+                <Button variant="contained" onClick={onPlans}>
+                  {translate(locale, 'inventory.recordReceipt')}
+                </Button>
+                <Button variant="outlined" onClick={onPlans}>
+                  {translate(locale, 'inventory.recordWithdrawal')}
+                </Button>
+                <Button variant="outlined" onClick={onPlans}>
+                  {translate(locale, 'inventory.history')}
+                </Button>
+              </div>
+            </Paper>
+          ) : (
+            renderInventory({ grant, onLocked })
+          ))}
         {tab === 'products' && <PlusProducts create={create} initialFilter={initialFilter} />}
         {(tab === 'categories' || tab === 'authors' || tab === 'brands') && (
           <PlusTerms

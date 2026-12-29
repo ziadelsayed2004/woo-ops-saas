@@ -113,12 +113,13 @@
     "checkingPin": "Checking PIN…",
     "close": "Close",
     "plansTitle": "Stock management plans",
-    "plansHint": "Choose a plan for stock management. Subscription and payment are arranged on WhatsApp.",
+    "plansHint": "Subscribe to stock management on its own or as part of Store management. Arrange payment on WhatsApp.",
     "includedTitle": "Included in every plan",
     "features": {
-      "receipts": "Stock receipts and withdrawals for multiple products",
+      "receipts": "Stock receipts and withdrawals for one or more products",
       "history": "Movement history with receipt and withdrawal filters",
-      "connection": "Stock updates in your connected WooCommerce store"
+      "connection": "Stock updates in your connected WooCommerce store",
+      "images": "Featured product images in the catalog"
     },
     "checkoutMessage": "Hi, I'd like the CodzHub WOO Stock Management {{plan}} plan for {{price}} USD."
   },
@@ -156,10 +157,6 @@
       "annual": {
         "title": "Annual",
         "term": "Billed annually"
-      },
-      "lifetime": {
-        "title": "Lifetime",
-        "term": "One-time payment"
       }
     },
     "checkout": "Continue on WhatsApp",
@@ -1142,11 +1139,12 @@
     "unavailable": "Unable to verify access. Please try again.",
     "lock": "Lock store management",
     "plansTitle": "Store management plans",
-    "plansHint": "Save $170 with the annual plan. Request your subscription on WhatsApp.",
-    "checkoutMessage": "Hi, I’d like the {{plan}} CodzHub Woo Plus store management plan for {{price}} USD.",
+    "plansHint": "Both plans include store and stock management. Arrange payment on WhatsApp.",
+    "checkoutMessage": "Hi, I’d like the {{plan}} CodzHub Woo Plus store management plan including stock management for {{price}} USD.",
     "featureProducts": "Publish simple and variable products",
     "featureTax": "Manage categories, authors and brands",
     "featureMedia": "Upload covers and arrange galleries",
+    "featureStock": "Stock receipts, withdrawals, movement history and product images",
     "featurePay": "Review Paymob payments and changes",
     "overview": "Overview",
     "products": "Products",

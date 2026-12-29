@@ -107,13 +107,27 @@ export class InventoryRepository {
     return row && { connectionId: row.connection_id, movement: toMovement(row) };
   }
 
-  list(context: AccountContext, beforeMovementId?: string, kind?: InventoryMovementKind) {
+  list(
+    context: AccountContext,
+    beforeMovementId?: string,
+    kind?: InventoryMovementKind,
+    connectionId?: string,
+  ) {
     this.assertOwner(context);
     const anchor = beforeMovementId ? this.find(context.accountId, beforeMovementId) : undefined;
-    if (beforeMovementId && (!anchor || (kind && anchor.kind !== kind)))
+    if (
+      beforeMovementId &&
+      (!anchor ||
+        (kind && anchor.kind !== kind) ||
+        (connectionId && anchor.connection_id !== connectionId))
+    )
       throw new Error('INVENTORY_MOVEMENT_NOT_FOUND');
     const filters = ['account_id = ?'];
     const values = [context.accountId];
+    if (connectionId) {
+      filters.push('connection_id = ?');
+      values.push(connectionId);
+    }
     if (kind) {
       filters.push('kind = ?');
       values.push(kind);

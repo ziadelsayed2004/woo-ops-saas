@@ -6,6 +6,17 @@ export type InventoryAccess =
   | { status: 'locked'; configured: boolean; expired?: boolean }
   | { status: 'unlocked'; expiresAt: number; setup?: PlusSetupInfo };
 
+export type StoreInventoryAccess = {
+  grant: Extract<InventoryAccess, { status: 'unlocked' }>;
+  onLocked: () => void;
+};
+
+export const fetchStoreInventory: typeof fetch = (url, init) => {
+  const headers = new Headers(init?.headers);
+  headers.set('X-Inventory-Scope', 'woo-plus');
+  return fetch(url, { ...init, headers });
+};
+
 type GrantResponse = {
   unlocked?: boolean;
   configured?: boolean;
@@ -28,6 +39,8 @@ export function isInventoryAccessDenied(error: unknown): boolean {
     error instanceof Error &&
     (error.message === 'INVENTORY_LOCKED' ||
       error.message === 'INVENTORY_PERMISSION_DENIED' ||
+      error.message === 'PLUS_LOCKED' ||
+      error.message === 'PLUS_PERMISSION_DENIED' ||
       error.message === 'AUTH_UNAUTHENTICATED')
   );
 }

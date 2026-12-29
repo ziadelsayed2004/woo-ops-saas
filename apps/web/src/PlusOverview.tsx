@@ -24,6 +24,7 @@ import { QueryState, Pager, Thumbnail } from './PlusCommon';
 export const plusTabs = [
   'overview',
   'products',
+  'stock',
   'categories',
   'authors',
   'brands',
@@ -57,7 +58,7 @@ export function PlusOverview({
   ...connection
 }: ConnectionProps & {
   go: Navigate;
-  shortcut: (tab: 'catalog' | 'finance') => void;
+  shortcut: (tab: 'finance') => void;
 }) {
   const { locale, t, preview, onPlans } = usePlus();
   const q = useQuery<Summary>('overview', {
@@ -127,7 +128,7 @@ export function PlusOverview({
               {t[label]}
             </Button>
           ))}
-          <Button onClick={() => (preview ? onPlans() : shortcut('catalog'))}>{t.stock}</Button>
+          <Button onClick={() => (preview ? onPlans() : go('stock'))}>{t.stock}</Button>
           <Button onClick={() => (preview ? onPlans() : shortcut('finance'))}>{t.finance}</Button>
         </div>
       </Paper>

@@ -4,6 +4,7 @@ import AxeBuilder from '@axe-core/playwright';
 const tabs = [
   'overview',
   'products',
+  'stock',
   'categories',
   'authors',
   'brands',
@@ -107,8 +108,8 @@ for (const [width, height] of viewports)
             await page.getByTestId('plus-new-product').click();
             const dialog = page.getByRole('dialog');
             await expect(dialog.getByRole('article')).toHaveCount(2);
-            await expect(dialog).toContainText('$50');
-            await expect(dialog).toContainText('$400');
+            await expect(dialog.getByText('$75', { exact: true })).toBeVisible();
+            await expect(dialog.getByText('$500', { exact: true })).toBeVisible();
             await checkFit(page);
             if (shot)
               await page.screenshot({

@@ -101,7 +101,7 @@ export function InventoryPinDialog({ open, ...form }: PinDialogProps) {
   );
 }
 
-const stockPrices = { monthly: 10, annual: 100, lifetime: 200 };
+const stockPrices = { monthly: 20, annual: 200 };
 
 export function InventoryPlansDialog({ locale, open, onClose }: DialogProps) {
   const copy = getInventoryAccessCopy(locale);

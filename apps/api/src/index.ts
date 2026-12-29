@@ -122,7 +122,7 @@ import { readFinancePin, registerFinanceRoutes } from './finance.js';
 import { readPlusConfig } from './plus-bridge.js';
 import { registerPlusPaymob } from './plus-paymob.js';
 import { registerWooPlus } from './woo-plus.js';
-import { readInventoryBridge, registerInventoryRoutes } from './inventory.js';
+import { readInventoryBridge, registerInventoryRoutes, usesStoreBundle } from './inventory.js';
 import { createPublicContent } from './public-content.js';
 import { registerPublicMcp } from './public-mcp.js';
 import { registerPublicWeb, workspacePaths } from './public-web.js';
@@ -431,19 +431,13 @@ const documentFormatForAction = (
 
 const inventoryBridge = readInventoryBridge();
 const { bridge: plusBridge, pairing } = readPlusConfig();
-const configuredStoreOrigin =
-  'storeUrl' in inventoryBridge ? new URL(inventoryBridge.storeUrl).origin : undefined;
-const catalogImageOrigin =
-  configuredStoreOrigin && /^https:\/\/[a-z0-9.-]+$/iu.test(configuredStoreOrigin)
-    ? configuredStoreOrigin
-    : undefined;
-
+const imageOrigin = (bridge?: { storeUrl: string }) => {
+  const origin = bridge && new URL(bridge.storeUrl).origin;
+  return origin && /^https:\/\/[a-z0-9.-]+$/iu.test(origin) ? origin : undefined;
+};
+const catalogImageOrigin = imageOrigin('storeUrl' in inventoryBridge ? inventoryBridge : undefined);
 const configuredImageOrigins = [
-  ...new Set(
-    [catalogImageOrigin, plusBridge ? new URL(plusBridge.storeUrl).origin : undefined].filter(
-      (origin) => origin && /^https:\/\/[a-z0-9.-]+$/iu.test(origin),
-    ),
-  ),
+  ...new Set([catalogImageOrigin, imageOrigin(plusBridge)].filter(Boolean)),
 ].join(' ');
 app.disable('x-powered-by');
 app.use((request, response, next) => {
@@ -591,18 +585,6 @@ const financeAccess = registerFinanceRoutes(app, {
   csrf: (request) => auth.csrfValid(request),
   error: sendApiError,
 });
-const inventoryAccess = registerInventoryRoutes(app, {
-  repo: new InventoryRepository(store.db),
-  pinAttempts: financeRepository,
-  verifyPin: verifyFinancePin,
-  binding: (request) => auth.sessionBinding(request),
-  store,
-  bridge: inventoryBridge,
-  user: authenticatedUser,
-  context: operationContext,
-  csrf: (request) => auth.csrfValid(request),
-  error: sendApiError,
-});
 const plusAccess = registerWooPlus(app, {
   store,
   bridge: plusBridge,
@@ -612,6 +594,19 @@ const plusAccess = registerWooPlus(app, {
   user: authenticatedUser,
   context: operationContext,
   binding: (request) => auth.sessionBinding(request),
+  csrf: (request) => auth.csrfValid(request),
+  error: sendApiError,
+});
+const inventoryAccess = registerInventoryRoutes(app, {
+  repo: new InventoryRepository(store.db),
+  plusGuard: plusAccess.guard,
+  pinAttempts: financeRepository,
+  verifyPin: verifyFinancePin,
+  binding: (request) => auth.sessionBinding(request),
+  store,
+  bridge: inventoryBridge,
+  user: authenticatedUser,
+  context: operationContext,
   csrf: (request) => auth.csrfValid(request),
   error: sendApiError,
 });
@@ -1240,16 +1235,20 @@ app.get('/api/v1/catalog', (request, response) => {
     return;
   }
   try {
-    const context = operationContext(user, response);
+    const bundle = usesStoreBundle(request) ? plusAccess.guard(request, response) : undefined;
+    if (bundle === null) return;
+    const context = bundle?.context ?? operationContext(user, response);
+    const origin = bundle ? imageOrigin(bundle.bridge) : catalogImageOrigin;
     const imageConnectionId =
-      request.query.includeImages === '1' && catalogImageOrigin
-        ? inventoryAccess.catalogImageConnectionId(request, context)
+      request.query.includeImages === '1' && origin
+        ? (bundle?.connectionId ?? inventoryAccess.catalogImageConnectionId(request, context))
         : undefined;
     response.json(
       store.listCatalog(context, {
         categoryIds: categoryIds.data,
-        ...(imageConnectionId && catalogImageOrigin
-          ? { images: { origin: catalogImageOrigin, connectionId: imageConnectionId } }
+        ...(bundle && { connectionId: bundle.connectionId }),
+        ...(imageConnectionId && origin
+          ? { images: { origin, connectionId: imageConnectionId } }
           : {}),
         ...(request.query.search === undefined ? {} : { search: String(request.query.search) }),
         ...(request.query.kind === undefined

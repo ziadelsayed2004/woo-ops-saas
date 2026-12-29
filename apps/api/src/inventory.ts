@@ -153,10 +153,21 @@ const remoteOutcome = (result: RemoteBody, movement: InventoryMovement): RemoteO
   return { error: 'INVENTORY_REMOTE_UNAVAILABLE', definitive: false };
 };
 
+// The scope only selects the grant to validate. Never fall through to another unlock.
+export const usesStoreBundle = (request: Request) =>
+  request.get('X-Inventory-Scope') === 'woo-plus';
+
 export function registerInventoryRoutes(
   app: Express,
   deps: {
     repo: InventoryRepository;
+    plusGuard?: (
+      request: Request,
+      response: Response,
+    ) => {
+      context: AccountContext;
+      connectionId: string;
+    } | null;
     pinAttempts: Pick<FinanceRepository, 'unlock'>;
     verifyPin: ((pin: string) => boolean) | undefined;
     binding: (request: Request) => string | undefined;
@@ -276,13 +287,26 @@ export function registerInventoryRoutes(
     response.status(204).end();
   });
 
+  const stockAccess = (
+    request: Request,
+    response: Response,
+  ): { context: AccountContext; connectionId?: string } | null => {
+    if (!usesStoreBundle(request)) return guard(request, response);
+    response.set('Cache-Control', 'private, no-store');
+    if (!deps.plusGuard) {
+      sendError(response, 403, 'INVENTORY_LOCKED');
+      return null;
+    }
+    return deps.plusGuard(request, response);
+  };
+
   const sendResult = (response: Response, movement: InventoryMovement) =>
     response
       .status(movement.status === 'pending' ? 202 : movement.status === 'rejected' ? 409 : 200)
       .json({ movement });
 
   app.get(`${prefix}/status`, async (request, response) => {
-    const access = guard(request, response);
+    const access = stockAccess(request, response);
     if (!access) return;
     const { context } = access;
     if ('reason' in deps.bridge) {
@@ -291,7 +315,7 @@ export function registerInventoryRoutes(
     }
     const connections = activeConnections(context);
     const connection = activeConnection(connections);
-    if (!connection) {
+    if (!connection || (access.connectionId && connection.id !== access.connectionId)) {
       response.json({
         ready: false,
         reason: connections.length ? 'store_url_mismatch' : 'no_active_connection',
@@ -306,7 +330,7 @@ export function registerInventoryRoutes(
   });
 
   app.get(`${prefix}/movements`, (request, response) => {
-    const access = guard(request, response);
+    const access = stockAccess(request, response);
     if (!access) return;
     const { context } = access;
     const cursor = inventoryMovementIdSchema.optional().safeParse(request.query.cursor);
@@ -320,7 +344,7 @@ export function registerInventoryRoutes(
       return;
     }
     try {
-      response.json(deps.repo.list(context, cursor.data, kind.data));
+      response.json(deps.repo.list(context, cursor.data, kind.data, access.connectionId));
     } catch (error) {
       if (error instanceof Error && error.message === 'INVENTORY_MOVEMENT_NOT_FOUND')
         sendError(response, 400, 'INVENTORY_INVALID_CURSOR');
@@ -329,20 +353,20 @@ export function registerInventoryRoutes(
   });
 
   app.get(`${prefix}/movements/:movementId`, (request, response) => {
-    const access = guard(request, response);
+    const access = stockAccess(request, response);
     if (!access) return;
     const { context } = access;
     const parsed = inventoryMovementIdSchema.safeParse(request.params.movementId);
-    const movement = parsed.success && deps.repo.get(context, parsed.data)?.movement;
-    if (!movement) {
+    const saved = parsed.success && deps.repo.get(context, parsed.data);
+    if (!saved || (access.connectionId && saved.connectionId !== access.connectionId)) {
       sendError(response, 404, 'INVENTORY_MOVEMENT_NOT_FOUND');
       return;
     }
-    response.json({ movement });
+    response.json({ movement: saved.movement });
   });
 
   app.post(`${prefix}/movements`, async (request, response) => {
-    const access = guard(request, response);
+    const access = stockAccess(request, response);
     if (!access) return;
     const { context } = access;
     const parsed = inventoryMovementRequestSchema.safeParse(request.body);
@@ -351,6 +375,10 @@ export function registerInventoryRoutes(
       return;
     }
     const connection = bridge && activeConnection(activeConnections(context));
+    if (access.connectionId && connection?.id !== access.connectionId) {
+      sendError(response, 409, 'INVENTORY_NOT_CONFIGURED');
+      return;
+    }
     let saved: ReturnType<InventoryRepository['reserve']>;
     try {
       saved = deps.repo.reserve(context, parsed.data, connection?.id);
@@ -364,6 +392,10 @@ export function registerInventoryRoutes(
       return;
     }
 
+    if (access.connectionId && saved.connectionId !== access.connectionId) {
+      sendError(response, 409, 'INVENTORY_MOVEMENT_CONFLICT');
+      return;
+    }
     const { movement } = saved;
     if (movement.status !== 'pending') {
       sendResult(response, movement);

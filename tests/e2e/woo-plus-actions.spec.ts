@@ -380,14 +380,16 @@ test('Plus preview exposes only two checkout plans and unlocks with a six-digit 
   const modal = page.getByRole('dialog', { name: 'Store management plans' });
   await expect(modal.getByRole('article')).toHaveCount(2);
   await expect(modal.getByText('Lifetime')).toHaveCount(0);
+  await expect(modal.getByText(/Stock receipts, withdrawals.*product images/)).toBeVisible();
   for (const [plan, price] of [
-    ['Monthly', '$50'],
-    ['Annual', '$400'],
+    ['Monthly', '$75'],
+    ['Annual', '$500'],
   ] as const) {
     const offer = modal.getByRole('article').filter({ hasText: plan });
     await expect(offer.getByText(price, { exact: true })).toBeVisible();
     const link = new URL((await offer.getByRole('link').getAttribute('href'))!);
     expect(link.origin + link.pathname).toBe('https://wa.me/201043355777');
+    expect(link.searchParams.get('text')).toContain('including stock management');
     expect(link.searchParams.get('text')).toContain(plan);
     expect(link.searchParams.get('text')).toContain(price);
   }

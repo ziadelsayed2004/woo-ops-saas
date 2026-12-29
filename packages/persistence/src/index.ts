@@ -10845,6 +10845,7 @@ export class SqliteStore {
       visibility?: 'visible' | 'catalog' | 'search' | 'hidden';
       cursor?: string;
       limit?: number;
+      connectionId?: string;
       images?: { origin: string; connectionId: string };
     } = {},
   ): {
@@ -10859,6 +10860,10 @@ export class SqliteStore {
       throw new Error('CATALOG_LIMIT_INVALID');
     const clauses = ['account_id = ?', 'remote_deleted_at IS NULL', publicCatalogFilter];
     const params: (string | number)[] = [context.accountId];
+    if (input.connectionId) {
+      clauses.push('connection_id = ?');
+      params.push(input.connectionId);
+    }
     if (input.kind) {
       if (!['product', 'variation', 'category', 'tag', 'shipping_class'].includes(input.kind))
         throw new Error('CATALOG_KIND_INVALID');

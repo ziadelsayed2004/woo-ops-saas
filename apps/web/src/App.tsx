@@ -65,6 +65,8 @@ import { manualStatusLabel } from './manualOrderStatus';
 import { InventoryConnectionCard, type InventoryConnectionStatus } from './InventoryConnectionCard';
 import {
   inventoryApiError,
+  fetchStoreInventory,
+  type StoreInventoryAccess,
   isInventoryAccessDenied,
   useInventoryAccess,
 } from './inventoryAccessSession';
@@ -1938,13 +1940,17 @@ async function fetchCatalogPages(
   initial: URLSearchParams,
   signal: AbortSignal,
   selection?: { connectionId: string; limit: number },
+  catalogFetch: typeof fetch = fetch,
 ): Promise<CatalogItemView[]> {
   const items = new Map<string, CatalogItemView>();
   const seenCursors = new Set<string>();
   const query = new URLSearchParams(initial);
   for (let page = 0; page < 100; page += 1) {
-    const response = await fetch(`/api/v1/catalog?${query}`, { credentials: 'include', signal });
-    if (!response.ok) throw new Error('CATALOG_FAILED');
+    const response = await catalogFetch(`/api/v1/catalog?${query}`, {
+      credentials: 'include',
+      signal,
+    });
+    if (!response.ok) throw await inventoryApiError(response);
     const body = (await response.json()) as {
       items: CatalogItemView[];
       nextCursor: string | null;
@@ -1964,7 +1970,12 @@ async function fetchCatalogPages(
   return [...items.values()].slice(0, selection?.limit);
 }
 
-async function searchInventoryProducts(search: string, connectionId: string, signal: AbortSignal) {
+async function searchInventoryProducts(
+  search: string,
+  connectionId: string,
+  signal: AbortSignal,
+  catalogFetch: typeof fetch,
+) {
   const products = new URLSearchParams({
     limit: '100',
     kind: 'product',
@@ -1975,8 +1986,8 @@ async function searchInventoryProducts(search: string, connectionId: string, sig
   variations.set('kind', 'variation');
   const selection = { connectionId, limit: 100 };
   const [matchingProducts, matchingVariations] = await Promise.all([
-    fetchCatalogPages(products, signal, selection),
-    fetchCatalogPages(variations, signal, selection),
+    fetchCatalogPages(products, signal, selection, catalogFetch),
+    fetchCatalogPages(variations, signal, selection, catalogFetch),
   ]);
   return uniqueById([...matchingProducts, ...matchingVariations]);
 }
@@ -1985,7 +1996,9 @@ function CatalogWorkspace({
   locale,
   onSync,
   canMoveStock,
+  bundle,
 }: {
+  bundle?: StoreInventoryAccess;
   locale: Locale;
   onSync: () => void;
   canMoveStock: boolean;
@@ -2002,14 +2015,21 @@ function CatalogWorkspace({
   const [error, setError] = useState(false);
   const activeCatalogRequest = useRef<AbortController | null>(null);
   const appliedCatalogFilters = useRef(new URLSearchParams());
-  const stockAccess = useInventoryAccess(canMoveStock, csrfToken);
-  const inventoryUnlocked = canMoveStock && stockAccess.access.status === 'unlocked';
+  const stockAccess = useInventoryAccess(canMoveStock && !bundle, csrfToken);
+  const access = bundle?.grant ?? stockAccess.access;
+  const inventoryUnlocked = canMoveStock && access.status === 'unlocked';
+  const inventoryFetch = bundle ? fetchStoreInventory : fetch;
+  const searchStock = useCallback(
+    (text: string, connectionId: string, signal: AbortSignal) =>
+      searchInventoryProducts(text, connectionId, signal, inventoryFetch),
+    [inventoryFetch],
+  );
   const [inventoryAccessDialog, setInventoryAccessDialog] = useState<'pin' | 'plans' | null>(null);
   const [pinError, setPinError] = useState<'invalidPin' | 'rateLimited' | 'unavailable' | null>(
     null,
   );
   const [lockFailed, setLockFailed] = useState(false);
-  const expireInventoryAccess = stockAccess.expire;
+  const expireInventoryAccess = bundle?.onLocked ?? stockAccess.expire;
   const unlockInventory = async (pin: string) => {
     setPinError(null);
     const failure = await stockAccess.unlock(pin);
@@ -2049,7 +2069,7 @@ function CatalogWorkspace({
     }
     const controller = new AbortController();
     const { signal } = controller;
-    void fetch('/api/v1/inventory/status', {
+    void inventoryFetch('/api/v1/inventory/status', {
       credentials: 'same-origin',
       signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
     })
@@ -2081,7 +2101,7 @@ function CatalogWorkspace({
         if (!signal.aborted) setInventoryChecking(false);
       });
     return () => controller.abort();
-  }, [inventoryUnlocked, inventoryCheck, expireInventoryAccess]);
+  }, [inventoryUnlocked, inventoryCheck, expireInventoryAccess, inventoryFetch]);
   const openMovement = (kind: InventoryKind) => {
     if (!inventoryUnlocked || !inventoryConnectionId) return;
     setInventoryApplied(false);
@@ -2103,20 +2123,27 @@ function CatalogWorkspace({
       const variationQuery = new URLSearchParams(query);
       variationQuery.set('kind', 'variation');
       const [products, variations, categoryItems] = await Promise.all([
-        fetchCatalogPages(query, signal),
-        fetchCatalogPages(variationQuery, signal),
-        fetchCatalogPages(new URLSearchParams({ limit: '100', kind: 'category' }), signal),
+        fetchCatalogPages(query, signal, undefined, inventoryFetch),
+        fetchCatalogPages(variationQuery, signal, undefined, inventoryFetch),
+        fetchCatalogPages(
+          new URLSearchParams({ limit: '100', kind: 'category' }),
+          signal,
+          undefined,
+          inventoryFetch,
+        ),
       ]);
       if (signal.aborted) return;
       setItems(uniqueById([...products, ...variations]));
       setCategories(categoryItems);
       setHasAppliedFilters(filters.size > 0);
-    } catch {
-      if (!signal.aborted) setError(true);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (isInventoryAccessDenied(error)) expireInventoryAccess();
+      else setError(true);
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [inventoryUnlocked]);
+  }, [inventoryUnlocked, inventoryFetch, expireInventoryAccess]);
   useEffect(() => {
     void load();
     return () => activeCatalogRequest.current?.abort();
@@ -2134,16 +2161,18 @@ function CatalogWorkspace({
   };
   return (
     <Stack data-testid="catalog-workspace" className="app-l1621c5">
-      <Box>
-        <Typography variant="h4" component="h1" className="app-l1623c9">
-          {tr(locale, 'inline.app.productsStockCatalog')}
-        </Typography>
-        <Typography className="app-l1626c9">{tr(locale, 'inventory.catalogSnapshot')}</Typography>
-      </Box>
+      {!bundle && (
+        <Box>
+          <Typography variant="h4" component="h1" className="app-l1623c9">
+            {tr(locale, 'inline.app.productsStockCatalog')}
+          </Typography>
+          <Typography className="app-l1626c9">{tr(locale, 'inventory.catalogSnapshot')}</Typography>
+        </Box>
+      )}
       {canMoveStock && (
         <InventoryConnectionCard
           locale={locale}
-          access={stockAccess.access}
+          access={access}
           accessBusy={stockAccess.busy}
           connection={inventoryConnection}
           checking={inventoryChecking}
@@ -2154,7 +2183,7 @@ function CatalogWorkspace({
             setPinError(null);
             setInventoryAccessDialog('pin');
           }}
-          onLock={() => void lockInventory()}
+          onLock={bundle ? undefined : () => void lockInventory()}
           onPlans={() => setInventoryAccessDialog('plans')}
           onCheckAccess={stockAccess.check}
         />
@@ -2361,11 +2390,12 @@ function CatalogWorkspace({
       )}
       {inventoryUnlocked && stockMovement && (
         <InventoryMovementDialog
+          inventoryFetch={inventoryFetch}
           kind={stockMovement.kind}
           productPicker={{
             connectionId: stockMovement.connectionId,
             options: items.filter((item) => item.connectionId === stockMovement.connectionId),
-            search: searchInventoryProducts,
+            search: searchStock,
           }}
           locale={locale}
           csrf={csrfToken}
@@ -2380,6 +2410,7 @@ function CatalogWorkspace({
       )}
       {inventoryUnlocked && inventoryHistoryOpen && (
         <InventoryHistoryDialog
+          inventoryFetch={inventoryFetch}
           locale={locale}
           csrf={csrfToken}
           onLocked={expireInventoryAccess}
@@ -5432,6 +5463,14 @@ export function App({
               csrfToken={csrfToken}
               onOpenOrder={openCustomerOrder}
               onNavigate={setView}
+              renderInventory={(bundle) => (
+                <CatalogWorkspace
+                  locale={locale}
+                  onSync={() => setView('connections')}
+                  canMoveStock={authUser.role === 'owner'}
+                  bundle={bundle}
+                />
+              )}
             />
           </Suspense>
         ) : view === 'finance' ? (

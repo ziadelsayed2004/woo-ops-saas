@@ -90,7 +90,7 @@ export async function plusFixture(t, request, url = storeUrl, pairing) {
     req.path.endsWith('/media') ? next() : express.json()(req, res, next),
   );
   const attempts = new FinanceRepository(db);
-  const access = registerWooPlus(app, {
+  const deps = {
     store,
     pinAttempts: attempts,
     verifyPin: (v) => v === pin,
@@ -99,6 +99,9 @@ export async function plusFixture(t, request, url = storeUrl, pairing) {
     csrf: (req) => req.header('x-csrf') === 'yes',
     context,
     error: (res, status, code) => res.status(status).json({ error: { code } }),
+  };
+  const access = registerWooPlus(app, {
+    ...deps,
     bridge: pairing ? undefined : { accountId: owner.accountId, storeUrl: url, request },
     pairing,
   });
@@ -115,25 +118,24 @@ export async function plusFixture(t, request, url = storeUrl, pairing) {
     await new Promise((resolve) => server.close(resolve));
     db.close();
   });
-  const call = async (path, body, user = owner, csrf = 'yes') => {
-    const response = await fetch(
-      'http://127.0.0.1:' + server.address().port + '/api/v1/woo-plus/' + path,
-      {
-        headers: {
-          'x-user': user.id,
-          'x-csrf': csrf,
-          'x-binding': user.binding,
-          'Content-Type': 'application/json',
-        },
-        ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+  const api = async (path, body, user = owner, csrf = 'yes', headers = {}) => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/' + path, {
+      headers: {
+        ...headers,
+        'x-user': user.id,
+        'x-csrf': csrf,
+        'x-binding': user.binding,
+        'Content-Type': 'application/json',
       },
-    );
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+    });
     return {
       status: response.status,
       body: response.status === 204 ? null : await response.json(),
       headers: response.headers,
     };
   };
+  const call = (path, ...args) => api('woo-plus/' + path, ...args);
   const run = async () => {
     db.prepare("UPDATE jobs SET available_at=? WHERE type='woo-plus.save'").run(now);
     return runner.runOnce();
@@ -144,6 +146,9 @@ export async function plusFixture(t, request, url = storeUrl, pairing) {
     owner,
     admin,
     other,
+    app,
+    deps,
+    api,
     call,
     access,
     attempts,

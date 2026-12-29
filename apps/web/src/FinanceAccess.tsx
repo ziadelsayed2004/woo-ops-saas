@@ -19,9 +19,9 @@ import { getFinanceAccessCopy, translate, type AppLocale } from './i18n';
 
 export const PIN_LENGTH = 6;
 const checkoutNumber = '201043355777';
-const planPeriods = ['monthly', 'annual', 'lifetime'] as const;
+const planPeriods = ['monthly', 'annual'] as const;
 type PlanPeriod = (typeof planPeriods)[number];
-const financePrices: Record<PlanPeriod, number> = { monthly: 30, annual: 300, lifetime: 1200 };
+const financePrices: Record<PlanPeriod, number> = { monthly: 50, annual: 500 };
 const priceFormat = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
@@ -216,7 +216,7 @@ export function SubscriptionPlansDialog({
   open: boolean;
   onClose: () => void;
   id: string;
-  prices: { monthly: number; annual: number; lifetime?: number };
+  prices: Record<PlanPeriod, number>;
   copy: PlansCopy;
   checkoutMessage: (plan: string, price: string) => string;
   checkoutLabel: (plan: string) => string;
@@ -241,12 +241,10 @@ export function SubscriptionPlansDialog({
         <Typography color="text.secondary" id={descriptionId}>
           {copy.plansHint}
         </Typography>
-        <Box className="finance-plans__grid" data-duo={prices.lifetime === undefined}>
+        <Box className="finance-plans__grid">
           {planPeriods.map((period) => {
             const offer = copy.plans[period];
-            const amount = prices[period];
-            if (amount === undefined) return null;
-            const price = priceFormat.format(amount);
+            const price = priceFormat.format(prices[period]);
             const message = checkoutMessage(offer.title, price);
             return (
               <Paper

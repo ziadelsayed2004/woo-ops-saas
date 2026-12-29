@@ -340,10 +340,12 @@ test('stock PIN protects movements and stock plans keep their own checkout price
   await card.getByRole('button', { name: 'View stock plans' }).click();
   const plans = page.getByRole('dialog', { name: 'Stock management plans' });
   await expect(plans).toBeVisible();
+  await expect(plans.getByRole('article')).toHaveCount(2);
+  await expect(plans.getByText('Lifetime')).toHaveCount(0);
+  await expect(plans.getByText('Featured product images in the catalog')).toBeVisible();
   for (const [plan, price] of [
-    ['Monthly', '$10'],
-    ['Annual', '$100'],
-    ['Lifetime', '$200'],
+    ['Monthly', '$20'],
+    ['Annual', '$200'],
   ] as const) {
     const offer = plans.getByRole('article').filter({
       has: page.getByRole('heading', { name: plan, exact: true }),

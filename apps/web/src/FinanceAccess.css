@@ -106,7 +106,7 @@
 .finance-plans__grid,
 .finance-plans__included ul {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -139,7 +139,6 @@
 }
 
 .finance-plans__included ul {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
@@ -216,11 +215,5 @@
   .finance-plans__plan .MuiButton-root {
     grid-column: 1 / -1;
     margin-block-start: 4px;
-  }
-}
-
-@media (min-width: 601px) {
-  .finance-plans__grid[data-duo='true'] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

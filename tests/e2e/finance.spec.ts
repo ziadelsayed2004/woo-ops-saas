@@ -407,10 +407,11 @@ for (const viewport of [
       await expect(page.locator('.finance-plans__backdrop')).toHaveCSS('backdrop-filter', 'none');
       await expect(plans.getByRole('heading', { name: 'المزايا في كل الباقات' })).toBeVisible();
       await expect(plans.getByRole('listitem')).toHaveCount(5);
+      await expect(plans.getByRole('article')).toHaveCount(2);
+      await expect(plans.getByText('مدى الحياة')).toHaveCount(0);
       for (const [plan, price] of [
-        ['شهري', '$30'],
-        ['سنوي', '$300'],
-        ['مدى الحياة', '$1,200'],
+        ['شهري', '$50'],
+        ['سنوي', '$500'],
       ] as const) {
         const card = plans
           .getByRole('article')
@@ -419,6 +420,7 @@ for (const viewport of [
         const link = card.getByRole('link');
         const destination = new URL((await link.getAttribute('href'))!);
         expect(destination.origin + destination.pathname).toBe('https://wa.me/201043355777');
+        expect(destination.searchParams.get('text')).toContain('المالية');
         expect(destination.searchParams.get('text')).toContain(price);
         expect(destination.searchParams.get('text')).toContain(plan);
       }

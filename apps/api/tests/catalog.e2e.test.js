@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { SqliteStore } from '@woo-ops/persistence';
+import { encryptSecretEnvelope } from '@woo-ops/connectors';
+import { PlusRepository, SqliteStore } from '@woo-ops/persistence';
 
 test('catalog API scopes category results and protects images with the inventory grant', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'woo-catalog-api-'));
   const databasePath = join(directory, 'catalog.sqlite');
   const storeOrigin = 'https://catalog.example.test';
   const coverUrl = storeOrigin + '/media/cover.webp';
+  const key = randomBytes(32).toString('base64');
   const pin = '731905';
   const email = `catalog-${randomUUID()}@example.test`;
   const password = 'correct horse battery staple';
@@ -39,6 +41,8 @@ test('catalog API scopes category results and protects images with the inventory
       WOO_OPS_DATABASE: databasePath,
       SESSION_SECRET: 'catalog-category-api-test-secret-with-enough-entropy',
       WOO_OPS_FINANCE_PIN: pin,
+      TOKEN_ENCRYPTION_KEY: key,
+      WOO_OPS_PLUS_TOKEN: '',
       WOO_OPS_INVENTORY_STORE_URL: storeOrigin,
       WOO_OPS_INVENTORY_TOKEN: randomUUID(),
     },
@@ -197,8 +201,43 @@ test('catalog API scopes category results and protects images with the inventory
       ),
     );
 
+    // A saved Plus pairing can request images for this store only, using a distinct grant.
+    const paired = JSON.stringify({
+      accountId: user.accountId,
+      connectionId,
+      storeUrl: storeOrigin + '/',
+      token: randomUUID(),
+    });
+    new PlusRepository(store).savePairing(
+      { accountId: user.accountId, role: 'owner', actorId: user.id, correlationId: randomUUID() },
+      connectionId,
+      JSON.stringify(encryptSecretEnvelope(paired, key)),
+    );
+    const bundled = () =>
+      fetch(baseUrl + '/api/v1/catalog?' + imagesQuery, {
+        headers: { cookie, 'X-Inventory-Scope': 'woo-plus' },
+      });
+    assert.equal((await bundled()).status, 403);
+    assert.equal((await post('/api/v1/woo-plus/unlock', { pin })).status, 200);
+    const bundledImages = await bundled();
+    assert.equal(bundledImages.status, 200);
+    assert.deepEqual(
+      (await bundledImages.json()).items.map((item) => [item.name, item.imageUrl]),
+      [
+        ['Shared', coverUrl],
+        ['Single', null],
+      ],
+    );
+    assert.ok(
+      (await (await request(imagesQuery)).json()).items.every(
+        (item) => !Object.hasOwn(item, 'imageUrl'),
+      ),
+    );
+    assert.equal((await post('/api/v1/woo-plus/lock', {})).status, 204);
+
     const inventoryUnlock = await post('/api/v1/inventory/unlock', { pin });
     assert.equal(inventoryUnlock.status, 200);
+    assert.equal((await bundled()).status, 403);
     const { items: withImages } = await (await request(imagesQuery)).json();
     assert.deepEqual(
       withImages.map((item) => [item.name, item.imageUrl]),

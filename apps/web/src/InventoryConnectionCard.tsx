@@ -68,7 +68,7 @@ export function InventoryConnectionCard({
   onMovement: (kind: InventoryKind) => void;
   onHistory: () => void;
   onUnlock: () => void;
-  onLock: () => void;
+  onLock?: (() => void) | undefined;
   onPlans: () => void;
   onCheckAccess: () => void;
 }) {
@@ -146,9 +146,11 @@ export function InventoryConnectionCard({
             <Button startIcon={<SyncOutlined />} onClick={onCheck} disabled={checking}>
               {translate(locale, 'inventory.refresh')}
             </Button>
-            <Button onClick={onLock} startIcon={<LockOutlined />} disabled={accessBusy}>
-              {translate(locale, 'inventoryAccess.lock')}
-            </Button>
+            {onLock && (
+              <Button onClick={onLock} startIcon={<LockOutlined />} disabled={accessBusy}>
+                {translate(locale, 'inventoryAccess.lock')}
+              </Button>
+            )}
           </>
         ) : (
           <>

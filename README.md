@@ -74,21 +74,28 @@ their own local accounts.
 
 ## Stock receipts and withdrawals
 
-1. Upload the stock movements ZIP from **Plugins → Add New Plugin → Upload Plugin** in WordPress,
-   then activate **Woo Ops Stock Movements**.
+1. CodzHub Woo Plus 1.0.2 includes the stock routes. For stock alone, install and activate
+   **Woo Ops Stock Movements** from **Plugins → Add New Plugin → Upload Plugin** in WordPress.
 2. Generate a separate random token of at least 32 characters. Put it in the
    `WOO_OPS_INVENTORY_TOKEN` constant in WordPress's `wp-config.php` and in the
    `WOO_OPS_INVENTORY_TOKEN` environment variable for the OPS server. Set
    `WOO_OPS_INVENTORY_STORE_URL` on OPS to the exact connected WordPress URL and restart OPS.
-3. Sign in as the OPS account owner. In **Products & stock**, check the plugin connection, then
-   start a receipt or withdrawal from a product row or select multiple products. Review the
-   quantities before applying. The movement history opens on receipts and also shows withdrawals
-   and all movements.
+3. Sign in as the OPS account owner and open the stock card from **Products & stock** or
+   **Store management**. Check the connection, choose a receipt or withdrawal and add one or
+   more products. Review the quantities before applying. The history opens on receipts and
+   also shows withdrawals and all movements.
 
-Stock management uses the same six-digit PIN as Finance. Set `WOO_OPS_FINANCE_PIN` in the OPS
-runtime environment to change the PIN for both. The stock grant is scoped to the signed-in owner's
-session, expires after 15 minutes and can be locked from the card. Stock plans open a WhatsApp
-subscription request.
+The account owner uses the same six-digit PIN for Store management, Stock management and Finance.
+Set `WOO_OPS_FINANCE_PIN` on the OPS server to change it. The plans offer monthly and yearly
+WhatsApp subscription requests. See the [price table](docs/woo-plus-release.md).
+
+Opening **Store management → Stock management** uses the active Plus grant for the paired store.
+Locking Plus or reaching its 15-minute expiry closes that access. The standalone stock card and
+Finance retain independent grants. The bundled tab sends `X-Inventory-Scope: woo-plus` on catalog,
+stock status and movement requests. The server checks the Plus grant and selects the connection
+from the account's pairing. The catalog, images and history stay scoped to that connection, and
+receipts and withdrawals require the inventory bridge to target the same store. Requests without
+this header continue using the regular catalog and standalone stock access rules.
 
 Use **Check connection** in the **Stock management** card to see whether OPS loaded both runtime
 variables, matched an active WooCommerce store, and reached the plugin. Plugin 1.0.1 adds specific
