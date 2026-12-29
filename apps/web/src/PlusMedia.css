@@ -7,12 +7,23 @@
   display: flex;
   flex-direction: column;
   min-inline-size: 0;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
 .plus-photo:focus-within,
 .plus-photo:hover {
   border-color: var(--primary);
+}
+.plus-photo:has(> .plus-delete-trigger:is(:hover, .Mui-focusVisible)) {
+  border-color: var(--danger);
+}
+.plus-photo > .MuiButton-root {
+  border-radius: 0;
+}
+.plus-photo-grid .plus-photo > .MuiButton-root.Mui-focusVisible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
 }
 .plus-photo .plus-photo-action {
   display: grid;
@@ -37,8 +48,6 @@
 }
 .plus-photo .plus-delete-trigger {
   border-block-start: 1px solid var(--border);
-  border-start-start-radius: 0;
-  border-start-end-radius: 0;
 }
 .plus-photo-grid .plus-thumb {
   inline-size: 100%;

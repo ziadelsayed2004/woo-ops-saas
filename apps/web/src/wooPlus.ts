@@ -67,6 +67,7 @@ export type Operation = {
   operationId: string;
   resource: string;
   action?: 'delete';
+  pluginVersion?: string;
   status: 'pending' | 'succeeded' | 'failed';
   id: number | null;
   actor: string;
@@ -132,6 +133,12 @@ export const dateTime = (value: string, locale: AppLocale) =>
     dateStyle: 'medium',
     timeStyle: 'short',
   });
+export function operationError(op: Operation, t: PlusCopy) {
+  if (op.error === 'PLUS_PLUGIN_OUTDATED' && !op.pluginVersion) return t.deleteUnverified;
+  const message = errorText(op.error ?? '', t);
+  return op.pluginVersion ? message + ' (CodzHub Woo Plus ' + op.pluginVersion + ')' : message;
+}
+
 export function errorText(code: string, t: PlusCopy) {
   if (code.endsWith('TAXONOMY_UNAVAILABLE')) return t.mappedOff;
   if (code.endsWith('DUPLICATE_TERM')) return t.duplicateTerm;
@@ -144,6 +151,10 @@ export function errorText(code: string, t: PlusCopy) {
       return t.unsupportedMedia;
     case 'PLUS_PLUGIN_OUTDATED':
       return t.deleteUnavailable;
+    case 'PLUS_DELETE_INVALID':
+      return t.deleteInvalid;
+    case 'PLUS_DELETE_UNVERIFIED':
+      return t.deleteUnverified;
     case 'TERM_IN_USE':
       return t.deleteTermLinked;
     case 'DEFAULT_TERM':
@@ -376,7 +387,7 @@ export function useWrite() {
       }
       if (op.status === 'failed') {
         last.current = { payload, id: operationId, retryable: op.retryable };
-        setError(errorText(op.error ?? '', ctx.t));
+        setError(operationError(op, ctx.t));
         return;
       }
       last.current = null;

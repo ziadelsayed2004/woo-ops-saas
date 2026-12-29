@@ -7,6 +7,17 @@ import { registerWooPlus } from '../src/woo-plus.ts';
 import { createApiJobRunner } from '../src/job-runner.ts';
 
 export const storeUrl = 'https://plus.example.test/';
+export const health = {
+  version: '1.0.1',
+  wooVersion: '10',
+  wordpressVersion: '6',
+  storeUrl,
+  authorSource: '',
+  brandSource: '',
+  stockReady: true,
+  paymobAvailable: true,
+  warnings: [],
+};
 export const pin = '718963';
 export const product = {
   name: 'Book',

@@ -1,4 +1,5 @@
 import './PlusOverview.css';
+import { plusDeleteSupport } from '@woo-ops/contracts';
 import { PlusDelete, deleteLabel } from './PlusDelete';
 import { PlusConnection, type ConnectionProps } from './PlusConnection';
 import { useState } from 'react';
@@ -8,7 +9,7 @@ import Refresh from '@mui/icons-material/Refresh';
 import {
   count,
   dateTime,
-  errorText,
+  operationError,
   listPath,
   sampleHistory,
   sampleProduct,
@@ -182,6 +183,12 @@ export function PlusOverview({
             {health.data && <Chip size="small" color="success" label={t.linked} />}
           </div>
           <QueryState query={health} />
+          {health.data && !preview && (
+            <div className="plus-row">
+              <bdi>CodzHub Woo Plus</bdi>
+              <bdi>{health.data.version}</bdi>
+            </div>
+          )}
           {health.data && <PluginNotice version={health.data.version} />}
           {health.data && (
             <div className="plus-row">
@@ -239,7 +246,7 @@ export function PlusOverview({
 
 function PluginNotice({ version }: { version: string }) {
   const { t, preview } = usePlus();
-  if (preview || !/^1\.0(?:\.[012])?$/u.test(version)) return null;
+  if (preview || plusDeleteSupport(version) !== 'unsupported') return null;
   return <Alert severity="info">{t.deleteUnavailable}</Alert>;
 }
 
@@ -356,7 +363,7 @@ export function PlusHistory() {
                 </Typography>
                 {op.error && (
                   <Alert severity="warning">
-                    {errorText(op.error, t)} <bdi>({op.error})</bdi>
+                    {operationError(op, t)} <bdi>({op.error})</bdi>
                   </Alert>
                 )}
                 {!!op.changes.length && (

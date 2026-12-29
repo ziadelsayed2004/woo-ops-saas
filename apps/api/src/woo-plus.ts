@@ -7,6 +7,7 @@ import {
   financePinSchema,
   plusCommand,
   plusDeleteReceipt,
+  plusDeleteSupport,
   plusHealth,
   plusInputs,
   plusListQuery,
@@ -422,6 +423,27 @@ export function registerWooPlus(app: Express, deps: Deps) {
     });
     if (saved.insertedOrUpdated !== items.length) throw Error('PLUS_UNAVAILABLE');
   }
+  const deleteRejection = async (ctx: AccountContext, check: () => void) => {
+    // INVALID_PAYLOAD also occurs on current plugins. Only trust a fresh read
+    // from the same store. A diagnostic failure must never replay the delete.
+    try {
+      check();
+      const { bridge: target } = setup.resolve(ctx);
+      const health = plusHealth.parse(await target.request('/health'));
+      check();
+      if (canonicalizeStoreUrl(health.storeUrl).href === target.storeUrl) {
+        const support = plusDeleteSupport(health.version);
+        if (support === 'unsupported')
+          return { code: 'PLUS_PLUGIN_OUTDATED', version: health.version };
+        if (support === 'supported')
+          return { code: 'PLUS_DELETE_INVALID', version: health.version };
+      }
+    } catch {
+      // Preserve the non-retryable rejection when the version is unavailable.
+    }
+    return { code: 'PLUS_DELETE_UNVERIFIED', version: null };
+  };
+
   const effect: ApiJobEffect = async (job, execution) => {
     const { operationId, connectionId, grantId } = jobPayload.parse(job.payload);
     const work = repo.work(job.accountId, connectionId, job.id, operationId);
@@ -442,6 +464,7 @@ export function registerWooPlus(app: Express, deps: Deps) {
       repo.owner(ctx);
       if (connectionFor(ctx) !== connectionId) throw Error('PLUS_STORE_MISMATCH');
     };
+    let pluginVersion: string | null = null;
     try {
       check();
       const { resource } = work;
@@ -474,15 +497,17 @@ export function registerWooPlus(app: Express, deps: Deps) {
           '/' + resource,
           { operationId, data },
           { context: ctx, connectionId },
-        ).catch((error: unknown) => {
-          // Earlier plugins reject the unknown action field before writing.
+        ).catch(async (error: unknown) => {
           if (
             deleting &&
             error instanceof BridgeError &&
             error.status === 422 &&
             error.message === 'INVALID_PAYLOAD'
-          )
-            throw new BridgeError(422, 'PLUS_PLUGIN_OUTDATED');
+          ) {
+            const rejection = await deleteRejection(ctx, check);
+            pluginVersion = rejection.version;
+            throw new BridgeError(422, rejection.code);
+          }
           throw error;
         });
         if (deleting) {
@@ -517,6 +542,7 @@ export function registerWooPlus(app: Express, deps: Deps) {
           code === 'PLUS_LOCKED' ||
           code === 'PLUS_STORE_MISMATCH' ||
           code === 'PLUS_INVALID_RESPONSE',
+        pluginVersion,
       );
       throw Error(code);
     }

@@ -363,6 +363,8 @@ test('Plus diagnostics keeps a server-managed connection read-only', async ({ pa
     connections: stores,
     connectionId: 'store-1',
   });
+  const plugin = page.getByText('CodzHub Woo Plus', { exact: true });
+  await expect(plugin.locator('..').getByText('1.0', { exact: true })).toBeVisible();
   await page.getByTestId('plus-tab-diagnostics').click();
   const panel = page.getByTestId('plus-setup');
   await expect(panel).toContainText('OPS server manages this connection');
@@ -789,12 +791,18 @@ test('a dropped delete response reuses the operation ID and an old plugin gives 
     (route) =>
       route.fulfill({
         status: 202,
-        json: { status: 'failed', error: 'PLUS_PLUGIN_OUTDATED', retryable: false },
+        json: {
+          status: 'failed',
+          error: 'PLUS_PLUGIN_OUTDATED',
+          pluginVersion: '1.0.2',
+          retryable: false,
+        },
       }),
     { times: 1 },
   );
   await confirm.click();
   await expect(dialog.getByRole('alert')).toContainText('1.0.3');
+  await expect(dialog.getByRole('alert')).toContainText('CodzHub Woo Plus 1.0.2');
   await expect(confirm).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -808,22 +816,35 @@ test('deletion failures show next steps and history retries require fresh confir
   const dialog = page.getByRole('dialog');
   const confirm = dialog.getByTestId('plus-confirm-delete');
   const button = page.getByTestId('plus-delete-media-4');
-  await page.route(
-    '**/api/v1/woo-plus/media',
-    (route) =>
-      route.fulfill({
-        status: 202,
-        json: { status: 'failed', error: 'MEDIA_IN_USE', retryable: false },
-      }),
-    { times: 1 },
-  );
-  await button.click();
-  await dialog.getByRole('checkbox').check();
-  await confirm.click();
-  await expect(dialog.getByRole('alert')).toContainText('still in use');
-  await expect(confirm).toBeDisabled();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
+  for (const [error, message] of [
+    ['MEDIA_IN_USE', 'still in use'],
+    ['PLUS_DELETE_INVALID', 'This plugin version supports deletion'],
+    ['PLUS_DELETE_UNVERIFIED', 'plugin version could not be verified'],
+  ] as const) {
+    await page.route(
+      '**/api/v1/woo-plus/media',
+      (route) =>
+        route.fulfill({
+          status: 202,
+          json: {
+            status: 'failed',
+            error,
+            pluginVersion: error === 'PLUS_DELETE_INVALID' ? '1.0.3' : undefined,
+            retryable: false,
+          },
+        }),
+      { times: 1 },
+    );
+    await button.click();
+    await dialog.getByRole('checkbox').check();
+    await confirm.click();
+    await expect(dialog.getByRole('alert')).toContainText(message);
+    if (error === 'PLUS_DELETE_INVALID')
+      await expect(dialog.getByRole('alert')).toContainText('CodzHub Woo Plus 1.0.3');
+    await expect(confirm).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
   failNext();
   await button.click();
   await dialog.getByRole('checkbox').check();
@@ -909,7 +930,20 @@ for (const [width, height, arabic, theme] of [
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
       await page.getByTestId('plus-tab-media').click();
-      await page.getByTestId('plus-delete-media-4').click();
+      const remove = page.getByTestId('plus-delete-media-4');
+      const card = page.locator('.plus-photo').filter({ has: remove });
+      await remove.hover();
+      await expect(card).toHaveCSS('overflow', 'hidden');
+      await expect(remove).toHaveCSS('border-bottom-left-radius', '0px');
+      await expect(card).toHaveCSS(
+        'border-color',
+        await remove.evaluate((b) => getComputedStyle(b).color),
+      );
+      await card.screenshot({
+        path: 'artifacts/T0999-media-' + width + '.png',
+        animations: 'disabled',
+      });
+      await remove.click();
       await fit('delete');
       await page.keyboard.press('Escape');
       expect(writes).toEqual([]);

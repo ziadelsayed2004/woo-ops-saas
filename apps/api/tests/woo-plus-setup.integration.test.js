@@ -2,20 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { BridgeError } from '../src/plus-bridge.ts';
-import { plusFixture, pin, storeUrl } from './woo-plus-fixture.js';
+import { health, plusFixture, pin, storeUrl } from './woo-plus-fixture.js';
 
 const makeToken = () => randomBytes(32).toString('hex');
-const health = {
-  version: '1.0.1',
-  wooVersion: '10',
-  wordpressVersion: '6',
-  storeUrl,
-  authorSource: '',
-  brandSource: '',
-  stockReady: true,
-  paymobAvailable: true,
-  warnings: [],
-};
 async function fixture(t, request) {
   const token = makeToken();
   const pairing = {

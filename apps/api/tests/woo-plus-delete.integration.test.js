@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeCatalogRecord, toCatalogItems } from '@woo-ops/connectors';
 import { BridgeError } from '../src/plus-bridge.ts';
-import { command, pin, plusFixture, product, term } from './woo-plus-fixture.js';
+import { command, health, pin, plusFixture, product, term } from './woo-plus-fixture.js';
 
 const resources = ['products', 'media', 'categories', 'authors', 'brands'];
 const deletion = { id: 12, version: 'v1', action: 'delete' };
@@ -219,7 +219,7 @@ test('deletion before first sync suppresses stale pages and allows a later Woo r
   assert.equal(store.listCatalog(ctx).totalCount, 8);
 });
 
-test('failed preconditions, protected records, old plugins and unrelated receipts leave the local catalog untouched', async (t) => {
+test('failed preconditions, protected records and unrelated receipts leave the local catalog untouched', async (t) => {
   let response;
   let posts = 0;
   const { store, ctx, owner, unlock, call, run } = await plusFixture(t, (route, body) => {
@@ -255,10 +255,55 @@ test('failed preconditions, protected records, old plugins and unrelated receipt
     response = new BridgeError(409, code);
     await reject(resource, deletion, code);
   }
-  response = new BridgeError(422, 'INVALID_PAYLOAD');
-  await reject('media', deletion, 'PLUS_PLUGIN_OUTDATED');
   for (response of [{ id: 12 }, { id: 12, deleted: false }, { id: 13, deleted: true }])
     await reject('products', deletion, 'PLUS_INVALID_RESPONSE', true);
+});
+
+test('delete rejection only recommends an upgrade for a verified old version on this store', async (t) => {
+  let reply;
+  const calls = [];
+  const { unlock, call, run } = await plusFixture(t, (route, body) => {
+    calls.push([route, !!body]);
+    if (route === '/health') {
+      if (reply instanceof Error) throw reply;
+      return reply;
+    }
+    if (body) throw new BridgeError(422, 'INVALID_PAYLOAD');
+    return detail('media');
+  });
+  await unlock();
+  for (const [response, expected] of [
+    [{ ...health, version: '1.0.2' }, 'PLUS_PLUGIN_OUTDATED'],
+    [{ ...health, version: '1.0.3' }, 'PLUS_DELETE_INVALID'],
+    [{ ...health, version: '1.0.10' }, 'PLUS_DELETE_INVALID'],
+    [{ ...health, storeUrl: 'https://other.example.test/' }, 'PLUS_DELETE_UNVERIFIED'],
+    [{ ...health, version: 'unknown' }, 'PLUS_DELETE_UNVERIFIED'],
+    [{ version: '1.0.2' }, 'PLUS_DELETE_UNVERIFIED'],
+    [new BridgeError(503, 'PLUS_UNAVAILABLE'), 'PLUS_DELETE_UNVERIFIED'],
+  ]) {
+    reply = response;
+    calls.length = 0;
+    const input = command(deletion);
+    await call('media', input);
+    await run();
+    const op = (await call('operations/' + input.operationId)).body;
+    assert.equal(op.status, 'failed');
+    assert.equal(op.error, expected);
+    assert.equal(
+      op.pluginVersion,
+      expected === 'PLUS_DELETE_UNVERIFIED' ? undefined : response.version,
+    );
+    assert.equal(op.retryable, false);
+    const history = (await call('operations')).body.items;
+    const recorded = history.find((row) => row.operationId === input.operationId);
+    assert.equal(recorded.pluginVersion, op.pluginVersion);
+    assert.equal(recorded.error, expected);
+    assert.deepEqual(calls, [
+      ['/media/12', false],
+      ['/media', true],
+      ['/health', false],
+    ]);
+  }
 });
 
 test('after lost delivery an interrupted delete recovers with the same command and no second detail fetch', async (t) => {

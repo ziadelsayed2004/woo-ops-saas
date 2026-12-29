@@ -79,7 +79,7 @@ type Row = {
 };
 type Change = { field: string; before: string; after: string };
 // Keep the target and intent after request_data is scrubbed, including for failed deletes.
-type Deletion = { action: 'delete'; targetId: number; changes: Change[] };
+type Deletion = { action: 'delete'; pluginVersion?: string; targetId: number; changes: Change[] };
 function readChanges(json: string) {
   const stored = JSON.parse(json) as Change[] | Deletion;
   return Array.isArray(stored) ? { changes: stored } : stored;
@@ -388,16 +388,36 @@ export class PlusRepository {
           .run(removed.changes, ctx.accountId, connection);
     })();
   }
-  finish(ctx: AccountContext, jobId: string, op: string, error: string | null, retryable: boolean) {
+  finish(
+    ctx: AccountContext,
+    jobId: string,
+    op: string,
+    error: string | null,
+    retryable: boolean,
+    pluginVersion: string | null = null,
+  ) {
     const now = new Date().toISOString();
     const status = error ? 'failed' : 'succeeded';
     this.db.transaction(() => {
       const saved = this.db
         .prepare(
-          `UPDATE plus_operations SET status=?,error=?,retryable=?,updated_at=?,request_data=CASE WHEN ? THEN request_data ELSE NULL END WHERE account_id=? AND operation_id=? AND job_id=? AND status='pending'
+          `UPDATE plus_operations SET status=?,error=?,retryable=?,updated_at=?,
+            changes=CASE WHEN ? IS NOT NULL AND json_extract(changes,'$.action')='delete' THEN json_set(changes,'$.pluginVersion',?) ELSE changes END,
+            request_data=CASE WHEN ? THEN request_data ELSE NULL END WHERE account_id=? AND operation_id=? AND job_id=? AND status='pending'
           RETURNING resource,connection_id,json_extract(changes,'$.action') AS action,json_extract(changes,'$.targetId') AS targetId`,
         )
-        .get(status, error, Number(retryable), now, Number(retryable), ctx.accountId, op, jobId);
+        .get(
+          status,
+          error,
+          Number(retryable),
+          now,
+          pluginVersion,
+          pluginVersion,
+          Number(retryable),
+          ctx.accountId,
+          op,
+          jobId,
+        );
       if (saved)
         this.db
           .prepare(

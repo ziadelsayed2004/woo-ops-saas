@@ -1364,6 +1364,8 @@
     "deleteMediaHelp": "WordPress will permanently delete this image and its sizes. Check any external links or custom pages that may use it.",
     "deleteAcknowledge": "I understand this file cannot be restored from the library.",
     "deleteUnavailable": "Update CodzHub Woo Plus on WordPress to version 1.0.3 or later to enable deletion.",
+    "deleteInvalid": "This plugin version supports deletion, but WordPress rejected the request data. Refresh the list and reopen the item. If this persists, check the connection status.",
+    "deleteUnverified": "WordPress rejected the delete request. The plugin version could not be verified. Open Connection status and check the connection.",
     "deleteDefault": "Choose a different default in WooCommerce before deleting this entry.",
     "deleteTermLinked": "Move linked products and child entries and remove menu links first. Check drafts and items in the Trash too.",
     "deleteMediaLinked": "This image is still in use. Unlink it from the products, galleries, categories or pages using it, save the changes, then retry.",

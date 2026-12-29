@@ -258,6 +258,13 @@ export const plusPairingInput = z.strictObject({
     .trim()
     .regex(/^[A-Za-z0-9_~+.\/-]{32,256}={0,2}$/),
 });
+// Delete commands were introduced in the 1.0.3 WordPress plugin.
+export function plusDeleteSupport(version: string) {
+  if (/^1\.0(?:\.[012])?$/u.test(version)) return 'unsupported';
+  if (/^[1-9]\d{0,5}\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})$/u.test(version)) return 'supported';
+  return 'unknown';
+}
+
 export const plusHealth = z.object({
   version: text,
   wooVersion: text,
