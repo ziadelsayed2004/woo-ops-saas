@@ -141,7 +141,14 @@ export function WorkspaceShell({
                           onNavigate(item.id);
                           if (mobile) setMobileOpen(false);
                         }}
-                        className={`workspace-shell__navigation-item ${item.id === 'finance' ? 'workspace-shell__navigation-item--finance' : ''} ${collapsed && !mobile ? 'workspace-shell__navigation-item--collapsed' : ''}`}
+                        className={[
+                          'workspace-shell__navigation-item',
+                          (item.id === 'finance' || item.id === 'woo-plus') &&
+                            `workspace-shell__navigation-item--featured workspace-shell__navigation-item--${item.id}`,
+                          collapsed && !mobile && 'workspace-shell__navigation-item--collapsed',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
                       >
                         <ListItemIcon
                           data-testid={`navigation-${item.id}-icon`}

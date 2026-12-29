@@ -104,27 +104,35 @@
   content: '';
 }
 
-.workspace-shell__navigation-item--finance.MuiListItemButton-root {
-  isolation: isolate;
-  margin-block: 5px;
-  color: var(--success);
-  background: color-mix(in srgb, var(--success) 8%, transparent);
+.workspace-shell__navigation-item--finance {
+  --navigation-accent: var(--success);
 }
 
-.workspace-shell__navigation-item--finance.MuiListItemButton-root:is(
+.workspace-shell__navigation-item--woo-plus {
+  --navigation-accent: var(--primary-hover);
+}
+
+.workspace-shell__navigation-item--featured.MuiListItemButton-root {
+  isolation: isolate;
+  margin-block: 5px;
+  color: var(--navigation-accent);
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.workspace-shell__navigation-item--featured.MuiListItemButton-root:is(
     :hover,
     .Mui-selected,
     .Mui-focusVisible
   ) {
-  color: var(--success);
-  background: color-mix(in srgb, var(--success) 14%, transparent);
+  color: var(--navigation-accent);
+  background-color: color-mix(in srgb, currentColor 14%, transparent);
 }
 
-.workspace-shell__navigation-item--finance.Mui-selected::before {
-  background-color: var(--success);
+.workspace-shell__navigation-item--featured.Mui-selected::before {
+  background-color: currentColor;
 }
 
-.workspace-shell__navigation-item--finance::after {
+.workspace-shell__navigation-item--featured::after {
   position: absolute;
   inset: 0;
   border: 1px solid transparent;
@@ -134,8 +142,22 @@
   transition: border-color var(--motion-selection) var(--ease-out);
 }
 
-.workspace-shell__navigation-item--finance:is(.Mui-selected, .Mui-focusVisible, :hover)::after {
-  border-color: color-mix(in srgb, var(--success) 52%, transparent);
+.workspace-shell__navigation-item--featured:is(.Mui-selected, :hover)::after {
+  border-color: color-mix(in srgb, currentColor 52%, transparent);
+}
+
+.workspace-shell__navigation-item--featured.Mui-focusVisible::after {
+  border: 2px solid currentColor;
+}
+
+.workspace-shell__plus-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  color: var(--on-primary);
+  background-color: var(--primary);
+  font: 700 0.68rem / 1.5 var(--font-number);
+  letter-spacing: 0.06em;
 }
 
 .workspace-shell__finance-sparkles.MuiSvgIcon-root {
@@ -155,8 +177,14 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .workspace-shell__navigation-item--finance.MuiListItemButton-root {
+  .workspace-shell__navigation-item--finance.MuiListItemButton-root,
+  .workspace-shell__plus-badge {
     animation: finance-navigation-pop 520ms var(--ease-out);
+  }
+
+  .workspace-shell__navigation-item--woo-plus:is(:hover, .Mui-focusVisible)
+    .workspace-shell__plus-badge {
+    animation-name: finance-navigation-pop, plus-badge-sparkle;
   }
 
   .workspace-shell__navigation-item--finance:is(:hover, .Mui-focusVisible)
@@ -164,7 +192,7 @@
     animation: finance-navigation-sparkle 600ms var(--ease-out);
   }
 
-  .workspace-shell__navigation-item--finance:is(.Mui-selected, :hover)::after {
+  .workspace-shell__navigation-item--featured:is(.Mui-selected, .Mui-focusVisible, :hover)::after {
     animation: finance-navigation-outline 440ms var(--ease-out);
   }
 }
@@ -188,6 +216,16 @@
   65% {
     opacity: 0.55;
     transform: scale(0.95);
+  }
+}
+
+@keyframes plus-badge-sparkle {
+  35% {
+    transform: translateY(-2px) scale(1.1) rotate(-4deg);
+  }
+
+  65% {
+    transform: scale(0.98) rotate(1deg);
   }
 }
 
@@ -395,14 +433,4 @@
     opacity: 0.72;
     transform: translateY(2px);
   }
-}
-
-.workspace-shell__plus-badge {
-  font: 800 0.68rem / 1.5 var(--font-number);
-  letter-spacing: 0.06em;
-  color: var(--primary);
-  background: var(--navigation-pill);
-  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  border-radius: var(--radius-pill);
-  padding: 1px 7px;
 }

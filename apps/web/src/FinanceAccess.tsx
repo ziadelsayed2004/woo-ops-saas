@@ -12,6 +12,8 @@ import {
   Stack,
   Typography,
 } from '@mui/material';
+import PlayCircleOutline from '@mui/icons-material/PlayCircleOutline';
+import LocalOfferOutlined from '@mui/icons-material/LocalOfferOutlined';
 import LockOutlined from '@mui/icons-material/LockOutlined';
 import CheckCircleOutline from '@mui/icons-material/CheckCircleOutline';
 import WhatsApp from '@mui/icons-material/WhatsApp';
@@ -94,6 +96,48 @@ export function SixDigitPin({
   );
 }
 
+export function TrialAndPlans({
+  locale,
+  disabled,
+  onTrial,
+  onPlans,
+}: {
+  locale: AppLocale;
+  disabled: boolean;
+  onTrial: () => void;
+  onPlans: () => void;
+}) {
+  const copy = getFinanceAccessCopy(locale);
+  return (
+    <Stack className="finance-access__trial">
+      <Typography variant="body2" color="text.secondary">
+        {copy.trialHint}
+      </Typography>
+      <div className="finance-access__options">
+        <Button
+          type="button"
+          variant="outlined"
+          startIcon={<PlayCircleOutline />}
+          onClick={onTrial}
+          disabled={disabled}
+        >
+          {copy.startTrial}
+        </Button>
+        <Button
+          type="button"
+          variant="outlined"
+          startIcon={<LocalOfferOutlined />}
+          aria-haspopup="dialog"
+          onClick={onPlans}
+          disabled={disabled}
+        >
+          {copy.viewPlans}
+        </Button>
+      </div>
+    </Stack>
+  );
+}
+
 export function FinancePin({
   locale,
   pin,
@@ -105,6 +149,7 @@ export function FinancePin({
   onPinChange,
   onUnlock,
   onTrial,
+  onPlans,
 }: {
   locale: AppLocale;
   pin: string;
@@ -116,6 +161,7 @@ export function FinancePin({
   onPinChange: (pin: string) => void;
   onUnlock: (event: FormEvent) => void;
   onTrial: () => void;
+  onPlans: () => void;
 }) {
   const copy = getFinanceAccessCopy(locale);
   const finance = (key: 'title' | 'pin' | 'lockedHint' | 'configuration' | 'unlock') =>
@@ -153,14 +199,12 @@ export function FinancePin({
       >
         {busy ? copy.checkingPin : finance('unlock')}
       </Button>
-      <Stack className="finance-access__trial">
-        <Typography variant="body2" color="text.secondary">
-          {copy.trialHint}
-        </Typography>
-        <Button variant="outlined" onClick={onTrial} disabled={busy || checking}>
-          {copy.startTrial}
-        </Button>
-      </Stack>
+      <TrialAndPlans
+        locale={locale}
+        disabled={busy || checking}
+        onTrial={onTrial}
+        onPlans={onPlans}
+      />
     </Paper>
   );
 }

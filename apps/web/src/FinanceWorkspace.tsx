@@ -504,27 +504,34 @@ export function FinanceWorkspace({
       {t('title')}
     </Typography>
   );
+  const plansDialog = (
+    <FinancePlansDialog locale={locale} open={plansOpen} onClose={() => setPlansOpen(false)} />
+  );
   if (locked && !preview) {
     return (
-      <FinancePin
-        locale={locale}
-        pin={pin}
-        invalid={error === 'invalidPin'}
-        checking={accessChecking}
-        busy={busy}
-        configured={configured}
-        error={error ? t(error) : undefined}
-        onPinChange={(next) => {
-          setPin(next);
-          if (error === 'invalidPin') setError(null);
-        }}
-        onUnlock={unlock}
-        onTrial={() => {
-          setPin('');
-          setError(null);
-          setTrial(true);
-        }}
-      />
+      <>
+        <FinancePin
+          locale={locale}
+          pin={pin}
+          invalid={error === 'invalidPin'}
+          checking={accessChecking}
+          busy={busy}
+          configured={configured}
+          error={error ? t(error) : undefined}
+          onPinChange={(next) => {
+            setPin(next);
+            if (error === 'invalidPin') setError(null);
+          }}
+          onUnlock={unlock}
+          onPlans={() => setPlansOpen(true)}
+          onTrial={() => {
+            setPin('');
+            setError(null);
+            setTrial(true);
+          }}
+        />
+        {plansDialog}
+      </>
     );
   }
 
@@ -1140,9 +1147,7 @@ export function FinanceWorkspace({
           {t('more')}
         </Button>
       )}
-      {preview && (
-        <FinancePlansDialog locale={locale} open={plansOpen} onClose={() => setPlansOpen(false)} />
-      )}
+      {preview && plansDialog}
       {!preview && editingGateway && (
         <FinanceGatewayDialog
           key={editingGateway.currency}

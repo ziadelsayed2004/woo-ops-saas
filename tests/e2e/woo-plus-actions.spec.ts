@@ -393,7 +393,7 @@ test('Plus preview exposes only two checkout plans and unlocks with a six-digit 
   await expect(modal.getByText(/Stock receipts, withdrawals.*product images/)).toBeVisible();
   for (const [plan, price] of [
     ['Monthly', '$75'],
-    ['Annual', '$500'],
+    ['Annual', '$600'],
   ] as const) {
     const offer = modal.getByRole('article').filter({ hasText: plan });
     await expect(offer.getByText(price, { exact: true })).toBeVisible();

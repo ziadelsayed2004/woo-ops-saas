@@ -19,7 +19,7 @@ import { useState, type ReactNode } from 'react';
 import { Alert, Button, LinearProgress, Paper, Typography } from '@mui/material';
 import StorefrontOutlined from '@mui/icons-material/StorefrontOutlined';
 import LockOutlined from '@mui/icons-material/LockOutlined';
-import { SixDigitPin, PIN_LENGTH, SubscriptionPlansDialog } from './FinanceAccess';
+import { SixDigitPin, PIN_LENGTH, SubscriptionPlansDialog, TrialAndPlans } from './FinanceAccess';
 import { usePinGrant, type StoreInventoryAccess } from './inventoryAccessSession';
 import {
   getWooPlusCopy,
@@ -119,20 +119,16 @@ export default function WooPlusWorkspace(props: PlusProps) {
           >
             {busy ? common.checkingPin : common.continue}
           </Button>
-          <div className="plus-actions">
-            <Button
-              variant="outlined"
-              onClick={() => {
-                setPin('');
-                setError(null);
-                setPreview(true);
-              }}
-              disabled={busy}
-            >
-              {copy.startTrial}
-            </Button>
-            <Button onClick={openPlans}>{copy.viewPlans}</Button>
-          </div>
+          <TrialAndPlans
+            locale={locale}
+            disabled={busy}
+            onTrial={() => {
+              setPin('');
+              setError(null);
+              setPreview(true);
+            }}
+            onPlans={openPlans}
+          />
         </Paper>
       ) : (
         <section className="plus-workspace" data-testid="woo-plus-workspace" data-preview={preview}>
@@ -184,7 +180,7 @@ export default function WooPlusWorkspace(props: PlusProps) {
         open={plans}
         onClose={() => setPlans(false)}
         id="woo-plus"
-        prices={{ monthly: 75, annual: 500 }}
+        prices={{ monthly: 75, annual: 600 }}
         copy={{
           ...copy,
           plansTitle: t.plansTitle,

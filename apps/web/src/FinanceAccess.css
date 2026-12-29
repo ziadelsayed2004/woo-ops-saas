@@ -84,6 +84,17 @@
   border-block-start: 1px solid var(--border);
 }
 
+.finance-access__options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+  gap: 10px;
+}
+
+.finance-access__options .MuiButton-root {
+  min-block-size: 44px;
+  padding-inline: 8px;
+}
+
 .finance-plans__backdrop.MuiBackdrop-root {
   background-color: rgb(15 23 42 / 52%);
 }

@@ -71,7 +71,42 @@ for (const [width, height] of viewports)
         await expect(page.locator('#plus-pin')).toBeVisible({ timeout: 25000 });
         await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
         await checkFit(page);
-        await page.locator('form .plus-actions button').first().click();
+        const viewPlans = page.getByRole('button', {
+          name: locale === 'ar' ? 'عرض الباقات' : 'View plans',
+          exact: true,
+        });
+        if (process.env.PLANS_SHOTS && [360, 1366].includes(width)) {
+          await page.evaluate(() => document.fonts.ready.then(() => true));
+          await page.screenshot({
+            path: 'artifacts/T0998-store-' + width + '-' + locale + '-' + theme + '.png',
+            animations: 'disabled',
+          });
+        }
+        if (width === 1366) {
+          const nav = page.getByTestId('navigation-woo-plus');
+          const badge = nav.locator('.workspace-shell__plus-badge');
+          await expect(nav).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await expect(badge).toHaveCSS('animation-name', 'finance-navigation-pop');
+          await nav.hover();
+          await expect(badge).toHaveCSS('animation-name', /plus-badge-sparkle/);
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await expect(badge).toHaveCSS('animation-name', 'none');
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
+        }
+        await viewPlans.click();
+        const offers = page.getByRole('dialog');
+        await expect(offers.getByText('$75', { exact: true })).toBeVisible();
+        await expect(offers.getByText('$600', { exact: true })).toBeVisible();
+        await checkFit(page);
+        await page.keyboard.press('Escape');
+        await expect(offers).toHaveCount(0);
+        await expect(viewPlans).toBeFocused();
+        await page
+          .getByRole('button', {
+            name: locale === 'ar' ? 'جرّب مجانًا' : 'Try for free',
+            exact: true,
+          })
+          .click();
         await expect(page.getByTestId('woo-plus-workspace')).toHaveAttribute(
           'data-preview',
           'true',
@@ -109,7 +144,7 @@ for (const [width, height] of viewports)
             const dialog = page.getByRole('dialog');
             await expect(dialog.getByRole('article')).toHaveCount(2);
             await expect(dialog.getByText('$75', { exact: true })).toBeVisible();
-            await expect(dialog.getByText('$500', { exact: true })).toBeVisible();
+            await expect(dialog.getByText('$600', { exact: true })).toBeVisible();
             await checkFit(page);
             if (shot)
               await page.screenshot({

@@ -386,6 +386,27 @@ for (const viewport of [
           : route.fulfill({ status: 403 });
       });
       await page.goto('/finance');
+      const plans = page.getByRole('dialog', { name: 'باقات المالية' });
+      const closePlans = async () => {
+        await expect(plans).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(plans).toBeHidden();
+      };
+      const pin = page.locator('#finance-pin');
+      await pin.fill('123456');
+      const viewPlans = page.getByRole('button', { name: 'عرض الباقات', exact: true });
+      if (process.env.PLANS_SHOTS)
+        await page.screenshot({
+          path: 'artifacts/T0998-finance-' + viewport.width + '.png',
+          animations: 'disabled',
+        });
+      await viewPlans.click();
+      await expect(plans.getByText('$50', { exact: true })).toBeVisible();
+      await expect(plans.getByText('$500', { exact: true })).toBeVisible();
+      await closePlans();
+      await expect(viewPlans).toBeFocused();
+      await expect(pin).toHaveValue('123456');
+      expect([...new Set(financeRequests)]).toEqual(['GET /api/v1/finance/status']);
       await page.getByRole('button', { name: 'جرّب مجانًا' }).click();
       const workspace = page.getByTestId('finance-workspace');
       await expect(workspace.getByText(/تجربة مجانية بأرقام تجريبية مموّهة/)).toBeVisible();
@@ -396,12 +417,6 @@ for (const viewport of [
         await expect(workspace.getByRole('tab', { name: tab })).toBeVisible();
       }
 
-      const plans = page.getByRole('dialog', { name: 'باقات المالية' });
-      const closePlans = async () => {
-        await expect(plans).toBeVisible();
-        await page.keyboard.press('Escape');
-        await expect(plans).toBeHidden();
-      };
       await workspace.getByRole('button', { name: 'تسجيل مصروف' }).click();
       await expect(plans).toBeVisible();
       await expect(page.locator('.finance-plans__backdrop')).toHaveCSS('backdrop-filter', 'none');
