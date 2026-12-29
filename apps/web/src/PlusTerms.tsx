@@ -6,7 +6,6 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
-  DialogTitle,
   LinearProgress,
   Paper,
   TextField,
@@ -27,7 +26,8 @@ import {
   type PlusCopy,
 } from './wooPlus';
 import { ImageList, TermPicker } from './PlusPickers';
-import { Pager, QueryState, Thumbnail } from './PlusCommon';
+import { PlusDelete } from './PlusDelete';
+import { Pager, PlusDialogTitle, QueryState, Thumbnail } from './PlusCommon';
 
 const emptyTerm: Term = {
   id: 0,
@@ -105,9 +105,11 @@ function TermEditor({ resource, initial, related, close }: TermEditorProps) {
       className="plus-dialog"
       onClose={cancel}
     >
-      <DialogTitle>{initial.id ? editLabel(t)[resource] : createLabel(t)[resource]}</DialogTitle>
+      <PlusDialogTitle onClose={cancel} disabled={mutation.busy}>
+        {initial.id ? editLabel(t)[resource] : createLabel(t)[resource]}
+      </PlusDialogTitle>
       <DialogContent>
-        <fieldset className="plus-grid plus-term-fields" disabled={mutation.busy}>
+        <fieldset className="plus-form plus-term-fields" disabled={mutation.busy}>
           <TextField
             autoFocus
             required
@@ -132,7 +134,7 @@ function TermEditor({ resource, initial, related, close }: TermEditorProps) {
             }}
           />
           {resource === 'categories' && (
-            <div>
+            <div className="plus-wide">
               <TermPicker
                 resource={resource}
                 label={t.parent}
@@ -150,6 +152,7 @@ function TermEditor({ resource, initial, related, close }: TermEditorProps) {
             </div>
           )}
           <TextField
+            className="plus-wide"
             label={resource === 'authors' ? t.authorBio : t.description}
             value={item.description}
             onChange={(e) => setItem({ ...item, description: e.target.value })}
@@ -159,14 +162,16 @@ function TermEditor({ resource, initial, related, close }: TermEditorProps) {
             maxRows={8}
             slotProps={{ htmlInput: { maxLength: 10000 } }}
           />
-          <strong>
-            {resource === 'authors' ? t.photo : resource === 'brands' ? t.logo : t.image}
-          </strong>
-          <ImageList
-            single
-            images={item.image ? [item.image] : []}
-            onChange={(images) => setItem({ ...item, image: images[0] ?? null })}
-          />
+          <div className="plus-wide plus-term-image">
+            <strong>
+              {resource === 'authors' ? t.photo : resource === 'brands' ? t.logo : t.image}
+            </strong>
+            <ImageList
+              single
+              images={item.image ? [item.image] : []}
+              onChange={(images) => setItem({ ...item, image: images[0] ?? null })}
+            />
+          </div>
         </fieldset>
       </DialogContent>
       {mutation.busy && <LinearProgress />}
@@ -262,7 +267,7 @@ export function PlusTerms({ resource, create, viewProducts }: TermsProps) {
                   {resource === 'categories' && <th>{t.parent}</th>}
                   <th>{resource === 'authors' ? t.authorBio : t.description}</th>
                   <th>{t.linkedProducts}</th>
-                  <th>{t.edit}</th>
+                  <th>{t.actions}</th>
                 </tr>
               </thead>
               <tbody>
@@ -299,13 +304,16 @@ export function PlusTerms({ resource, create, viewProducts }: TermsProps) {
                       </Button>
                     </td>
                     <td>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={() => (preview ? onPlans() : setEditor(item))}
-                      >
-                        {t.edit}
-                      </Button>
+                      <div className="plus-catalog-actions">
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={() => (preview ? onPlans() : setEditor(item))}
+                        >
+                          {t.edit}
+                        </Button>
+                        <PlusDelete resource={resource} item={item} />
+                      </div>
                     </td>
                   </tr>
                 ))}

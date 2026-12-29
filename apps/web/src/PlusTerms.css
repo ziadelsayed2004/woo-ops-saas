@@ -2,7 +2,13 @@
   border: 0;
   padding: 0;
   margin: 0;
-  gap: 18px;
+  align-items: start;
+}
+.plus-term-image {
+  display: grid;
+  gap: 10px;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 14px;
 }
 .plus-term-name {
   display: flex;

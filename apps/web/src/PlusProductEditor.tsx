@@ -7,7 +7,6 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
-  DialogTitle,
   FormControlLabel,
   LinearProgress,
   TextField,
@@ -27,16 +26,29 @@ import {
   uniqueOptions,
   stockLabels,
 } from './plusProduct';
-import { QueryState, Thumbnail } from './PlusCommon';
+import { PlusDialogTitle, QueryState, Thumbnail } from './PlusCommon';
 
 type EditProps = { item: Product; change: (patch: Partial<Product>) => void };
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({
+  title,
+  children,
+  action,
+  formClass = '',
+}: {
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+  formClass?: string;
+}) {
   return (
     <section className="plus-editor-section">
-      <Typography component="h3" variant="subtitle1">
-        {title}
-      </Typography>
-      <div className="plus-form">{children}</div>
+      <div className="plus-row">
+        <Typography component="h3" variant="subtitle1">
+          {title}
+        </Typography>
+        {action}
+      </div>
+      {children && <div className={'plus-form ' + formClass}>{children}</div>}
     </section>
   );
 }
@@ -53,9 +65,11 @@ function Flag({
 }) {
   return (
     <FormControlLabel
+      className="plus-editor-flag"
       label={label}
       control={
         <Checkbox
+          size="small"
           checked={checked}
           disabled={disabled}
           onChange={(e) => onChange(e.target.checked)}
@@ -98,8 +112,8 @@ function TextArea({
     });
   };
   return (
-    <div className="plus-wide plus-grid">
-      <div className="plus-actions">
+    <div className="plus-grid plus-editor-description">
+      <div className="plus-actions" role="group" aria-label={label}>
         <Button size="small" onClick={() => format('strong')}>
           <strong>{t.bold}</strong>
         </Button>
@@ -109,9 +123,6 @@ function TextArea({
         <Button size="small" onClick={() => format('h3')}>
           {t.heading}
         </Button>
-        <Typography variant="caption" color="text.secondary">
-          {t.formatHint}
-        </Typography>
       </div>
       <TextField
         size="small"
@@ -167,40 +178,9 @@ function ProductOptions({ item, change }: EditProps) {
   const variable = item.type === 'variable';
   return (
     <>
-      <Section title={t.attributes}>
-        {attributes.map((attr, index) => (
-          <div key={index} className="plus-wide plus-form plus-item">
-            <TextField
-              size="small"
-              required
-              label={t.name}
-              value={attr.name}
-              onChange={(e) => updateAttribute(index, { name: e.target.value })}
-            />
-            <TextField
-              size="small"
-              required
-              label={t.options}
-              helperText={t.optionExample}
-              value={attr.options.join(',')}
-              onChange={(e) => updateAttribute(index, { options: e.target.value.split(/[,،]/u) })}
-            />
-            {variable && (
-              <Flag
-                label={t.forVariation}
-                checked={attr.variation}
-                onChange={(variation) => updateAttribute(index, { variation })}
-              />
-            )}
-            <Button
-              color="error"
-              onClick={() => change({ attributes: attributes.filter((_, i) => i !== index) })}
-            >
-              {t.remove}
-            </Button>
-          </div>
-        ))}
-        <div className="plus-wide">
+      <Section
+        title={t.attributes}
+        action={
           <Button
             variant="outlined"
             disabled={attributes.length >= 40}
@@ -212,7 +192,43 @@ function ProductOptions({ item, change }: EditProps) {
           >
             {t.addAttribute}
           </Button>
-        </div>
+        }
+      >
+        {attributes.length > 0 &&
+          attributes.map((attr, index) => (
+            <div key={index} className="plus-wide plus-form plus-item">
+              <TextField
+                size="small"
+                required
+                label={t.name}
+                value={attr.name}
+                onChange={(e) => updateAttribute(index, { name: e.target.value })}
+              />
+              <TextField
+                size="small"
+                required
+                label={t.options}
+                helperText={t.optionExample}
+                value={attr.options.join(',')}
+                onChange={(e) => updateAttribute(index, { options: e.target.value.split(/[,،]/u) })}
+              />
+              <div className="plus-actions plus-wide">
+                {variable && (
+                  <Flag
+                    label={t.forVariation}
+                    checked={attr.variation}
+                    onChange={(variation) => updateAttribute(index, { variation })}
+                  />
+                )}
+                <Button
+                  color="error"
+                  onClick={() => change({ attributes: attributes.filter((_, i) => i !== index) })}
+                >
+                  {t.remove}
+                </Button>
+              </div>
+            </div>
+          ))}
       </Section>
       {variable && (
         <Section title={t.variations}>
@@ -223,9 +239,19 @@ function ProductOptions({ item, change }: EditProps) {
           )}
           {variations.map((row, index) => (
             <div key={row.id || 'new-' + index} className="plus-form plus-wide plus-item">
-              <strong className="plus-wide">
-                {t.variation} {index + 1}
-              </strong>
+              <div className="plus-wide plus-row">
+                <strong>
+                  {t.variation} {index + 1}
+                </strong>
+                {!row.id && (
+                  <Button
+                    color="error"
+                    onClick={() => change({ variations: variations.filter((_, i) => i !== index) })}
+                  >
+                    {t.remove}
+                  </Button>
+                )}
+              </div>
               {chosen.map((attr, i) => (
                 <Selector
                   key={i}
@@ -244,6 +270,7 @@ function ProductOptions({ item, change }: EditProps) {
                 required
                 label="SKU"
                 value={row.sku}
+                slotProps={{ htmlInput: { maxLength: 100, dir: 'ltr' } }}
                 onChange={(e) => updateVariation(index, { sku: e.target.value })}
               />
               <Flag
@@ -259,17 +286,10 @@ function ProductOptions({ item, change }: EditProps) {
               />
               <ImageList
                 single
+                unlinkLabel={t.removeFromProduct}
                 images={row.image ? [row.image] : []}
                 onChange={(images) => updateVariation(index, { image: images[0] ?? null })}
               />
-              {!row.id && (
-                <Button
-                  color="error"
-                  onClick={() => change({ variations: variations.filter((_, i) => i !== index) })}
-                >
-                  {t.remove}
-                </Button>
-              )}
             </div>
           ))}
           <div className="plus-wide">
@@ -292,7 +312,17 @@ function EditProduct({ item, change }: EditProps) {
   const variable = item.type === 'variable';
   return (
     <>
-      <Section title={t.details}>
+      <Section
+        title={t.details}
+        formClass="plus-editor-details"
+        action={
+          <Flag
+            label={t.featured}
+            checked={item.featured}
+            onChange={(featured) => change({ featured })}
+          />
+        }
+      >
         <TextField
           size="small"
           label={t.productName}
@@ -308,6 +338,13 @@ function EditProduct({ item, change }: EditProps) {
           value={item.sku}
           slotProps={{ htmlInput: { maxLength: 100, dir: 'ltr' } }}
           onChange={(e) => change({ sku: e.target.value })}
+        />
+        <TextField
+          size="small"
+          label={t.slug}
+          value={item.slug}
+          slotProps={{ htmlInput: { maxLength: 600, dir: 'ltr' } }}
+          onChange={(e) => change({ slug: e.target.value })}
         />
         <Selector
           disabled={!!item.id || !!item.variations.length}
@@ -325,12 +362,6 @@ function EditProduct({ item, change }: EditProps) {
             })
           }
         />
-        <TextField
-          size="small"
-          label={t.slug}
-          value={item.slug}
-          onChange={(e) => change({ slug: e.target.value })}
-        />
         <Selector
           label={t.status}
           value={item.status}
@@ -343,13 +374,19 @@ function EditProduct({ item, change }: EditProps) {
           options={visibilityLabels(t)}
           onChange={(visibility) => change({ visibility })}
         />
-        <Flag
-          label={t.featured}
-          checked={item.featured}
-          onChange={(featured) => change({ featured })}
-        />
       </Section>
-      <Section title={t.pricingStock}>
+      <Section
+        title={variable ? t.stock : t.pricingStock}
+        formClass="plus-editor-pricing"
+        action={
+          <Flag
+            disabled={!!item.id}
+            label={t.manageStock}
+            checked={item.manageStock}
+            onChange={(manageStock) => change({ manageStock })}
+          />
+        }
+      >
         {!variable && (
           <>
             <PriceFields item={item} required={item.status === 'publish'} change={change} />
@@ -358,7 +395,7 @@ function EditProduct({ item, change }: EditProps) {
                 key={field}
                 size="small"
                 type="date"
-                slotProps={{ inputLabel: { shrink: true } }}
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { dir: 'ltr' } }}
                 label={t[field]}
                 value={item[field]}
                 onChange={(e) => change({ [field]: e.target.value })}
@@ -366,29 +403,27 @@ function EditProduct({ item, change }: EditProps) {
             ))}
           </>
         )}
-        <Flag
-          disabled={!!item.id}
-          label={t.manageStock}
-          checked={item.manageStock}
-          onChange={(manageStock) => change({ manageStock })}
-        />
-        <Selector
-          label={t.backordersSetting}
-          value={item.backorders}
-          options={backorderLabels(t)}
-          onChange={(backorders) => change({ backorders })}
-        />
-        {item.id > 0 && (
-          <strong className="plus-wide">
-            {stockLabels(t)[item.stockStatus] || item.stockStatus}{' '}
-            {item.stockQuantity?.toLocaleString('en-US')}
-          </strong>
-        )}
-        <Typography variant="body2" color="text.secondary" className="plus-wide">
-          {t.stockHint}
-        </Typography>
+        <div className="plus-wide plus-editor-stock">
+          <Selector
+            label={t.backordersSetting}
+            value={item.backorders}
+            options={backorderLabels(t)}
+            onChange={(backorders) => change({ backorders })}
+          />
+          <div>
+            {item.id > 0 && (
+              <strong>
+                {stockLabels(t)[item.stockStatus] || item.stockStatus}{' '}
+                {item.stockQuantity?.toLocaleString('en-US')}
+              </strong>
+            )}
+            <Typography variant="body2" color="text.secondary">
+              {t.stockHint}
+            </Typography>
+          </div>
+        </div>
       </Section>
-      <Section title={t.categoriesBrands}>
+      <Section title={t.categoriesBrands} formClass="plus-editor-terms">
         {(['categories', 'authors', 'brands'] as const).map((resource) => (
           <TermPicker
             key={resource}
@@ -399,13 +434,22 @@ function EditProduct({ item, change }: EditProps) {
           />
         ))}
       </Section>
-      <Section title={t.gallery}>
-        <div className="plus-wide">
-          <ImageList images={item.images} onChange={(images) => change({ images })} />
-        </div>
-      </Section>
+      <section className="plus-editor-section">
+        <ImageList
+          images={item.images}
+          unlinkLabel={t.removeFromProduct}
+          onChange={(images) => change({ images })}
+        />
+      </section>
       <ProductOptions item={item} change={change} />
-      <Section title={t.description}>
+      <Section
+        title={t.description}
+        action={
+          <Typography variant="caption" color="text.secondary">
+            {t.formatHint}
+          </Typography>
+        }
+      >
         <TextArea
           label={t.shortDescription}
           maxLength={24000}
@@ -419,7 +463,7 @@ function EditProduct({ item, change }: EditProps) {
           onChange={(description) => change({ description })}
         />
       </Section>
-      <Section title={t.shipping}>
+      <Section title={t.shipping} formClass="plus-editor-shipping">
         {(['weight', 'length', 'width', 'height'] as const).map((field) => (
           <TextField
             key={field}
@@ -430,7 +474,6 @@ function EditProduct({ item, change }: EditProps) {
             onChange={(e) => change({ [field]: e.target.value.trim() })}
           />
         ))}
-        <QueryState query={shipping} />
         <Selector
           label={t.shippingClass}
           value={item.shippingClass}
@@ -441,6 +484,11 @@ function EditProduct({ item, change }: EditProps) {
           }}
           onChange={(shippingClass) => change({ shippingClass })}
         />
+        {(shipping.loading || shipping.error) && (
+          <div className="plus-wide">
+            <QueryState query={shipping} />
+          </div>
+        )}
       </Section>
     </>
   );
@@ -464,7 +512,7 @@ function ProductReview({ item, initial }: { item: Product; initial: Product }) {
         <bdi>{item.sku}</bdi>
         <bdi>{statusLabels(t)[item.status]}</bdi>
       </div>
-      <div className="plus-table" tabIndex={0}>
+      <div className="plus-table" tabIndex={0} role="region" aria-label={t.changes}>
         <table>
           <thead>
             <tr>
@@ -521,14 +569,15 @@ function ProductForm({ snapshot, close }: { snapshot: Product; close: () => void
   return (
     <Dialog
       open
-      className="plus-dialog plus-dialog-wide"
+      className="plus-dialog plus-dialog-wide plus-editor-dialog"
       fullWidth
-
       dir={locale === 'ar' ? 'rtl' : 'ltr'}
       onClose={cancel}
     >
-      <DialogTitle>{review ? t.review : item.id ? t.editProduct : t.newProduct}</DialogTitle>
-      <DialogContent key={review ? 'review' : 'edit'}>
+      <PlusDialogTitle onClose={cancel} disabled={mutation.busy}>
+        {review ? t.review : item.id ? t.editProduct : t.newProduct}
+      </PlusDialogTitle>
+      <DialogContent key={review ? 'review' : 'edit'} className="plus-editor-body">
         {review ? (
           <ProductReview item={item} initial={initial} />
         ) : (
@@ -541,7 +590,7 @@ function ProductForm({ snapshot, close }: { snapshot: Product; close: () => void
           />
         )}
       </DialogContent>
-      {mutation.busy && <LinearProgress />}
+      {mutation.busy && <LinearProgress aria-label={t.loading} />}
       {warning && <Alert severity="error">{warning}</Alert>}
       <DialogActions>
         <Button disabled={mutation.busy} onClick={cancel}>
@@ -583,13 +632,12 @@ export function PlusProductEditor({ productId, close }: { productId: number; clo
   return (
     <Dialog
       open
-      className="plus-dialog plus-dialog-wide"
+      className="plus-dialog plus-dialog-wide plus-editor-dialog"
       fullWidth
-
       dir={locale === 'ar' ? 'rtl' : 'ltr'}
       onClose={close}
     >
-      <DialogTitle>{t.editProduct}</DialogTitle>
+      <PlusDialogTitle onClose={close}>{t.editProduct}</PlusDialogTitle>
       <DialogContent>
         <QueryState query={query} />
       </DialogContent>

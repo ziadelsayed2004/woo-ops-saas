@@ -6,13 +6,15 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
-  DialogTitle,
   LinearProgress,
   Paper,
+  Skeleton,
   TextField,
   Typography,
 } from '@mui/material';
 import FileUploadOutlined from '@mui/icons-material/FileUploadOutlined';
+import Search from '@mui/icons-material/Search';
+import ImageSearchOutlined from '@mui/icons-material/ImageSearchOutlined';
 import {
   usePlus,
   useQuery,
@@ -22,7 +24,8 @@ import {
   type Media,
   type Page,
 } from './wooPlus';
-import { QueryState, Pager, Thumbnail } from './PlusCommon';
+import { PlusDialogTitle, QueryState, Pager, Thumbnail } from './PlusCommon';
+import { PlusDelete } from './PlusDelete';
 import { fileBase64, validateImage } from './plusFiles';
 
 function Preview({ file }: { file: File }) {
@@ -115,11 +118,13 @@ export function PlusUpload({ close }: { close: (uploaded: boolean) => void }) {
     <Dialog
       open
       fullWidth
-      className="plus-dialog"
+      className="plus-dialog plus-upload-dialog"
       dir={locale === 'ar' ? 'rtl' : 'ltr'}
       onClose={cancel}
     >
-      <DialogTitle>{t.upload}</DialogTitle>
+      <PlusDialogTitle onClose={cancel} disabled={busy}>
+        {t.upload}
+      </PlusDialogTitle>
       <DialogContent>
         <div className="plus-grid">
           <section
@@ -189,7 +194,7 @@ export function PlusUpload({ close }: { close: (uploaded: boolean) => void }) {
           </Typography>
         </div>
       </DialogContent>
-      {busy && <LinearProgress />}
+      {busy && <LinearProgress aria-label={progress || t.loading} />}
       {(error || mutation.error) && <Alert severity="warning">{error || mutation.error}</Alert>}
       <DialogActions>
         <Button disabled={busy} onClick={cancel}>
@@ -226,7 +231,9 @@ function EditAlt({ item, close }: { item: Media; close: () => void }) {
       dir={locale === 'ar' ? 'rtl' : 'ltr'}
       onClose={cancel}
     >
-      <DialogTitle>{t.editAlt}</DialogTitle>
+      <PlusDialogTitle onClose={cancel} disabled={mutation.busy}>
+        {t.editAlt}
+      </PlusDialogTitle>
       <DialogContent>
         <div className="plus-grid">
           <div className="plus-actions">
@@ -248,7 +255,7 @@ function EditAlt({ item, close }: { item: Media; close: () => void }) {
           {mutation.error && <Alert severity="error">{mutation.error}</Alert>}
         </div>
       </DialogContent>
-      {mutation.busy && <LinearProgress />}
+      {mutation.busy && <LinearProgress aria-label={t.loading} />}
       <DialogActions>
         <Button disabled={mutation.busy} onClick={cancel}>
           {t.cancel}
@@ -269,9 +276,11 @@ function EditAlt({ item, close }: { item: Media; close: () => void }) {
 export function PlusMedia({
   create = false,
   onChoose,
+  onClose,
 }: {
   create?: boolean;
   onChoose?: (item: Media) => void;
+  onClose?: () => void;
 }) {
   const { t, preview, onPlans } = usePlus();
   const [upload, setUpload] = useState(create && !preview);
@@ -285,24 +294,32 @@ export function PlusMedia({
       { id: 1, title: t.samplePhoto, alt: t.sampleBook, url: '', thumbnail: '', version: 'demo' },
     ]),
   );
+  const uploadButton = (
+    <Button
+      data-testid="plus-upload"
+      variant="contained"
+      startIcon={<FileUploadOutlined />}
+      onClick={() => (preview ? onPlans() : setUpload(true))}
+    >
+      {t.upload}
+    </Button>
+  );
+  const pager = query.data && (query.data.items.length > 0 || query.data.page > 1) && (
+    <Pager page={query.data} setPage={setPage} />
+  );
   return (
     <Paper
       variant={onChoose ? 'elevation' : 'outlined'}
-      className={onChoose ? 'plus-media-picker plus-grid' : 'plus-card'}
+      className={onChoose ? 'plus-media-picker' : 'plus-card'}
     >
-      <div className="plus-row">
-        {!onChoose && <Typography component="h2">{t.media}</Typography>}
-        <Button
-          data-testid="plus-upload"
-          variant="contained"
-          startIcon={<FileUploadOutlined />}
-          onClick={() => (preview ? onPlans() : setUpload(true))}
-        >
-          {t.upload}
-        </Button>
-      </div>
+      {!onChoose && (
+        <div className="plus-row">
+          <Typography component="h2">{t.media}</Typography>
+          {uploadButton}
+        </div>
+      )}
       <form
-        className="plus-picker-search"
+        className="plus-picker-search plus-media-search"
         onSubmit={(e) => {
           e.preventDefault();
           if (preview) return onPlans();
@@ -311,42 +328,72 @@ export function PlusMedia({
         }}
       >
         <TextField
-          label={t.search}
+          placeholder={t.search}
           size="small"
           value={text}
-          slotProps={{ htmlInput: { maxLength: 120 } }}
+          slotProps={{ htmlInput: { maxLength: 120, 'aria-label': t.search } }}
           onChange={(e) => setText(e.target.value)}
         />
-        <Button variant="outlined" type="submit">
-          {t.search}
+        <Button variant="outlined" type="submit" aria-label={t.search}>
+          <Search fontSize="small" />
+          <span>{t.search}</span>
         </Button>
+        {onChoose && uploadButton}
       </form>
-      <QueryState query={query} />
-      {query.data && (
-        <>
-          {!onChoose && (
-            <Typography variant="body2" color="text.secondary">
-              {t.imageAltHint}
-            </Typography>
-          )}
-          <div className="plus-photo-grid">
-            {query.data.items.map((item) => (
-              <Button
-                key={item.id}
-                data-testid={'plus-media-' + item.id}
-                variant="outlined"
-                onClick={() => (preview ? onPlans() : onChoose ? onChoose(item) : setEditor(item))}
-              >
-                <Thumbnail item={item} />
-                <bdi>{item.title || item.alt || '#' + item.id}</bdi>
-                <Typography variant="caption" color="text.secondary">
-                  {onChoose ? t.useImage : t.editAlt}
-                </Typography>
-              </Button>
+      {!onChoose && (
+        <Typography variant="body2" color="text.secondary">
+          {t.imageAltHint}
+        </Typography>
+      )}
+      <div
+        className="plus-media-results"
+        key={JSON.stringify([search, page])}
+        aria-busy={query.loading}
+      >
+        <QueryState query={query} />
+        {query.loading && !query.data && (
+          <div className="plus-photo-grid" aria-hidden="true">
+            {Array.from({ length: 8 }, (_, index) => (
+              <Skeleton key={index} variant="rounded" animation={false} />
             ))}
           </div>
-          <Pager page={query.data} setPage={setPage} />
-        </>
+        )}
+        {query.data && !query.data.items.length && query.data.page === 1 && (
+          <div className="plus-media-empty" role="status">
+            <ImageSearchOutlined fontSize="large" />
+            {t.noResults}
+          </div>
+        )}
+        {query.data && (
+          <div className="plus-photo-grid">
+            {query.data.items.map((item) => (
+              <div className="plus-photo" key={item.id}>
+                <Button
+                  data-testid={'plus-media-' + item.id}
+                  className="plus-photo-action"
+                  onClick={() =>
+                    preview ? onPlans() : onChoose ? onChoose(item) : setEditor(item)
+                  }
+                >
+                  <Thumbnail item={item} />
+                  <bdi title={item.title || item.alt}>
+                    {item.title || item.alt || '#' + item.id}
+                  </bdi>
+                  <Typography variant="caption">{onChoose ? t.useImage : t.editAlt}</Typography>
+                </Button>
+                {!onChoose && <PlusDelete resource="media" item={item} />}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {onChoose ? (
+        <DialogActions className="plus-media-actions">
+          {pager}
+          <Button onClick={onClose}>{t.close}</Button>
+        </DialogActions>
+      ) : (
+        pager
       )}
       {upload && (
         <PlusUpload

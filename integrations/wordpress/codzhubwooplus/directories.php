@@ -96,8 +96,38 @@ trait CodzHub_Directories {
 		return $rows;
 	}
 
-	private static function save_term( string $taxonomy, array $data ): array {
+	private static function lock_term( int $id, string $taxonomy ): int {
 		global $wpdb;
+		$tt = $wpdb->get_var( $wpdb->prepare( "SELECT tt.term_taxonomy_id FROM {$wpdb->terms} t
+			JOIN {$wpdb->term_taxonomy} tt ON t.term_id=tt.term_id
+			WHERE t.term_id=%d AND tt.taxonomy=%s FOR UPDATE", $id, $taxonomy ) );
+		self::check( ! $wpdb->last_error, 'PLUS_STORAGE_UNAVAILABLE', 503 );
+		self::check( $tt, 'TERM_NOT_FOUND', 404 );
+		clean_term_cache( $id, $taxonomy );
+		wp_cache_delete( $id, 'term_meta' );
+		return (int) $tt;
+	}
+
+	private static function delete_term( int $id, string $taxonomy, array $data ): void {
+		global $wpdb;
+		$tt = self::lock_term( $id, $taxonomy );
+		self::unchanged( $data, self::term( $id, $taxonomy ) );
+		self::check( $id !== (int) get_option( 'default_term_' . $taxonomy ), 'DEFAULT_TERM', 409 );
+		if ( 'product_cat' === $taxonomy ) {
+			self::check( ! in_array( (int) get_option( 'default_product_cat' ), array( $id, $tt ), true ), 'DEFAULT_TERM', 409 );
+		}
+		// Published counts miss drafts and trashed items. WordPress would silently
+		// detach relationships and reparent children during wp_delete_term().
+		self::require_no_rows( $wpdb->prepare( "SELECT 1 FROM {$wpdb->term_relationships}
+			WHERE term_taxonomy_id=%d LIMIT 1 FOR UPDATE", $tt ), 'TERM_IN_USE' );
+		self::require_no_rows( $wpdb->prepare( "SELECT 1 FROM {$wpdb->term_taxonomy}
+			WHERE parent=%d AND taxonomy=%s LIMIT 1 FOR UPDATE", $id, $taxonomy ), 'TERM_IN_USE' );
+		self::check_menu_links( $id, $taxonomy, 'TERM_IN_USE' );
+		self::check( true === wp_delete_term( $id, $taxonomy ), 'DELETE_REJECTED', 409 );
+		self::require_no_rows( $wpdb->prepare( "SELECT 1 FROM {$wpdb->term_taxonomy} WHERE term_taxonomy_id=%d", $tt ), 'DELETE_REJECTED' );
+	}
+
+	private static function save_term( string $taxonomy, array $data ): array {
 		self::fields( $data, array( 'id', 'version', 'name', 'slug', 'description', 'parent', 'imageId' ) );
 		$id = self::identifier( $data['id'] ?? 0 );
 		$name = sanitize_text_field( self::text( $data['name'] ?? '' ) );
@@ -105,9 +135,7 @@ trait CodzHub_Directories {
 		$image = self::identifier( $data['imageId'] ?? 0 );
 		self::check( '' !== $name && ( ! $image || self::image( $image ) ) );
 		if ( $id ) {
-			$wpdb->get_var( $wpdb->prepare( "SELECT term_id FROM {$wpdb->terms} WHERE term_id = %d FOR UPDATE", $id ) );
-			self::check( ! $wpdb->last_error, 'PLUS_STORAGE_UNAVAILABLE', 503 );
-			clean_term_cache( $id, $taxonomy );
+			self::lock_term( $id, $taxonomy );
 			$original = self::term( $id, $taxonomy );
 			self::unchanged( $data, $original );
 			self::check( ! isset( $data['imageId'] ) || $original['image'] || ! get_term_meta( $id, 'thumbnail_id', true ), 'UNSUPPORTED_MEDIA', 409 );

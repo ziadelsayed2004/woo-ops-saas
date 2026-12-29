@@ -1,16 +1,17 @@
 import { PlusMedia } from './PlusMedia';
 import './PlusPickers.css';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Autocomplete,
   Button,
   Dialog,
-  DialogActions,
   DialogContent,
-  DialogTitle,
   MenuItem,
   TextField,
+  Typography,
 } from '@mui/material';
+import AddPhotoAlternateOutlined from '@mui/icons-material/AddPhotoAlternateOutlined';
+import LinkOffOutlined from '@mui/icons-material/LinkOffOutlined';
 import {
   listPath,
   usePlus,
@@ -20,7 +21,7 @@ import {
   type Page,
   type Taxonomy,
 } from './wooPlus';
-import { Thumbnail } from './PlusCommon';
+import { PlusDialogTitle, Thumbnail } from './PlusCommon';
 
 export function Selector({
   label,
@@ -41,6 +42,7 @@ export function Selector({
       select
       size="small"
       label={label}
+      slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
       disabled={disabled}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -86,6 +88,10 @@ export function TermPicker({
       onClose={() => setOpen(false)}
       onInputChange={(_, next, reason) => setText(reason === 'input' ? next : '')}
       loading={query.loading}
+      loadingText={t.loading}
+      clearText={t.remove}
+      openText={t.select}
+      closeText={t.close}
       multiple={multiple}
       value={multiple ? value : (value[0] ?? null)}
       options={options}
@@ -112,17 +118,14 @@ function MediaPicker({
     <Dialog
       open
       fullWidth
-      className="plus-dialog plus-dialog-wide"
+      className="plus-dialog plus-dialog-wide plus-media-dialog"
       dir={locale === 'ar' ? 'rtl' : 'ltr'}
       onClose={onClose}
     >
-      <DialogTitle>{t.chooseImage}</DialogTitle>
+      <PlusDialogTitle onClose={onClose}>{t.chooseImage}</PlusDialogTitle>
       <DialogContent>
-        <PlusMedia onChoose={onChoose} />
+        <PlusMedia onChoose={onChoose} onClose={onClose} />
       </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>{t.close}</Button>
-      </DialogActions>
     </Dialog>
   );
 }
@@ -131,26 +134,58 @@ export function ImageList({
   images,
   onChange,
   single = false,
+  unlinkLabel,
 }: {
   images: Media[];
   onChange: (items: Media[]) => void;
   single?: boolean;
+  unlinkLabel?: string;
 }) {
   const { t } = usePlus();
   const [open, setOpen] = useState(false);
+  const choose = useRef<HTMLButtonElement>(null);
+  const unlinkButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const unlink = (index: number) => {
+    // Preserve keyboard focus when the unlink button disappears with its row.
+    (
+      unlinkButtons.current[index + 1] ??
+      unlinkButtons.current[index - 1] ??
+      choose.current
+    )?.focus();
+    onChange(images.filter((_, i) => i !== index));
+  };
   const move = (i: number, j: number) => {
     const next = images.slice();
     next.splice(j, 0, next.splice(i, 1)[0]!);
     onChange(next);
   };
   return (
-    <div className="plus-grid">
+    <div className="plus-grid plus-wide plus-image-list">
+      <div className="plus-row">
+        {!single && (
+          <Typography component="h3" variant="subtitle1">
+            {t.gallery}
+          </Typography>
+        )}
+        {images.length < 100 && (
+          <Button
+            ref={choose}
+            onClick={() => setOpen(true)}
+            variant="outlined"
+            startIcon={<AddPhotoAlternateOutlined />}
+          >
+            {t.chooseImage}
+          </Button>
+        )}
+      </div>
       {images.map((image, index) => (
-        <div className="plus-row" key={image.id}>
-          <div className="plus-actions">
+        <div className="plus-row plus-image-row" key={image.id}>
+          <div className="plus-image-info">
             <Thumbnail item={image} />
-            {!single && index === 0 && <strong>{t.mainImage}</strong>}
-            <bdi>{image.title || image.alt || '#' + image.id}</bdi>
+            <div>
+              {!single && index === 0 && <strong>{t.mainImage}</strong>}
+              <bdi>{image.title || image.alt || '#' + image.id}</bdi>
+            </div>
           </div>
           <div className="plus-actions">
             {index > 0 && (
@@ -169,22 +204,19 @@ export function ImageList({
               </Button>
             )}
             <Button
+              ref={(node) => {
+                unlinkButtons.current[index] = node;
+              }}
               size="small"
-              color="error"
-              onClick={() => onChange(images.filter((i) => i.id !== image.id))}
+              color="inherit"
+              startIcon={<LinkOffOutlined />}
+              onClick={() => unlink(index)}
             >
-              {t.remove}
+              {unlinkLabel || t.unlinkImage}
             </Button>
           </div>
         </div>
       ))}
-      {images.length < 100 && (
-        <div>
-          <Button onClick={() => setOpen(true)} variant="outlined">
-            {t.chooseImage}
-          </Button>
-        </div>
-      )}
       {open && (
         <MediaPicker
           onClose={() => setOpen(false)}

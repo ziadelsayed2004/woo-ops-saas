@@ -1,0 +1,45 @@
+.plus-catalog-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.plus-catalog-actions .MuiButton-root,
+.plus-delete-trigger.MuiButton-root {
+  min-height: 38px;
+}
+.plus-delete-trigger.MuiButton-root {
+  color: var(--danger);
+}
+.plus-delete-trigger.MuiButton-root:hover {
+  background-color: var(--danger-soft);
+}
+.plus-dialog.plus-delete-dialog .MuiDialog-paper {
+  max-inline-size: 460px;
+}
+.plus-delete-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.plus-delete-item .plus-thumb {
+  inline-size: 56px;
+  block-size: 64px;
+}
+.plus-delete-item img {
+  object-fit: contain;
+}
+.plus-delete-dialog .plus-delete-ack {
+  margin: 0;
+  align-items: start;
+}
+.plus-delete-ack .MuiTypography-root {
+  font-size: 0.9rem;
+  padding-block: 8px;
+}
+.plus-delete-dialog .MuiDialogActions-root .MuiButton-root {
+  min-height: 42px;
+}

@@ -114,12 +114,18 @@ const mediaInput = z.union([
     base64: z.string().min(12).max(5592408).base64(),
   }),
 ]);
+const deleteInput = z.strictObject({
+  id,
+  version: version.regex(/\S/),
+  action: z.literal('delete'),
+});
+const termCommand = z.union([deleteInput, termInput]);
 export const plusInputs = {
-  products: productInput,
-  categories: termInput,
-  authors: termInput,
-  brands: termInput,
-  media: mediaInput,
+  products: z.union([deleteInput, productInput]),
+  categories: termCommand,
+  authors: termCommand,
+  brands: termCommand,
+  media: z.union([deleteInput, mediaInput]),
 };
 export const plusResource = z.enum(['products', 'categories', 'authors', 'brands', 'media']);
 export type PlusResource = z.infer<typeof plusResource>;
@@ -280,3 +286,4 @@ export const plusOverview = z.object({
 });
 export const plusShipping = z.object({ items: z.array(z.object({ slug: text, name: text })) });
 export const plusReceipt = z.object({ id, version: version.optional() });
+export const plusDeleteReceipt = z.strictObject({ id, deleted: z.literal(true) });

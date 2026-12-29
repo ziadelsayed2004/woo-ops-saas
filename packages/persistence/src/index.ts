@@ -1,5 +1,10 @@
 import { SqliteDatabase } from './sqlite.js';
-import { plusMigration, plusSetupMigration, publicCatalogFilter } from './woo-plus.js';
+import {
+  effectiveCategories,
+  plusMigration,
+  plusSetupMigration,
+  publicCatalogFilter,
+} from './woo-plus.js';
 import { plusPaymentMigration } from './plus-paymob.js';
 export * from './plus-paymob.js';
 export { PlusRepository } from './woo-plus.js';
@@ -10771,6 +10776,12 @@ export class SqliteStore {
        AND (excluded.remote_modified_at IS NULL OR catalog_items.remote_modified_at IS NULL OR excluded.remote_modified_at >= catalog_items.remote_modified_at)
        AND (excluded.kind <> 'variation' OR excluded.sku IS NOT NULL OR catalog_items.sku IS NULL)`,
     );
+    // A stale page may contain previously unseen children of a recently trashed parent.
+    // A fresh restoration upserts the parent before its variations.
+    const removedParent = this.db.prepare(
+      `SELECT 1 FROM catalog_items WHERE account_id=? AND connection_id=? AND kind='product'
+       AND external_id=? AND remote_deleted_at IS NOT NULL`,
+    );
     const run = this.db.transaction(() => {
       let count = 0;
       // Replayed entries in one response are one Woo record, even if their display names changed.
@@ -10778,6 +10789,11 @@ export class SqliteStore {
         input.items.map((item) => [`${item.kind}:${item.externalId}`, item]),
       );
       for (const item of uniqueItems.values()) {
+        if (
+          item.kind === 'variation' &&
+          removedParent.get(context.accountId, input.connectionId, item.parentExternalId)
+        )
+          continue;
         if (item.sourceJson.length > 256 * 1024) throw new Error('CATALOG_SOURCE_TOO_LARGE');
         const source = JSON.parse(item.sourceJson) as {
           remoteModifiedAt?: unknown;
@@ -10880,21 +10896,12 @@ export class SqliteStore {
     }
     if (input.category) {
       if (input.category.length > 120) throw new Error('CATALOG_CATEGORY_INVALID');
-      clauses.push("LOWER(source_json) LIKE ? ESCAPE '\\'");
+      clauses.push(`LOWER(${effectiveCategories}) LIKE ? ESCAPE '\\'`);
       params.push(`%${escapeLike(input.category.toLowerCase())}%`);
     }
     const categoryIds = input.categoryIds ?? [];
     if (categoryIds.length > 20 || categoryIds.some((id) => !/^[1-9]\d{0,17}$/u.test(id)))
       throw new Error('CATALOG_CATEGORY_IDS_INVALID');
-    const effectiveCategories = `CASE WHEN catalog_items.kind = 'variation' THEN COALESCE(
-      (SELECT CASE WHEN json_valid(parent.source_json)
-         THEN json_extract(parent.source_json, '$.categories') END FROM catalog_items AS parent
-       WHERE parent.account_id = catalog_items.account_id
-         AND parent.connection_id = catalog_items.connection_id
-         AND parent.kind = 'product' AND parent.external_id = catalog_items.parent_external_id
-         AND parent.remote_deleted_at IS NULL LIMIT 1), '[]')
-       ELSE COALESCE(CASE WHEN json_valid(catalog_items.source_json)
-         THEN json_extract(catalog_items.source_json, '$.categories') END, '[]') END`;
     const selectedCategoryIds = [...new Set(categoryIds)];
     if (selectedCategoryIds.length > 0) {
       clauses.push(`(SELECT COUNT(DISTINCT CAST(json_extract(selected_category.value, '$.id') AS TEXT))

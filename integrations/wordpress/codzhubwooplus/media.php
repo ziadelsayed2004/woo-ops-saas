@@ -52,6 +52,68 @@ trait CodzHub_Media {
 		return self::page( $items, $query->found_posts, $page, $size );
 	}
 
+	private static function check_image_usage( int $id, string $file ): void {
+		global $wpdb;
+		$identity = array( get_option( 'site_icon' ), get_option( 'site_logo' ), get_theme_mod( 'custom_logo' ),
+			get_option( 'woocommerce_placeholder_image' ), get_option( 'woocommerce_email_header_image' ),
+			get_theme_mod( 'header_image' ), get_theme_mod( 'background_image' ) );
+		$name = wp_basename( $file );
+		foreach ( $identity as $value ) {
+			self::check( $id !== (int) $value && $name !== wp_basename( (string) $value ), 'MEDIA_IN_USE', 409 );
+		}
+		self::check_menu_links( $id, 'attachment', 'MEDIA_IN_USE' );
+		// Include variations, drafts, non-product covers and duplicate attachment records.
+		self::require_no_rows( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE
+			(meta_key='_thumbnail_id' AND meta_value=%s) OR
+			(meta_key='_product_image_gallery' AND FIND_IN_SET(%s,REPLACE(meta_value,' ',''))) OR
+			(meta_key='_wp_attached_file' AND meta_value=%s AND post_id<>%d) LIMIT 1",
+			(string) $id, (string) $id, $file, $id ), 'MEDIA_IN_USE' );
+		self::require_no_rows( $wpdb->prepare( "SELECT 1 FROM {$wpdb->termmeta}
+			WHERE meta_key IN ('thumbnail_id','_thumbnail_id') AND meta_value=%s LIMIT 1", (string) $id ), 'MEDIA_IN_USE' );
+
+		// Match image URLs (including resized copies), block attributes, classic
+		// galleries and attachment classes without treating e.g. ID 12 as 123.
+		$stem = preg_replace( '/-(scaled|rotated)$/', '', pathinfo( $name, PATHINFO_FILENAME ) );
+		$stems = array_unique( array( $stem, rawurlencode( $stem ) ) );
+		$filename = "(^|[/[:space:]\"'=])(" . implode( '|', array_map( 'preg_quote', $stems ) )
+			. ')(-(scaled|rotated))?(-[0-9]+x[0-9]+)?[.](jpe?g|png|webp)';
+		$gallery = "ids\"?[[:space:]]*[=:][[:space:]]*[\"'\\[]([0-9]+,[[:space:]]*)*";
+		$block = '"(id|mediaId|imageId)"[[:space:]]*:[[:space:]]*"?';
+		$pattern = $filename . '|(wp-image-|attachment[_-]|attachment_id=|' . $block . '|' . $gallery . ')' . $id . '([^0-9]|$)';
+		self::require_no_rows( $wpdb->prepare( "SELECT 1 FROM {$wpdb->posts}
+			WHERE ID<>%d AND post_type<>'revision' AND (post_content REGEXP %s OR post_excerpt REGEXP %s) LIMIT 1",
+			$id, $pattern, $pattern ), 'MEDIA_IN_USE' );
+		self::require_no_rows( $wpdb->prepare( "SELECT 1 FROM {$wpdb->term_taxonomy}
+			WHERE description REGEXP %s LIMIT 1", $pattern ), 'MEDIA_IN_USE' );
+	}
+
+	private static function delete_image( int $id, array $data, array &$files ): void {
+		global $wpdb;
+		self::check( self::sql( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts}
+			WHERE ID=%d AND post_type='attachment' FOR UPDATE", $id ) ), 'MEDIA_NOT_FOUND', 404 );
+		clean_post_cache( $id );
+		$image = self::image( $id );
+		self::check( $image && wp_attachment_is_image( $id ), 'MEDIA_NOT_FOUND', 404 );
+		self::unchanged( $data, $image );
+		$file = get_post_meta( $id, '_wp_attached_file', true );
+		self::check( is_string( $file ) && wp_check_filetype( $file, self::MIME )['type'] === get_post_mime_type( $id ), 'UNSUPPORTED_MEDIA', 409 );
+		self::check_image_usage( $id, $file );
+
+		// A database rollback cannot restore files. Capture WordPress's original
+		// and generated paths and let the transaction owner unlink after COMMIT.
+		$defer = static function ( $path ) use ( &$files ) {
+			$files[] = $path;
+			return '';
+		};
+		add_filter( 'wp_delete_file', $defer, PHP_INT_MIN );
+		try {
+			self::check( wp_delete_attachment( $id, true ) instanceof WP_Post, 'DELETE_REJECTED', 409 );
+		} finally {
+			remove_filter( 'wp_delete_file', $defer, PHP_INT_MIN );
+		}
+		self::require_no_rows( $wpdb->prepare( "SELECT 1 FROM {$wpdb->posts} WHERE ID=%d", $id ), 'DELETE_REJECTED' );
+	}
+
 	private static function save_media( array $data ): array {
 		$alt = sanitize_text_field( self::text( $data['alt'] ?? '', 500 ) );
 		if ( isset( $data['id'] ) ) {

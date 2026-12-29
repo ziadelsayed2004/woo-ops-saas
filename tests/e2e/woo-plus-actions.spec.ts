@@ -50,6 +50,7 @@ async function mockPlus(page: Page, locked = false, setup?: PlusSetupInfo, arabi
   const inquiries: string[] = [];
   let dropNext = false;
   let failNext = false;
+  const deleted = new Set<string>();
   await page.addInitScript(
     (locale) => {
       document.cookie = 'woo_ops_csrf=test-csrf; path=/';
@@ -215,7 +216,12 @@ async function mockPlus(page: Page, locked = false, setup?: PlusSetupInfo, arabi
     if (key === 'products/45') return json(product);
     if (!['products', 'categories', 'authors', 'brands', 'media'].includes(key))
       return json({}, 404);
-    if (!post) return json(paged([key === 'products' ? product : key === 'media' ? media : term]));
+    if (!post)
+      return json(
+        paged(
+          deleted.has(key) ? [] : [key === 'products' ? product : key === 'media' ? media : term],
+        ),
+      );
     const { operationId, data } = req.postDataJSON();
     writes.push({ resource: key, operationId, data });
     if (dropNext) {
@@ -226,7 +232,8 @@ async function mockPlus(page: Page, locked = false, setup?: PlusSetupInfo, arabi
       operationId,
       resource: key,
       id: data.id ?? 89,
-      summary: 'Save ' + key,
+      summary: data.action === 'delete' ? '#' + data.id : 'Save ' + key,
+      ...(data.action === 'delete' && { action: 'delete' as const }),
       status: 'succeeded',
       changes: [],
       actor: 'Operator',
@@ -243,7 +250,8 @@ async function mockPlus(page: Page, locked = false, setup?: PlusSetupInfo, arabi
       return json(op, 202);
     }
     operations.push(op);
-    if (key === 'products' && data.id) product.name = data.name;
+    if (data.action === 'delete') deleted.add(key);
+    else if (key === 'products' && data.id) product.name = data.name;
     return json({ ...op, status: key === 'products' ? 'pending' : 'succeeded' }, 202);
   });
   await page.goto('/woo-plus');
@@ -254,6 +262,7 @@ async function mockPlus(page: Page, locked = false, setup?: PlusSetupInfo, arabi
     calls,
     writes,
     inquiries,
+    term,
     failNext: () => {
       failNext = true;
     },
@@ -357,6 +366,7 @@ test('Plus diagnostics keeps a server-managed connection read-only', async ({ pa
   await page.getByTestId('plus-tab-diagnostics').click();
   const panel = page.getByTestId('plus-setup');
   await expect(panel).toContainText('OPS server manages this connection');
+  await expect(page.getByText(/Update CodzHub Woo Plus on WordPress/)).toBeVisible();
   await expect(panel.locator('input')).toHaveCount(0);
   expect(calls).not.toContain('setup');
 });
@@ -393,6 +403,9 @@ test('Plus preview exposes only two checkout plans and unlocks with a six-digit 
     expect(link.searchParams.get('text')).toContain(plan);
     expect(link.searchParams.get('text')).toContain(price);
   }
+  await modal.getByRole('button', { name: 'Close' }).click();
+  await page.getByTestId('plus-delete-products-1').click();
+  await expect(modal).toBeVisible();
   await modal.getByRole('button', { name: 'Close' }).click();
   await page.getByTestId('plus-tab-paymob').click();
   await page.getByRole('button', { name: 'Download Excel' }).click();
@@ -675,7 +688,7 @@ for (const width of [360, 1366]) {
       await page.getByTestId('plus-tab-products').click();
       const panel = page.locator('#plus-panel-products');
       const alert = panel.getByRole('alert');
-      await expect(alert).toContainText('1.0.2');
+      await expect(alert).toContainText('1.0.3');
       const retry = alert.getByRole('button');
       await expect(retry).toBeVisible();
       const textRect = await alert.locator('.MuiAlert-message').boundingBox();
@@ -695,8 +708,210 @@ for (const width of [360, 1366]) {
       await retry.click();
       await expect(alert).toHaveCount(0);
       await expect(panel.getByRole('table')).toContainText('Chemistry');
-      await expect(panel.locator('tbody button')).toHaveCount(1);
+      await expect(panel.locator('tbody button')).toHaveCount(2);
+      await expect(panel.getByTestId('plus-delete-products-45')).toBeVisible();
       expect(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1)).toBeTruthy();
+      expect(writes).toEqual([]);
+    },
+  );
+}
+
+test('only confirmed versioned catalog deletions reach the store and refresh the list', async ({
+  page,
+}) => {
+  const { writes, term } = await mockPlus(page);
+  const dialog = page.getByRole('dialog');
+  const confirm = dialog.getByTestId('plus-confirm-delete');
+  await page.getByTestId('plus-tab-categories').click();
+  await page.getByTestId('plus-delete-categories-12').click();
+  await expect(confirm).toBeDisabled();
+  await expect(dialog.getByRole('alert')).toContainText('linked products');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(writes).toEqual([]);
+  term.count = 0;
+  for (const [resource, id, version, name] of [
+    ['products', 45, 'first', 'Chemistry'],
+    ['categories', 12, 'v1', 'Primary'],
+    ['brands', 12, 'v1', 'Primary'],
+    ['authors', 12, 'v1', 'Primary'],
+    ['media', 4, 'media-v1', 'Workbook'],
+  ] as const) {
+    await page.getByTestId('plus-tab-' + resource).click();
+    const button = page.getByTestId('plus-delete-' + resource + '-' + id);
+    const n = writes.length;
+    await button.click();
+    await expect(dialog).toContainText(name);
+    await expect(dialog).toContainText('#' + id);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toHaveLength(n);
+    await button.click();
+    if (resource === 'media') {
+      await expect(confirm).toBeDisabled();
+      await dialog.getByRole('checkbox').check();
+    }
+    if (resource === 'products') await expect(confirm).toHaveText('Move to Trash');
+    else await expect(confirm).toHaveText('Delete permanently');
+    await confirm.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(button).toHaveCount(0);
+    expect(writes).toHaveLength(n + 1);
+    expect(writes.at(-1)?.resource).toBe(resource);
+    expect(writes.at(-1)?.data).toEqual({ id, version, action: 'delete' });
+  }
+  await page.getByTestId('plus-tab-history').click();
+  await expect(page.getByText('Move product to Trash', { exact: false })).toBeVisible();
+  await expect(page.getByText('Delete image from library', { exact: false })).toBeVisible();
+});
+
+test('a dropped delete response reuses the operation ID and an old plugin gives upgrade instructions', async ({
+  page,
+}) => {
+  const { dropNext, writes, term } = await mockPlus(page);
+  term.count = 0;
+  await page.getByTestId('plus-tab-brands').click();
+  await page.getByTestId('plus-delete-brands-12').click();
+  const dialog = page.getByRole('dialog');
+  const confirm = dialog.getByTestId('plus-confirm-delete');
+  dropNext();
+  await confirm.click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+
+  await page.getByTestId('plus-tab-products').click();
+  await page.getByTestId('plus-delete-products-45').click();
+  await page.route(
+    '**/api/v1/woo-plus/products',
+    (route) =>
+      route.fulfill({
+        status: 202,
+        json: { status: 'failed', error: 'PLUS_PLUGIN_OUTDATED', retryable: false },
+      }),
+    { times: 1 },
+  );
+  await confirm.click();
+  await expect(dialog.getByRole('alert')).toContainText('1.0.3');
+  await expect(confirm).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('deletion failures show next steps and history retries require fresh confirmation', async ({
+  page,
+}) => {
+  const { calls, writes, failNext } = await mockPlus(page);
+  await page.getByTestId('plus-tab-media').click();
+  const dialog = page.getByRole('dialog');
+  const confirm = dialog.getByTestId('plus-confirm-delete');
+  const button = page.getByTestId('plus-delete-media-4');
+  await page.route(
+    '**/api/v1/woo-plus/media',
+    (route) =>
+      route.fulfill({
+        status: 202,
+        json: { status: 'failed', error: 'MEDIA_IN_USE', retryable: false },
+      }),
+    { times: 1 },
+  );
+  await button.click();
+  await dialog.getByRole('checkbox').check();
+  await confirm.click();
+  await expect(dialog.getByRole('alert')).toContainText('still in use');
+  await expect(confirm).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  failNext();
+  await button.click();
+  await dialog.getByRole('checkbox').check();
+  await confirm.click();
+  await expect(dialog.getByRole('alert')).toContainText('Unable to reach the store');
+  await page.keyboard.press('Escape');
+  await page.getByTestId('plus-tab-history').click();
+  await page.getByRole('button', { name: /Retry this operation/ }).click();
+  const retry = 'operations/' + writes[0]!.operationId + '/retry';
+  expect(calls).not.toContain(retry);
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('checkbox').check();
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible();
+  expect(calls.filter((key) => key === retry)).toHaveLength(1);
+  expect(writes).toHaveLength(1);
+});
+
+for (const [width, height, arabic, theme] of [
+  [360, 740, true, 'light'],
+  [390, 844, false, 'dark'],
+  [768, 900, true, 'dark'],
+  [1366, 768, true, 'light'],
+  [1440, 900, false, 'light'],
+] as const) {
+  test(
+    'catalog dialogs fit and preserve selections at ' + width + ' ' + theme,
+    async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((mode) => localStorage.setItem('codzhub-ops-theme', mode), theme);
+      const { writes } = await mockPlus(page, false, undefined, arabic);
+      const dialog = page.getByRole('dialog').last();
+      const fit = async (name: string) => {
+        await expect(dialog).toBeVisible();
+        await expect(dialog.locator('.MuiDialogActions-root')).toBeInViewport({ ratio: 0.98 });
+        await expect(dialog.locator('.MuiDialogTitle-root')).toBeInViewport();
+        expect(
+          await dialog.evaluate((node) => {
+            const rect = node.getBoundingClientRect();
+            return (
+              rect.left >= 0 &&
+              rect.right <= innerWidth + 1 &&
+              rect.top >= 0 &&
+              rect.bottom <= innerHeight + 1 &&
+              [
+                node,
+                ...node.querySelectorAll(
+                  '.MuiDialogContent-root,.MuiDialogActions-root,.MuiInputLabel-root',
+                ),
+              ].every((n) => n.scrollWidth <= n.clientWidth + 1)
+            );
+          }),
+        ).toBeTruthy();
+        await page.screenshot({
+          path: 'artifacts/T0997-' + name + '-' + width + '.png',
+          animations: 'disabled',
+        });
+      };
+      await page.getByTestId('plus-tab-products').click();
+      await page.getByTestId('plus-new-product').click();
+      await dialog.getByRole('textbox', { name: 'SKU' }).fill('BOOK-12');
+      await fit('product');
+      await dialog
+        .getByRole('button', { name: arabic ? 'اختيار صورة' : 'Choose image' })
+        .first()
+        .click();
+      await expect(page.getByTestId('plus-media-4')).toBeVisible();
+      await expect(page.getByTestId('plus-delete-media-4')).toHaveCount(0);
+      await fit('picker');
+      await page.getByTestId('plus-media-4').click();
+      await expect(dialog.getByRole('textbox', { name: 'SKU' })).toHaveValue('BOOK-12');
+      await dialog
+        .getByRole('button', { name: arabic ? 'إزالة من المنتج' : 'Remove from product' })
+        .first()
+        .click();
+      page.once('dialog', (d) => d.accept());
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await page.getByTestId('plus-tab-categories').click();
+      await page.getByTestId('plus-new-categories').click();
+      await fit('category');
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await page.getByTestId('plus-tab-media').click();
+      await page.getByTestId('plus-delete-media-4').click();
+      await fit('delete');
+      await page.keyboard.press('Escape');
       expect(writes).toEqual([]);
     },
   );

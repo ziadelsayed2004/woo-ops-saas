@@ -439,8 +439,36 @@ trait CodzHub_Products {
 		return $children;
 	}
 
-	private static function save_product( array $data ): array {
+	private static function lock_product( int $id ): array {
 		global $wpdb;
+		$locked = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE ID=%d OR (post_parent=%d AND post_type='product_variation') ORDER BY ID FOR UPDATE", $id, $id ) );
+		self::check( ! $wpdb->last_error, 'PLUS_STORAGE_UNAVAILABLE', 503 );
+		self::check( $locked, 'PRODUCT_NOT_FOUND', 404 );
+		foreach ( $locked as $locked_id ) {
+			clean_post_cache( $locked_id );
+			WC_Cache_Helper::invalidate_cache_group( 'product_' . $locked_id );
+		}
+		return array_map( 'intval', $locked );
+	}
+
+	private static function trash_product( int $id, array $data ): void {
+		global $wpdb;
+		$locked = self::lock_product( $id );
+		$item = self::load_product( $id );
+		self::check( $item->is_type( array( 'simple', 'variable' ) ), 'UNSUPPORTED_PRODUCT_TYPE' );
+		self::unchanged( $data, self::product( $item ) );
+		// WordPress permanently deletes posts when its trash retention is zero.
+		self::check( defined( 'EMPTY_TRASH_DAYS' ) && (int) EMPTY_TRASH_DAYS > 0, 'TRASH_DISABLED', 409 );
+		self::$touched = $locked;
+		self::check( true === $item->delete( false ), 'DELETE_REJECTED', 409 );
+		// WooCommerce may report success even if a trash filter vetoes a child.
+		$ids = implode( ',', $locked );
+		$trashed = $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE ID IN ($ids) AND post_status='trash'" );
+		self::check( ! $wpdb->last_error, 'PLUS_STORAGE_UNAVAILABLE', 503 );
+		self::check( (int) $trashed === count( $locked ), 'DELETE_REJECTED', 409 );
+	}
+
+	private static function save_product( array $data ): array {
 		self::fields( $data, array(
 			'id', 'version', 'name', 'sku', 'slug', 'type', 'status', 'description', 'shortDescription', 'regularPrice',
 			'salePrice', 'saleFrom', 'saleTo', 'weight', 'length', 'width', 'height', 'shippingClass', 'visibility',
@@ -452,12 +480,7 @@ trait CodzHub_Products {
 		$published = 'publish' === $status;
 		self::check( in_array( $type, array( 'simple', 'variable' ), true ) && in_array( $status, self::STATUS, true ) );
 		if ( $id ) {
-			$locked = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE ID=%d OR (post_parent=%d AND post_type='product_variation') ORDER BY ID FOR UPDATE", $id, $id ) );
-			self::check( $locked && ! $wpdb->last_error, 'PRODUCT_NOT_FOUND', 404 );
-			foreach ( $locked as $locked_id ) {
-				clean_post_cache( $locked_id );
-				WC_Cache_Helper::invalidate_cache_group( 'product_' . $locked_id );
-			}
+			self::lock_product( $id );
 			$item = self::load_product( $id );
 			self::check( $type === $item->get_type(), 'UNSUPPORTED_PRODUCT_TYPE' );
 			self::unchanged( $data, self::product( $item ) );

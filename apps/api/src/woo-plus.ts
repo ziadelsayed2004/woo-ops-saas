@@ -6,6 +6,7 @@ import { canonicalizeStoreUrl, normalizeCatalogRecord, toCatalogItems } from '@w
 import {
   financePinSchema,
   plusCommand,
+  plusDeleteReceipt,
   plusHealth,
   plusInputs,
   plusListQuery,
@@ -445,6 +446,7 @@ export function registerWooPlus(app: Express, deps: Deps) {
       check();
       const { resource } = work;
       const data = plusInputs[resource].parse(work.data);
+      const deleting = 'action' in data;
       let id = work.id;
       if (id === null) {
         if (!work.inspected) {
@@ -456,20 +458,48 @@ export function registerWooPlus(app: Express, deps: Deps) {
                     connectionId,
                   }),
                 )
-              : {};
-          repo.recordChanges(ctx, job.id, changes(old, data));
+              : null;
+          if (deleting) {
+            if (!old || old.id !== data.id) throw Error('PLUS_INVALID_RESPONSE');
+            if (old.version !== data.version) throw new BridgeError(409, 'STALE_VERSION');
+            repo.recordDeleteTarget(ctx, job.id, data.id, 'name' in old ? old.name : old.title);
+          } else {
+            repo.recordChanges(ctx, job.id, changes(old ?? {}, data));
+          }
         }
         check();
         // Reuse the exact command on uncertain delivery. WordPress verifies its hash
         // before returning a stored receipt, including after a crash before recordReceipt.
-        const result = plusReceipt.parse(
-          await bridge('/' + resource, { operationId, data }, { context: ctx, connectionId }),
-        );
-        id = result.id;
+        const result = await bridge(
+          '/' + resource,
+          { operationId, data },
+          { context: ctx, connectionId },
+        ).catch((error: unknown) => {
+          // Earlier plugins reject the unknown action field before writing.
+          if (
+            deleting &&
+            error instanceof BridgeError &&
+            error.status === 422 &&
+            error.message === 'INVALID_PAYLOAD'
+          )
+            throw new BridgeError(422, 'PLUS_PLUGIN_OUTDATED');
+          throw error;
+        });
+        if (deleting) {
+          const receipt = plusDeleteReceipt.safeParse(result);
+          if (!receipt.success || receipt.data.id !== data.id) throw Error('PLUS_INVALID_RESPONSE');
+          id = receipt.data.id;
+        } else {
+          id = plusReceipt.parse(result).id;
+        }
         repo.recordReceipt(ctx, job.id, id);
       }
-      check();
-      await refresh(ctx, connectionId, resource, id);
+      // A confirmed delete needs no further store access. An intervening lock
+      // must not turn a committed deletion into a failed operation.
+      if (!deleting) {
+        check();
+        await refresh(ctx, connectionId, resource, id);
+      }
       repo.finish(ctx, job.id, operationId, null, false);
     } catch (error) {
       const code = codeOf(error);
@@ -483,7 +513,10 @@ export function registerWooPlus(app: Express, deps: Deps) {
         job.id,
         operationId,
         code,
-        transient || code === 'PLUS_LOCKED' || code === 'PLUS_STORE_MISMATCH',
+        transient ||
+          code === 'PLUS_LOCKED' ||
+          code === 'PLUS_STORE_MISMATCH' ||
+          code === 'PLUS_INVALID_RESPONSE',
       );
       throw Error(code);
     }

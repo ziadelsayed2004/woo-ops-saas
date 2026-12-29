@@ -100,12 +100,13 @@ test('offline HTTP round trip between the API runner, SQLite and the installed W
   console.log('WP', health.wordpressVersion, 'Woo', health.wooVersion, 'Plus', health.version);
   await read('overview');
   await read('shipping-classes');
-  const media = await write('media', {
+  const cover = {
     filename: 'book.png',
     alt: 'Test',
     base64:
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-  });
+  };
+  const media = await write('media', cover);
   assert.ok(media.version);
   await write('media', { id: media.id, version: media.version, alt: 'Cover' });
   const createTerm = async (kind) =>
@@ -172,4 +173,24 @@ test('offline HTTP round trip between the API runner, SQLite and the installed W
   ])
     await read(path);
   assert.equal((await read('operations')).total, 8);
+  const remove = async (path, item) => {
+    const cmd = command({ id: item.id, version: item.version, action: 'delete' });
+    const res = await call(path, cmd);
+    assert.equal(res.status, 202, path + ' ' + JSON.stringify(res.body.error));
+    assert.equal(await run(), true);
+    const receipt = await read('operations/' + cmd.operationId);
+    assert.equal(receipt.status, 'succeeded', path + ' ' + receipt.error);
+    assert.equal(receipt.action, 'delete');
+    assert.equal((await call(path, cmd)).body.id, item.id);
+    assert.equal((await call(path + '/' + item.id)).status, 404, path);
+  };
+  await remove('products', await read('products/' + live.id));
+  assert.equal(store.listCatalog(ctx, { kind: 'product' }).totalCount, 0);
+  assert.equal((await read('products?search=' + data.sku)).total, 0);
+  await remove('products', await read('products/' + variable.id));
+  assert.equal((await read('products?search=A' + suffix)).total, 0);
+  for (const kind of ['categories', 'authors', 'brands']) {
+    await remove(kind, await write(kind, { ...term, name: 'unused' + kind + suffix }));
+  }
+  await remove('media', await write('media', { ...cover, filename: 'unused-' + suffix + '.png' }));
 });

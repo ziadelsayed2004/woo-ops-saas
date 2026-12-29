@@ -97,49 +97,113 @@
 .plus-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 12px;
+  gap: 12px 16px;
   align-items: start;
   min-inline-size: 0;
 }
 .plus-wide {
   grid-column: 1/-1;
 }
-.plus-dialog .MuiDialogTitle-root + .MuiDialogContent-root {
-  padding-block-start: 14px;
+.plus-dialog {
+  --dialog-edge: clamp(8px, 2vmin, 20px);
+  --dialog-gutter: clamp(14px, 3vw, 24px);
+}
+.plus-dialog .MuiDialog-paper {
+  margin: var(--dialog-edge);
+  width: calc(100% - 2 * var(--dialog-edge));
+  max-height: calc(100% - 2 * var(--dialog-edge));
+  border-radius: var(--radius-md);
+  background-color: var(--surface-raised);
+}
+.plus-dialog-wide .MuiDialog-paper {
+  max-width: 960px;
+}
+.plus-dialog .MuiDialog-paper:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.plus-dialog :is(.MuiButtonBase-root.Mui-focusVisible, .plus-table:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.plus-dialog-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px var(--dialog-gutter);
+  border-block-end: 1px solid var(--border);
+  gap: 12px;
+}
+.plus-dialog-header .MuiDialogTitle-root {
+  padding: 0;
+  font-size: 1.16rem;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.plus-dialog-header .MuiIconButton-root {
+  color: var(--muted);
+  margin-inline-end: -6px;
+}
+.plus-dialog .MuiDialogContent-root {
+  padding: 16px var(--dialog-gutter);
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+  scroll-padding-block: 16px;
 }
 .plus-dialog .MuiDialogActions-root {
   flex-wrap: wrap;
-  padding: 14px 20px;
+  padding: 12px var(--dialog-gutter);
   gap: 10px;
   border-block-start: 1px solid var(--border);
+  background-color: var(--surface-soft);
 }
 .plus-dialog .MuiDialogActions-root > :not(:first-of-type) {
-  margin-inline-start: 0;
+  margin-inline: 0;
 }
-.plus-dialog .MuiDialogContent-root {
-  overscroll-behavior: contain;
+.plus-dialog .MuiDialog-paper > .MuiAlert-root {
+  flex-shrink: 0;
+  border-radius: 0;
+  max-block-size: 25dvh;
+  overflow-y: auto;
+}
+/* Keep the full label above the field, even for long RTL text and chip selections. */
+.plus-dialog .MuiFormControl-root .MuiInputLabel-outlined {
+  position: static;
+  transform: none;
+  max-width: 100%;
+  margin-block-end: 5px;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  font-weight: 600;
+  white-space: normal;
+  overflow: visible;
+  pointer-events: auto;
+  text-align: start;
+}
+.plus-dialog .MuiOutlinedInput-notchedOutline {
+  top: 0;
+}
+.plus-dialog .MuiOutlinedInput-notchedOutline legend {
+  display: none;
+}
+.plus-dialog .MuiInputBase-input[dir='ltr'] {
+  text-align: start;
 }
 @media (max-width: 600px) {
   .plus-form {
     grid-template-columns: minmax(0, 1fr);
   }
-  .plus-dialog .MuiDialog-paper {
-    margin: 10px;
-    max-height: calc(100% - 20px);
-    width: calc(100% - 20px);
-  }
-  .plus-dialog .MuiDialogContent-root,
-  .plus-dialog .MuiDialogTitle-root,
   .plus-dialog .MuiDialogActions-root {
-    padding-inline: 16px;
+    gap: 6px;
+    padding-block: 10px;
   }
-}
-
-.plus-dialog-wide .MuiDialog-paper {
-  max-width: 900px;
-}
-.plus-dialog .MuiDialogContent-root {
-  overflow-wrap: anywhere;
+  .plus-dialog .MuiDialogActions-root .MuiButton-root {
+    min-width: 0;
+    padding-inline: 10px;
+  }
 }
 
 /* Keep the icon, message and action separated in both reading directions.

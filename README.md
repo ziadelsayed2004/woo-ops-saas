@@ -7,7 +7,8 @@ of WooCommerce data for search, filtering, exports, invoices, labels, printing a
 
 - The WooCommerce sync connector stays read-only. Export flags and history remain local.
 - [CodzHub Woo Plus](docs/woo-plus-release.md) adds an optional owner-only WordPress bridge for
-  reviewed catalog changes and [Paymob monitoring](docs/woo-plus-paymob.md).
+  reviewed catalog changes and [Paymob monitoring](docs/woo-plus-paymob.md). Version 1.0.3 adds
+  product trashing and permanent deletion of unused images, categories, brands and authors.
 - The optional stock movements plugin applies owner-confirmed receipts and withdrawals in WooCommerce.
 - Manual orders are local-only and never affect WooCommerce inventory.
 - SQLite is the operational database. PDF/XLSX files and backups live in a private data directory.
@@ -42,7 +43,7 @@ Sign in to WordPress as an administrator if prompted, inspect the WooCommerce gr
 approve the **read** permission. WooCommerce posts the keys directly to the application's HTTPS
 callback, then sends your browser back to Connections. If the store takes a moment to appear, use
 the refresh control. Run **Health check** and **Initial sync** to import the catalog and orders;
-check **Operations** for progress and errors. Woo Ops never writes orders, stock or products back.
+check **Operations** for progress and errors. This sync connector only reads from WooCommerce.
 
 Automatic order polling defaults to every 60 seconds (configurable with
 `WOO_OPS_ORDER_SYNC_INTERVAL_SECONDS`); catalog refresh defaults to 15 minutes.
@@ -74,7 +75,7 @@ their own local accounts.
 
 ## Stock receipts and withdrawals
 
-1. CodzHub Woo Plus 1.0.2 includes the stock routes. For stock alone, install and activate
+1. CodzHub Woo Plus 1.0.3 includes the stock routes. For stock alone, install and activate
    **Woo Ops Stock Movements** from **Plugins → Add New Plugin → Upload Plugin** in WordPress.
 2. Generate a separate random token of at least 32 characters. Put it in the
    `WOO_OPS_INVENTORY_TOKEN` constant in WordPress's `wp-config.php` and in the

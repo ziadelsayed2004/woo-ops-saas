@@ -1,4 +1,5 @@
 import './PlusOverview.css';
+import { PlusDelete, deleteLabel } from './PlusDelete';
 import { PlusConnection, type ConnectionProps } from './PlusConnection';
 import { useState } from 'react';
 import { Alert, Button, Chip, Paper, Typography } from '@mui/material';
@@ -181,6 +182,7 @@ export function PlusOverview({
             {health.data && <Chip size="small" color="success" label={t.linked} />}
           </div>
           <QueryState query={health} />
+          {health.data && <PluginNotice version={health.data.version} />}
           {health.data && (
             <div className="plus-row">
               <bdi>WooCommerce</bdi>
@@ -220,7 +222,10 @@ export function PlusOverview({
               <ul className="plus-rows">
                 {failures.map((op) => (
                   <li key={op.operationId} className="plus-row">
-                    <bdi>{op.summary}</bdi>
+                    <span>
+                      {op.action === 'delete' && <>{deleteLabel(t, op.resource)} · </>}
+                      <bdi>{op.summary}</bdi>
+                    </span>
                     <OperationStatus op={op} />
                   </li>
                 ))}
@@ -230,6 +235,12 @@ export function PlusOverview({
       </div>
     </div>
   );
+}
+
+function PluginNotice({ version }: { version: string }) {
+  const { t, preview } = usePlus();
+  if (preview || !/^1\.0(?:\.[012])?$/u.test(version)) return null;
+  return <Alert severity="info">{t.deleteUnavailable}</Alert>;
 }
 
 function useHealth() {
@@ -296,6 +307,7 @@ export function PlusDiagnostics(connection: ConnectionProps) {
                 );
               })}
             </ul>
+            <PluginNotice version={info.version} />
             {info.warnings.map((message) => (
               <Alert severity="warning" key={message}>
                 {message}
@@ -331,7 +343,10 @@ export function PlusHistory() {
               <li key={op.operationId} className="plus-grid">
                 <div className="plus-row">
                   <strong>
-                    <bdi>{op.summary}</bdi>
+                    <span>
+                      {op.action === 'delete' && <>{deleteLabel(t, op.resource)} · </>}
+                      <bdi>{op.summary}</bdi>
+                    </span>
                   </strong>
                   <OperationStatus op={op} />
                 </div>
@@ -373,7 +388,12 @@ export function PlusHistory() {
                     </div>
                   </details>
                 )}
-                {op.retryable && (
+                {op.retryable && op.action === 'delete' && (
+                  <div>
+                    <PlusDelete operation={op} />
+                  </div>
+                )}
+                {op.retryable && op.action !== 'delete' && (
                   <div>
                     <Button
                       variant="outlined"

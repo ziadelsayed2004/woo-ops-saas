@@ -1,7 +1,29 @@
 import './PlusCommon.css';
-import { Alert, Button, LinearProgress, Typography } from '@mui/material';
+import { useEffect, type ReactNode } from 'react';
+import { Alert, Button, DialogTitle, IconButton, LinearProgress, Typography } from '@mui/material';
+import Close from '@mui/icons-material/Close';
 import ImageOutlined from '@mui/icons-material/ImageOutlined';
 import { count, usePlus, type Page, type Media } from './wooPlus';
+
+export function PlusDialogTitle({
+  children,
+  onClose,
+  disabled = false,
+}: {
+  children: ReactNode;
+  onClose: () => void;
+  disabled?: boolean;
+}) {
+  const { t } = usePlus();
+  return (
+    <header className="plus-dialog-header">
+      <DialogTitle>{children}</DialogTitle>
+      <IconButton aria-label={t.closeDialog} onClick={onClose} disabled={disabled}>
+        <Close fontSize="small" />
+      </IconButton>
+    </header>
+  );
+}
 
 export function QueryState({
   query,
@@ -10,7 +32,7 @@ export function QueryState({
 }) {
   const { t } = usePlus();
   return query.loading ? (
-    <LinearProgress />
+    <LinearProgress aria-label={t.loading} />
   ) : query.error ? (
     <Alert severity="warning" action={<Button onClick={query.reload}>{t.retry}</Button>}>
       {query.error}
@@ -19,6 +41,12 @@ export function QueryState({
 }
 export function Pager({ page, setPage }: { page: Page<unknown>; setPage: (page: number) => void }) {
   const { t } = usePlus();
+  useEffect(() => {
+    // Deleting the last item on a page can leave the current page beyond the new end.
+    if (!page.items.length && page.page > 1 && page.page > page.pages) {
+      setPage(Math.max(1, page.pages));
+    }
+  }, [page.items.length, page.page, page.pages, setPage]);
   return (
     <div className="plus-row">
       <Typography variant="body2" color="text.secondary" className="plus-figure">

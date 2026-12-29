@@ -1,4 +1,5 @@
 import './PlusProducts.css';
+import { PlusDelete } from './PlusDelete';
 import { useState, lazy, Suspense } from 'react';
 import {
   Alert,
@@ -263,7 +264,7 @@ export function PlusProducts({
                       {columnLabel(c)}
                     </th>
                   ))}
-                  <th scope="col">{t.edit}</th>
+                  <th scope="col">{t.actions}</th>
                 </tr>
               </thead>
               <tbody>
@@ -288,13 +289,16 @@ export function PlusProducts({
                       {!query.data?.snapshot &&
                       ['simple', 'variable'].includes(item.type) &&
                       ['draft', 'publish', 'private', 'pending'].includes(item.status) ? (
-                        <Button
-                          variant="outlined"
-                          size="small"
-                          onClick={() => (preview ? onPlans() : setEditor(item.id))}
-                        >
-                          {t.edit}
-                        </Button>
+                        <div className="plus-catalog-actions">
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            onClick={() => (preview ? onPlans() : setEditor(item.id))}
+                          >
+                            {t.edit}
+                          </Button>
+                          <PlusDelete resource="products" item={item} />
+                        </div>
                       ) : (
                         t.viewOnly
                       )}

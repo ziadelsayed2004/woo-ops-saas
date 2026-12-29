@@ -2,7 +2,7 @@
 /**
  * Plugin Name: CodzHub Woo Plus
  * Description: Owner-approved catalog, media and stock operations for CodzHub WOO with payment diagnostics.
- * Version: 1.0.2
+ * Version: 1.0.3
  * Requires Plugins: woocommerce
  * Requires PHP: 7.4
  * Author: CodzHub
@@ -28,7 +28,7 @@ final class CodzHub_Woo_Plus {
 	private const MIME = array( 'jpg|jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp' );
 	private const STATUS = array( 'publish', 'draft', 'pending', 'private' );
 	private const API = 'codzhubwooplus/v1';
-	private const VERSION = '1.0.2';
+	private const VERSION = '1.0.3';
 	private const UUID = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
 	private static $warnings = array();
 	private static $touched = array();
@@ -225,6 +225,46 @@ final class CodzHub_Woo_Plus {
 		return (int) $affected;
 	}
 
+	/** A failed reference check must never count as an unused item. */
+	private static function require_no_rows( string $sql, string $code ): void {
+		self::check( 0 === self::sql( $sql ), $code, 409 );
+	}
+
+	private static function check_menu_links( int $id, string $object, string $code ): void {
+		global $wpdb;
+		self::require_no_rows( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} link
+			JOIN {$wpdb->postmeta} kind ON kind.post_id=link.post_id
+			WHERE link.meta_key='_menu_item_object_id' AND link.meta_value=%s
+			AND kind.meta_key='_menu_item_object' AND kind.meta_value=%s LIMIT 1", (string) $id, $object ), $code );
+	}
+
+	private static function apply_command( string $route, array $data, array &$files ): array {
+		if ( ! array_key_exists( 'action', $data ) ) {
+			switch ( $route ) {
+				case 'products':
+					return self::save_product( $data );
+				case 'media':
+					return self::save_media( $data );
+				default:
+					return self::save_term( self::taxonomy( $route ), $data );
+			}
+		}
+		self::fields( $data, array( 'action', 'id', 'version' ) );
+		self::check( 'delete' === $data['action'] );
+		$id = self::identifier( $data['id'] ?? null, 1 );
+		switch ( $route ) {
+			case 'products':
+				self::trash_product( $id, $data );
+				break;
+			case 'media':
+				self::delete_image( $id, $data, $files );
+				break;
+			default:
+				self::delete_term( $id, self::taxonomy( $route ), $data );
+		}
+		return array( 'id' => $id, 'deleted' => true );
+	}
+
 	private static function save( string $route, $payload ): array {
 		global $wpdb;
 		self::fields( $payload, array( 'operationId', 'data' ) );
@@ -234,6 +274,10 @@ final class CodzHub_Woo_Plus {
 		$hash = hash( 'sha256', $route . json_encode( $data, JSON_THROW_ON_ERROR ) );
 		$table = self::table();
 		$tables = array( $table, $wpdb->posts, $wpdb->postmeta, $wpdb->terms, $wpdb->termmeta, $wpdb->term_taxonomy, $wpdb->term_relationships, $wpdb->prefix . 'wc_product_meta_lookup' );
+		if ( 'delete' === ( $data['action'] ?? null ) && in_array( $route, array( 'products', 'media' ), true ) ) {
+			$tables[] = $wpdb->comments;
+			$tables[] = $wpdb->commentmeta;
+		}
 		$slots = implode( ',', array_fill( 0, count( $tables ), '%s' ) );
 		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME IN ($slots)", $tables ) );
 		self::check( (int) $count === count( $tables ) && 'wpdb' === get_class( $wpdb ), 'UNSUPPORTED_STORAGE', 503 );
@@ -244,6 +288,7 @@ final class CodzHub_Woo_Plus {
 		self::check( '1' === (string) $locked, 'PLUS_BUSY', 503 );
 		$retries = $wpdb->reconnect_retries;
 		$committed = false;
+		$files = array();
 		self::$touched = array();
 		self::$uploaded = array();
 		try {
@@ -256,20 +301,14 @@ final class CodzHub_Woo_Plus {
 			self::sql( 'SET SESSION autocommit = 0' );
 			self::sql( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' );
 			self::sql( 'START TRANSACTION' );
-			switch ( $route ) {
-				case 'products':
-					$result = self::save_product( $data );
-					break;
-				case 'media':
-					$result = self::save_media( $data );
-					break;
-				default:
-					$result = self::save_term( self::taxonomy( $route ), $data );
-			}
+			$result = self::apply_command( $route, $data, $files );
 			$json = json_encode( $result, JSON_THROW_ON_ERROR );
 			self::sql( $wpdb->prepare( "INSERT INTO $table (operation_id,request_hash,result_json,created_at) VALUES (%s,%s,%s,UTC_TIMESTAMP())", $key, $hash, $json ) );
 			self::sql( 'COMMIT' );
 			$committed = true;
+			foreach ( array_unique( $files ) as $file ) {
+				wp_delete_file_from_directory( $file, wp_get_upload_dir()['basedir'] );
+			}
 			return $result;
 		} finally {
 			if ( $committed || false !== $wpdb->query( 'ROLLBACK' ) ) {

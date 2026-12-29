@@ -39,6 +39,25 @@ export const publicCatalogFilter = `(kind NOT IN ('product','variation') OR
  AND parent.external_id=catalog_items.parent_external_id AND (parent.remote_deleted_at IS NOT NULL OR
  COALESCE(json_extract(parent.source_json,'$.status'),json_extract(parent.source_json,'$.source.status'),'publish') NOT IN ('publish','unknown'))))))`;
 
+// Older product snapshots can still reference a removed category. Preserve the
+// source JSON and filter only known deletions from this account and store.
+const assignedCategories = `CASE WHEN catalog_items.kind = 'variation' THEN
+    (SELECT CASE WHEN json_valid(parent.source_json)
+       THEN json_extract(parent.source_json, '$.categories') END FROM catalog_items AS parent
+     WHERE parent.account_id = catalog_items.account_id
+       AND parent.connection_id = catalog_items.connection_id
+       AND parent.kind = 'product' AND parent.external_id = catalog_items.parent_external_id
+       AND parent.remote_deleted_at IS NULL LIMIT 1)
+    WHEN json_valid(catalog_items.source_json)
+      THEN json_extract(catalog_items.source_json, '$.categories') END`;
+export const effectiveCategories = `(SELECT json_group_array(json(assignment.value))
+  FROM json_each(${assignedCategories}) AS assignment
+  WHERE assignment.type='object' AND NOT EXISTS (
+    SELECT 1 FROM catalog_items AS removed
+    WHERE removed.account_id=catalog_items.account_id AND removed.connection_id=catalog_items.connection_id
+    AND removed.kind='category' AND removed.external_id=CAST(json_extract(assignment.value,'$.id') AS TEXT)
+    AND removed.remote_deleted_at IS NOT NULL))`;
+
 type Row = {
   account_id: string;
   connection_id: string;
@@ -59,6 +78,12 @@ type Row = {
   job_status?: string;
 };
 type Change = { field: string; before: string; after: string };
+// Keep the target and intent after request_data is scrubbed, including for failed deletes.
+type Deletion = { action: 'delete'; targetId: number; changes: Change[] };
+function readChanges(json: string) {
+  const stored = JSON.parse(json) as Change[] | Deletion;
+  return Array.isArray(stored) ? { changes: stored } : stored;
+}
 const view = (row: Row, actorId: AccountContext['actorId']) => {
   const interrupted = row.status === 'pending' && row.job_status === 'dead-lettered';
   return {
@@ -69,7 +94,7 @@ const view = (row: Row, actorId: AccountContext['actorId']) => {
     createdAt: row.created_at,
     status: interrupted ? 'failed' : row.status,
     summary: row.summary,
-    changes: JSON.parse(row.changes) as Change[],
+    ...readChanges(row.changes),
     error: interrupted ? 'PLUS_INTERRUPTED' : row.error,
     retryable: row.actor_id === actorId && (interrupted || !!row.retryable),
   };
@@ -99,7 +124,7 @@ export class PlusRepository {
     const args = [ctx.accountId, connectionId];
     const rows = this.db
       .prepare(
-        `SELECT external_id,name,sku,source_json FROM catalog_items
+        `SELECT external_id,name,sku,source_json,${effectiveCategories} AS categories FROM catalog_items
       WHERE ${where} ORDER BY CAST(external_id AS INTEGER) DESC LIMIT ? OFFSET ?`,
       )
       .all(...args, perPage, (page - 1) * perPage);
@@ -121,7 +146,7 @@ export class PlusRepository {
         manageStock: source.manage_stock === true,
         stockStatus: source.stock_status ?? '',
         stockQuantity: source.stock_quantity ?? null,
-        categories: data.categories ?? [],
+        categories: JSON.parse(String(row.categories)),
         authors: [],
         brands: [],
         images: [],
@@ -226,10 +251,16 @@ export class PlusRepository {
           if (row.request_hash !== hash) throw Error('PLUS_CONFLICT');
           return view(row, ctx.actorId);
         }
-        const summary = String(data.name || data.filename || data.alt || resource).slice(0, 200);
+        const deletion: Deletion | undefined =
+          data.action === 'delete' && typeof data.id === 'number'
+            ? { action: 'delete', targetId: data.id, changes: [] }
+            : undefined;
+        const summary = deletion
+          ? '#' + deletion.targetId
+          : String(data.name || data.filename || data.alt || resource).slice(0, 200);
         const inserted = this.db
           .prepare(
-            `INSERT INTO plus_operations(account_id,connection_id,operation_id,actor_id,actor,resource,request_hash,request_data,job_id,status,summary,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?) ON CONFLICT(account_id,operation_id) DO NOTHING`,
+            `INSERT INTO plus_operations(account_id,connection_id,operation_id,actor_id,actor,resource,request_hash,request_data,job_id,status,summary,changes,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?,?) ON CONFLICT(account_id,operation_id) DO NOTHING`,
           )
           .run(
             ctx.accountId,
@@ -242,6 +273,7 @@ export class PlusRepository {
             json,
             jobId,
             summary,
+            JSON.stringify(deletion ?? []),
             now,
             now,
           );
@@ -277,8 +309,25 @@ export class PlusRepository {
       data: JSON.parse(row.request_data) as unknown,
       resource: row.resource,
       id: row.result_id,
-      inspected: row.changes !== '[]',
+      inspected: readChanges(row.changes).changes.length > 0,
     };
+  }
+  recordDeleteTarget(ctx: AccountContext, jobId: string, targetId: number, name: string) {
+    const deletion: Deletion = {
+      action: 'delete',
+      targetId,
+      changes: [{ field: 'name', before: name.slice(0, 200), after: '' }],
+    };
+    this.db
+      .prepare(
+        "UPDATE plus_operations SET changes=?,summary=? WHERE account_id=? AND job_id=? AND status='pending'",
+      )
+      .run(
+        JSON.stringify(deletion),
+        ('#' + targetId + ' ' + name).trim().slice(0, 200),
+        ctx.accountId,
+        jobId,
+      );
   }
   recordChanges(ctx: AccountContext, jobId: string, changes: Change[]) {
     this.db
@@ -286,9 +335,58 @@ export class PlusRepository {
       .run(JSON.stringify(changes), ctx.accountId, jobId);
   }
   recordReceipt(ctx: AccountContext, jobId: string, id: number) {
-    this.db
-      .prepare('UPDATE plus_operations SET result_id=? WHERE account_id=? AND job_id=?')
-      .run(id, ctx.accountId, jobId);
+    this.db.transaction(() => {
+      const saved = this.db
+        .prepare(
+          `UPDATE plus_operations SET result_id=? WHERE account_id=? AND job_id=? AND status='pending' AND result_id IS NULL
+           RETURNING resource,connection_id,json_extract(changes,'$.action') AS action`,
+        )
+        .get(id, ctx.accountId, jobId);
+      if (!saved || saved.action !== 'delete') return;
+      const { resource, connection_id: connection } = saved;
+      if (resource !== 'products' && resource !== 'categories') return;
+      // A receipt is authoritative even if the grant expires during delivery. Apply
+      // the local change once, in the same transaction, without fetching a deleted item.
+      const now = new Date().toISOString();
+      const kind = resource === 'products' ? 'product' : 'category';
+      const removed = this.db
+        .prepare(
+          `UPDATE catalog_items SET remote_deleted_at=?,updated_at=?
+           WHERE account_id=? AND connection_id=? AND remote_deleted_at IS NULL
+           AND ((kind=? AND external_id=?) OR (?='product' AND kind='variation' AND parent_external_id=?))`,
+        )
+        .run(now, now, ctx.accountId, connection, kind, String(id), kind, String(id));
+      // The owner can delete an item before its first sync page arrives. Leave a
+      // tombstone in that case too, so the in-flight page cannot reintroduce it.
+      const identity =
+        kind === 'product' ? 'product:' + id + ':variation:base' : 'categories:' + id;
+      const receipt = JSON.stringify({ id, deleted: true });
+      this.db
+        .prepare(
+          `INSERT INTO catalog_items (id,account_id,connection_id,kind,external_id,name,source_json,source_hash,remote_deleted_at,created_at,updated_at)
+           VALUES (?,?,?,?,?,'',?,?,?,?,?)
+           ON CONFLICT(account_id,connection_id,kind,external_id) DO UPDATE SET
+             remote_deleted_at=excluded.remote_deleted_at,updated_at=excluded.updated_at`,
+        )
+        .run(
+          ctx.accountId + ':' + connection + ':' + identity,
+          ctx.accountId,
+          connection,
+          kind,
+          String(id),
+          receipt,
+          createHash('sha256').update(receipt).digest('hex'),
+          now,
+          now,
+          now,
+        );
+      if (removed.changes)
+        this.db
+          .prepare(
+            'UPDATE connections SET catalog_deleted_count=catalog_deleted_count+? WHERE account_id=? AND id=?',
+          )
+          .run(removed.changes, ctx.accountId, connection);
+    })();
   }
   finish(ctx: AccountContext, jobId: string, op: string, error: string | null, retryable: boolean) {
     const now = new Date().toISOString();
@@ -296,10 +394,11 @@ export class PlusRepository {
     this.db.transaction(() => {
       const saved = this.db
         .prepare(
-          `UPDATE plus_operations SET status=?,error=?,retryable=?,updated_at=?,request_data=CASE WHEN ? THEN request_data ELSE NULL END WHERE account_id=? AND operation_id=? AND job_id=? AND status='pending'`,
+          `UPDATE plus_operations SET status=?,error=?,retryable=?,updated_at=?,request_data=CASE WHEN ? THEN request_data ELSE NULL END WHERE account_id=? AND operation_id=? AND job_id=? AND status='pending'
+          RETURNING resource,connection_id,json_extract(changes,'$.action') AS action,json_extract(changes,'$.targetId') AS targetId`,
         )
-        .run(status, error, Number(retryable), now, Number(retryable), ctx.accountId, op, jobId);
-      if (saved.changes)
+        .get(status, error, Number(retryable), now, Number(retryable), ctx.accountId, op, jobId);
+      if (saved)
         this.db
           .prepare(
             `INSERT INTO audit_events(id,account_id,actor_id,action,target_type,target_id,summary_json,correlation_id,created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
@@ -311,7 +410,18 @@ export class PlusRepository {
             'woo-plus.' + status,
             'plus-operation',
             op,
-            JSON.stringify({ jobId, error }),
+            JSON.stringify({
+              jobId,
+              error,
+              ...(saved.action === 'delete'
+                ? {
+                    action: 'delete',
+                    resource: saved.resource,
+                    targetId: saved.targetId,
+                    connectionId: saved.connection_id,
+                  }
+                : {}),
+            }),
             ctx.correlationId,
             now,
           );

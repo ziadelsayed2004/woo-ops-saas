@@ -1,3 +1,56 @@
 .plus-dialog .plus-grid bdi {
   overflow-wrap: anywhere;
 }
+.plus-dialog .MuiAutocomplete-root {
+  min-inline-size: 0;
+}
+.plus-dialog .MuiAutocomplete-inputRoot .MuiChip-root {
+  max-inline-size: calc(100% - 12px);
+}
+.plus-dialog .MuiSelect-select.MuiInputBase-input {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.plus-media-dialog.plus-dialog-wide .MuiDialog-paper {
+  max-width: 860px;
+  height: min(660px, 100%);
+}
+.plus-media-dialog .MuiDialogContent-root {
+  display: flex;
+  min-block-size: 0;
+  padding: 0;
+}
+@media (max-width: 880px) {
+  .plus-media-dialog.plus-dialog-wide .MuiDialog-paper {
+    height: min(920px, 100%);
+  }
+}
+.plus-image-list {
+  gap: 10px;
+}
+.plus-image-row {
+  padding: 10px 12px;
+  background-color: var(--surface-soft);
+  border-radius: var(--radius-sm);
+}
+.plus-image-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 180px;
+  min-inline-size: 0;
+}
+.plus-image-info .plus-thumb img {
+  object-fit: contain;
+}
+.plus-image-info strong {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--primary);
+}
+.plus-image-row .plus-actions {
+  gap: 4px;
+}
+.plus-image-row .MuiButton-textInherit {
+  color: var(--muted);
+}

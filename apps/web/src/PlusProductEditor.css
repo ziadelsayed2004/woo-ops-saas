@@ -1,21 +1,99 @@
+.plus-editor-dialog .MuiDialog-paper {
+  height: min(920px, 100%);
+}
+.plus-editor-body {
+  container-type: inline-size;
+}
 .plus-editor-section {
   display: grid;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   overflow-wrap: anywhere;
 }
 .plus-editor-section + .plus-editor-section {
   border-block-start: 1px solid var(--border);
-  padding-block-start: 18px;
-  margin-block-start: 20px;
+  padding-block-start: 10px;
+  margin-block-start: 12px;
 }
 .plus-editor-section h3 {
   font-weight: 700;
+  line-height: 1.45;
+}
+.plus-editor-flag.MuiFormControlLabel-root {
+  margin: 0;
+  padding-inline: 0 10px;
+  background-color: var(--surface-soft);
+  border-radius: var(--radius-sm);
+  align-self: end;
+}
+.plus-editor-flag .MuiTypography-root {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.plus-editor-stock {
+  display: grid;
+  grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 10px 16px;
+}
+.plus-editor-description {
+  gap: 4px;
+}
+.plus-editor-description .plus-actions {
+  gap: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+.plus-editor-description .MuiButton-root {
+  min-width: 0;
+  padding-inline: 12px;
 }
 .plus-item {
   padding: 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
 }
+.plus-editor-details,
+.plus-editor-terms {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.plus-editor-pricing {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.plus-editor-shipping {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.6fr);
+}
 .plus-dialog .plus-table bdi {
   white-space: pre-wrap;
+}
+@container (max-width: 720px) {
+  .plus-editor-pricing,
+  .plus-editor-shipping {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plus-editor-shipping > .MuiTextField-root:nth-child(5) {
+    grid-column: 1/-1;
+  }
+}
+@container (max-width: 590px) {
+  .plus-editor-details {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plus-editor-terms,
+  .plus-editor-stock {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 390px) {
+  .plus-editor-details > :first-child,
+  .plus-editor-details > :last-child,
+  .plus-editor-pricing > .MuiTextField-root:has(input[type='date']) {
+    grid-column: 1/-1;
+  }
+}
+@container (max-width: 300px) {
+  .plus-editor-details,
+  .plus-editor-pricing {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

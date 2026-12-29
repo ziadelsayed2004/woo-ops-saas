@@ -66,6 +66,7 @@ export type Product = {
 export type Operation = {
   operationId: string;
   resource: string;
+  action?: 'delete';
   status: 'pending' | 'succeeded' | 'failed';
   id: number | null;
   actor: string;
@@ -139,6 +140,26 @@ export function errorText(code: string, t: PlusCopy) {
   if (code.endsWith('STALE_VERSION')) return t.stale;
   if (code.endsWith('DUPLICATE_SKU')) return t.duplicateSku;
   switch (code) {
+    case 'UNSUPPORTED_MEDIA':
+      return t.unsupportedMedia;
+    case 'PLUS_PLUGIN_OUTDATED':
+      return t.deleteUnavailable;
+    case 'TERM_IN_USE':
+      return t.deleteTermLinked;
+    case 'DEFAULT_TERM':
+      return t.deleteDefault;
+    case 'MEDIA_IN_USE':
+      return t.deleteMediaLinked;
+    case 'TRASH_DISABLED':
+      return t.trashDisabled;
+    case 'DELETE_REJECTED':
+      return t.deleteRejected;
+    case 'MEDIA_NOT_FOUND':
+    case 'PRODUCT_NOT_FOUND':
+    case 'TERM_NOT_FOUND':
+      return t.deleteMissing;
+    case 'UNSUPPORTED_PRODUCT_TYPE':
+      return t.viewOnly;
     case 'PLUS_NOT_CONFIGURED':
       return t.notConfigured;
     case 'PLUS_UNAUTHORIZED':
@@ -311,6 +332,7 @@ export function useQuery<T>(path: string | null, sample?: T) {
 }
 
 export function useWrite() {
+  const [canRetry, setCanRetry] = useState(false);
   const ctx = usePlus();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -328,6 +350,7 @@ export function useWrite() {
     active.current = controller;
     setBusy(true);
     setError('');
+    setCanRetry(false);
     const payload = JSON.stringify({ resource, data });
     const operationId =
       specifiedId ?? (last.current?.payload === payload ? last.current.id : crypto.randomUUID());
@@ -360,11 +383,19 @@ export function useWrite() {
       ctx.notify(ctx.t.saved);
       return op;
     } catch (e) {
-      if (!signal.aborted) setError(errorText(e instanceof Error ? e.message : '', ctx.t));
+      if (!signal.aborted) {
+        // A lost HTTP response may follow a committed write. Resubmit the original operation ID.
+        setCanRetry(
+          e instanceof TypeError ||
+            e instanceof SyntaxError ||
+            (e instanceof Error && e.name === 'TimeoutError'),
+        );
+        setError(errorText(e instanceof Error ? e.message : '', ctx.t));
+      }
     } finally {
       active.current = null;
       if (!signal.aborted) setBusy(false);
     }
   }
-  return { write, busy, error };
+  return { write, busy, error, canRetry };
 }
