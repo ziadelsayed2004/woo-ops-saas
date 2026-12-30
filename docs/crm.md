@@ -1,11 +1,14 @@
 # Customer CRM
 
-CRM is an independent CodzHub WOO plan at **$75 monthly or $650 yearly**. There is no lifetime tier.
+CRM is an independent CodzHub WOO plan at **$75 monthly or $600 yearly**. There is no lifetime tier.
 The free customer list, follow-up reports and downloads remain available outside CRM. Opening CRM
 does not open Finance, Store management or Stock management. No messaging provider, payment service
 or new WordPress plugin is required.
 
 ## Activation and access
+
+Choose **Try for free** to explore CRM with blurred sample data. The preview never loads customer
+records. Trying an action opens the plan options.
 
 Open **CRM → View plans** to start a WhatsApp subscription request. The operator sends the message
 manually. There is no automatic billing or subscription renewal. As with the other plans, provision

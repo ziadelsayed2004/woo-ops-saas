@@ -32,7 +32,7 @@ export function CrmFilters({
   apply: (filter: CrmFilter, id?: string) => void;
   changed: () => void;
 }) {
-  const { t, request, segments, members, userId, canWrite } = useCrm();
+  const { t, request, segments, members, userId, canWrite, onPlans } = useCrm();
   const [advanced, toggle] = useState(false);
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
@@ -214,6 +214,7 @@ export function CrmFilters({
                 data-testid="crm-save-segment"
                 disabled={invalid}
                 onClick={() => {
+                  if (onPlans) return onPlans();
                   setName(current?.name ?? '');
                   setModal('save');
                   setError('');
@@ -342,7 +343,7 @@ export function CrmDirectory({
             />
           )}
           <h2>
-            {t.audience} · {count(results.total)}
+            {t.audience} · <span className="crm-figure">{count(results.total)}</span>
           </h2>
         </div>
         {selected.length > 0 && (
@@ -414,7 +415,9 @@ export function CrmDirectory({
                 </div>
                 <div>
                   <div className="crm-dir-label">{t.last}</div>
-                  {c.lastPurchase ? dateTime(c.lastPurchase, locale) : '—'}
+                  <span className="crm-figure">
+                    {c.lastPurchase ? dateTime(c.lastPurchase, locale) : '—'}
+                  </span>
                   {c.daysSince !== null && (
                     <div className="crm-info">{t.ago(count(c.daysSince))}</div>
                   )}

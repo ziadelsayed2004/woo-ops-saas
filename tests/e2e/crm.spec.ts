@@ -128,11 +128,56 @@ for (const mobile of [false, true]) {
       await page.getByRole('button', { name: /عرض الباقات|View plans/ }).click();
       const dialog = page.getByRole('dialog');
       await expect(dialog).toContainText('$75');
-      await expect(dialog).toContainText('$650');
-      await expect(dialog.locator('a[href^="https://wa.me/201043355777"]')).toHaveCount(2);
+      await expect(dialog).toContainText('$600');
+      const reduceTransparency = await page.evaluate(
+        () => matchMedia('(prefers-reduced-transparency: reduce)').matches,
+      );
+      await expect(page.locator('.finance-plans__backdrop')).toHaveCSS(
+        'backdrop-filter',
+        reduceTransparency ? 'none' : 'blur(4px)',
+      );
+      const checkout = dialog.locator('a[href^="https://wa.me/201043355777"]');
+      await expect(checkout).toHaveCount(2);
+      for (const [index, price] of ['$75', '$600'].entries()) {
+        const href = await checkout.nth(index).getAttribute('href');
+        expect(new URL(href!).searchParams.get('text')).toContain(price);
+      }
       await checkWidth(page);
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
+      if (!mobile) {
+        await expect(
+          page.getByTestId('navigation-crm').locator('.workspace-shell__plus-badge'),
+        ).toHaveText('CRM');
+      }
+      await pin.fill('12');
+      await page.getByRole('button', { name: /مجان|Try for free/ }).click();
+      const trial = page.locator('.crm-workspace[data-preview="true"]');
+      await expect(trial.locator('.crm-metrics strong').first()).toHaveCSS('filter', /blur/);
+      await expect(trial.locator('.crm-metrics strong').first()).toBeInViewport();
+      await expect(trial.getByTestId('crm-profile').first()).toHaveCSS('filter', /blur/);
+      await expect(trial).not.toContainText('Sample Buyer');
+      await checkWidth(page);
+      await trial.getByTestId('crm-filter').click();
+      for (const action of [
+        'crm-profile',
+        'crm-save-segment',
+        'crm-export',
+        'crm-history',
+        'crm-settings',
+      ]) {
+        await trial.getByTestId(action).first().click();
+        await expect(dialog).toContainText('$600');
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+      }
+      await trial.getByTestId('crm-filter').click();
+      await trial.getByTestId('crm-analytics').click();
+      await expect(trial.locator('tbody td:nth-child(2)').first()).toHaveCSS('filter', /blur/);
+      await checkWidth(page);
+      await trial.getByRole('button', { name: /الرجوع لإدخال|Back to PIN/ }).click();
+      await expect(pin).toHaveValue('');
+      expect(fixture.requested.every((path) => path === 'crm/status')).toBe(true);
       await pin.fill('111111');
       const unlock = page.getByRole('button', { name: /فتح CRM|Unlock CRM/ });
       await unlock.click();
@@ -146,6 +191,7 @@ for (const mobile of [false, true]) {
           { timeout: 18000 },
         )
         .toEqual(1);
+      await expect(page.locator('.crm-metrics strong').first()).toHaveCSS('filter', 'none');
       await checkWidth(page);
       await page.getByTestId('crm-filter').click();
       await expect(page.getByTestId('crm-save-segment')).toBeVisible();

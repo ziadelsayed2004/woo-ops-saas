@@ -12,3 +12,12 @@
 .crm-access__heading h1 {
   color: var(--primary);
 }
+
+.MuiDialog-root:has(#crm-plans-title) .finance-plans__backdrop {
+  backdrop-filter: blur(4px);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .MuiDialog-root:has(#crm-plans-title) .finance-plans__backdrop {
+    backdrop-filter: none;
+  }
+}

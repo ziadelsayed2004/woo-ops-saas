@@ -1,6 +1,6 @@
 import './PlusCommon.css';
 import './CrmWorkspace.css';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, Button, LinearProgress, Paper, Tab, Tabs, Typography } from '@mui/material';
 import LockOutlined from '@mui/icons-material/LockOutlined';
 import FileDownloadOutlined from '@mui/icons-material/FileDownloadOutlined';
@@ -10,6 +10,8 @@ import InsightsOutlined from '@mui/icons-material/InsightsOutlined';
 import TuneOutlined from '@mui/icons-material/TuneOutlined';
 import type { CrmFilter } from '@woo-ops/contracts';
 import { crmCopy } from './CrmCopy';
+import { crmPreviewRequest } from './CrmPreview';
+import { getFinanceAccessCopy } from './i18n';
 import {
   CrmContext,
   useCrmApi,
@@ -27,7 +29,13 @@ import { CrmExports } from './CrmExports';
 
 export default function CrmWorkspace(props: CrmProps) {
   const t = crmCopy(props.locale);
-  const request = useCrmApi();
+  const api = useCrmApi();
+  const preview = !!props.onPlans;
+  const copy = getFinanceAccessCopy(props.locale);
+  const request = useMemo(
+    () => (preview ? crmPreviewRequest(props.locale) : api),
+    [preview, props.locale, api],
+  );
   const config = useCrmQuery<Config>(request, 'config');
   const [tab, tabTo] = useState<'customers' | 'analytics'>('customers');
   const [filter, setFilter] = useState<CrmFilter>({});
@@ -44,6 +52,7 @@ export default function CrmWorkspace(props: CrmProps) {
     limit: 30,
   });
   function apply(next: CrmFilter, id = '') {
+    if (props.onPlans) return props.onPlans();
     setSegmentId(id);
     setFilter(next);
     setDraft(next);
@@ -61,8 +70,21 @@ export default function CrmWorkspace(props: CrmProps) {
     refresh();
   }
   const error = config.error ?? results.error;
+  const metrics = results.data && (
+    <CrmMetrics
+      analytics={results.data.analytics}
+      total={results.data.total}
+      showOverdue={
+        props.onPlans ??
+        (() => {
+          apply({ ...filter, due: 'overdue' });
+          tabTo('customers');
+        })
+      }
+    />
+  );
   return (
-    <section className="crm-stack crm-workspace" data-testid="crm-workspace">
+    <section className="crm-stack crm-workspace" data-testid="crm-workspace" data-preview={preview}>
       <div className="crm-row">
         <Typography component="h1" variant="h4">
           {t.title}
@@ -72,16 +94,31 @@ export default function CrmWorkspace(props: CrmProps) {
             <Button
               data-testid="crm-settings"
               startIcon={<TuneOutlined />}
-              onClick={() => setDialog('settings')}
+              onClick={props.onPlans ?? (() => setDialog('settings'))}
             >
               {t.settings}
             </Button>
           )}
           <Button variant="outlined" startIcon={<LockOutlined />} onClick={props.onLock}>
-            {t.lock}
+            {preview ? copy.backToPin : t.lock}
           </Button>
         </div>
       </div>
+      {props.onPlans && (
+        <Paper className="crm-preview-banner crm-row" variant="outlined">
+          <div>
+            <strong>{props.locale === 'ar' ? 'تجربة CRM المجانية' : 'Free CRM preview'}</strong>
+            <p className="crm-info">
+              {props.locale === 'ar'
+                ? 'استكشف شرائح العملاء ومواعيد المتابعة وتقارير المبيعات ببيانات تجريبية مموّهة.'
+                : 'Explore customer segments, follow-ups and sales reports with blurred sample data.'}
+            </p>
+          </div>
+          <Button variant="outlined" aria-haspopup="dialog" onClick={props.onPlans}>
+            {copy.viewPlans}
+          </Button>
+        </Paper>
+      )}
       {!!error && (
         <Alert severity="warning" action={<Button onClick={changed}>{t.retry}</Button>}>
           {errorCopy(t, error)}
@@ -89,7 +126,16 @@ export default function CrmWorkspace(props: CrmProps) {
       )}
       {!config.data && !error && <LinearProgress aria-label={t.loading} />}
       {config.data && (
-        <CrmContext.Provider value={{ ...props, ...config.data, t, request, refresh, openProfile }}>
+        <CrmContext.Provider
+          value={{
+            ...props,
+            ...config.data,
+            t,
+            request,
+            refresh,
+            openProfile: props.onPlans ?? openProfile,
+          }}
+        >
           <Paper className="crm-tabs-bar crm-row" variant="outlined">
             <Tabs
               className="crm-tabs"
@@ -119,16 +165,16 @@ export default function CrmWorkspace(props: CrmProps) {
                 <Button
                   data-testid="crm-history"
                   startIcon={<HistoryOutlined />}
-                  onClick={() => setDialog('history')}
+                  onClick={props.onPlans ?? (() => setDialog('history'))}
                 >
                   {t.history}
                 </Button>
                 <Button
                   variant="contained"
                   data-testid="crm-export"
-                  disabled={pending || !results.data?.total}
+                  disabled={!preview && (pending || !results.data?.total)}
                   startIcon={<FileDownloadOutlined />}
-                  onClick={() => setDialog('export')}
+                  onClick={props.onPlans ?? (() => setDialog('export'))}
                 >
                   {t.export}
                   {selected.length ? ' (' + count(selected.length) + ')' : ''}
@@ -136,6 +182,7 @@ export default function CrmWorkspace(props: CrmProps) {
               </div>
             )}
           </Paper>
+          {preview && metrics}
           <CrmFilters
             form={draft}
             setForm={setDraft}
@@ -147,14 +194,7 @@ export default function CrmWorkspace(props: CrmProps) {
           {!results.data && !results.error && <LinearProgress aria-label={t.loading} />}
           {results.data && (
             <>
-              <CrmMetrics
-                analytics={results.data.analytics}
-                total={results.data.total}
-                showOverdue={() => {
-                  apply({ ...filter, due: 'overdue' });
-                  tabTo('customers');
-                }}
-              />
+              {!preview && metrics}
               {tab === 'analytics' ? (
                 <CrmAnalyticsView analytics={results.data.analytics} />
               ) : (
@@ -164,7 +204,7 @@ export default function CrmWorkspace(props: CrmProps) {
                   previous={() => setPages((p) => p.slice(0, -1))}
                   next={(cursor: string) => setPages((p) => [...p, cursor])}
                   selected={selected}
-                  setSelected={setSelected}
+                  setSelected={props.onPlans ?? setSelected}
                 />
               )}
             </>

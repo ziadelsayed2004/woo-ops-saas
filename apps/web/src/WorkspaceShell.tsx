@@ -48,6 +48,10 @@ export type ShellNavigationItem = {
   group: 'workspace' | 'management';
 };
 
+const badgeFor = (id: string) => (id === 'woo-plus' ? 'PLUS' : id === 'crm' ? 'CRM' : '');
+
+const navigationName = ({ id, label }: ShellNavigationItem) => `${label} ${badgeFor(id)}`.trim();
+
 const iconFor = (id: string): ReactNode =>
   ({
     overview: <DashboardOutlined />,
@@ -133,10 +137,13 @@ export function WorkspaceShell({
                 .filter((item) => item.group === group)
                 .map((item) => (
                   <ListItem key={item.id} disablePadding>
-                    <Tooltip title={collapsed && !mobile ? item.label : ''} placement="left">
+                    <Tooltip
+                      title={collapsed && !mobile ? navigationName(item) : ''}
+                      placement="left"
+                    >
                       <ListItemButton
                         data-testid={`navigation-${item.id}`}
-                        aria-label={collapsed && !mobile ? item.label : undefined}
+                        aria-label={collapsed && !mobile ? navigationName(item) : undefined}
                         selected={active === item.id}
                         aria-current={active === item.id ? 'page' : undefined}
                         onClick={() => {
@@ -164,9 +171,9 @@ export function WorkspaceShell({
                             className="workspace-shell__item-text"
                           />
                         )}
-                        {item.id === 'woo-plus' && (!collapsed || mobile) && (
+                        {badgeFor(item.id) && (!collapsed || mobile) && (
                           <span dir="ltr" className="workspace-shell__plus-badge">
-                            PLUS
+                            {badgeFor(item.id)}
                           </span>
                         )}
                         {item.id === 'finance' && (

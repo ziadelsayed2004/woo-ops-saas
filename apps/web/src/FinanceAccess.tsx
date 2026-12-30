@@ -23,7 +23,7 @@ export const PIN_LENGTH = 6;
 const checkoutNumber = '201043355777';
 const planPeriods = ['monthly', 'annual'] as const;
 type PlanPeriod = (typeof planPeriods)[number];
-const financePrices: Record<PlanPeriod, number> = { monthly: 50, annual: 500 };
+const financePrices: Record<PlanPeriod, number> = { monthly: 50, annual: 400 };
 const priceFormat = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',

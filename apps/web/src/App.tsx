@@ -5314,7 +5314,7 @@ export function App({
     { view: 'connections', label: adminLabel('connections', locale) },
     { view: 'settings', label: adminLabel('settings', locale) },
     { view: 'members', label: adminLabel('members', locale) },
-    { view: 'crm', label: locale === 'ar' ? 'إدارة العملاء CRM' : 'Customer CRM' },
+    { view: 'crm', label: locale === 'ar' ? 'إدارة العملاء' : 'Customer hub' },
     { view: 'operations', label: adminLabel('operations', locale) },
     ...(authUser.role === 'owner'
       ? [

@@ -9,6 +9,7 @@ export type CrmProps = {
   canManage: boolean;
   userId: string;
   onLock: () => void;
+  onPlans?: () => void;
   onOpenOrder: ((id: string) => Promise<void>) | undefined;
 };
 export type Config = {

@@ -402,7 +402,7 @@ for (const viewport of [
         });
       await viewPlans.click();
       await expect(plans.getByText('$50', { exact: true })).toBeVisible();
-      await expect(plans.getByText('$500', { exact: true })).toBeVisible();
+      await expect(plans.getByText('$400', { exact: true })).toBeVisible();
       await closePlans();
       await expect(viewPlans).toBeFocused();
       await expect(pin).toHaveValue('123456');
@@ -426,7 +426,7 @@ for (const viewport of [
       await expect(plans.getByText('مدى الحياة')).toHaveCount(0);
       for (const [plan, price] of [
         ['شهري', '$50'],
-        ['سنوي', '$500'],
+        ['سنوي', '$400'],
       ] as const) {
         const card = plans
           .getByRole('article')
@@ -436,7 +436,7 @@ for (const viewport of [
         const destination = new URL((await link.getAttribute('href'))!);
         expect(destination.origin + destination.pathname).toBe('https://wa.me/201043355777');
         expect(destination.searchParams.get('text')).toContain('المالية');
-        expect(destination.searchParams.get('text')).toContain(price);
+        expect(destination.searchParams.get('text')?.match(/\$[\d,]+/g)).toEqual([price]);
         expect(destination.searchParams.get('text')).toContain(plan);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(

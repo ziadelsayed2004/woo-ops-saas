@@ -1,19 +1,21 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, Button, LinearProgress, Paper, Typography } from '@mui/material';
 import GroupsOutlined from '@mui/icons-material/GroupsOutlined';
-import { PIN_LENGTH, SixDigitPin, SubscriptionPlansDialog } from './FinanceAccess';
+import { PIN_LENGTH, SixDigitPin, SubscriptionPlansDialog, TrialAndPlans } from './FinanceAccess';
 import './CustomerAccess.css';
 import type { CrmProps } from './CrmState';
 
 const CrmWorkspace = lazy(() => import('./CrmWorkspace'));
 type Status = { configured: boolean; unlocked: boolean; idleMs: number; remainingMs?: number };
-type Props = Omit<CrmProps, 'onLock'> & { csrfToken: () => string };
+type Props = Omit<CrmProps, 'onLock' | 'onPlans'> & { csrfToken: () => string };
 
 export default function CustomerAccess({ csrfToken, ...props }: Props) {
   const ar = props.locale === 'ar';
   const t = (arabic: string, english: string) => (ar ? arabic : english);
   const [pin, setPin] = useState('');
   const [plans, setPlans] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const openPlans = () => setPlans(true);
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -108,85 +110,108 @@ export default function CustomerAccess({ csrfToken, ...props }: Props) {
   const checkout = t('طلب الاشتراك عبر واتساب', 'Subscribe on WhatsApp');
   return (
     <>
-      <Paper
-        component="form"
-        variant="outlined"
-        className="finance-access crm-access"
-        onSubmit={submit}
-      >
-        <div className="finance-access__lock-icon">
-          <GroupsOutlined />
-        </div>
-        <div className="crm-access__heading">
-          <Typography variant="h4" component="h1">
-            CRM
+      {preview ? (
+        <Suspense fallback={<LinearProgress />}>
+          <CrmWorkspace
+            key="preview"
+            locale={props.locale}
+            userId="demo"
+            canManage
+            canWrite
+            canExport
+            onOpenOrder={undefined}
+            onPlans={openPlans}
+            onLock={() => setPreview(false)}
+          />
+        </Suspense>
+      ) : (
+        <Paper
+          component="form"
+          variant="outlined"
+          className="finance-access crm-access"
+          onSubmit={submit}
+        >
+          <div className="finance-access__lock-icon">
+            <GroupsOutlined />
+          </div>
+          <div className="crm-access__heading">
+            <Typography variant="h4" component="h1">
+              CRM
+            </Typography>
+            <Typography variant="h6" component="p">
+              {title}
+            </Typography>
+          </div>
+          <Typography id="crm-hint" color="text.secondary">
+            {t(
+              'أدخل رمز الدخول المكوّن من 6 أرقام لفتح ملفات العملاء والمتابعات والتحليلات.',
+              'Enter the six-digit PIN to open customer profiles, follow-ups and analytics.',
+            )}
           </Typography>
-          <Typography variant="h6" component="p">
-            {title}
-          </Typography>
-        </div>
-        <Typography id="crm-hint" color="text.secondary">
-          {t(
-            'أدخل رمز الدخول المكوّن من 6 أرقام لفتح ملفات العملاء والمتابعات والتحليلات.',
-            'Enter the six-digit PIN to open customer profiles, follow-ups and analytics.',
+          <SixDigitPin
+            id="crm-pin"
+            label={t('رمز CRM', 'CRM PIN')}
+            pin={pin}
+            invalid={invalid}
+            disabled={busy || !status?.configured}
+            describedBy={error ? 'crm-hint crm-error' : 'crm-hint'}
+            onPinChange={(v) => {
+              setPin(v);
+              setError('');
+            }}
+          />
+          {error && (
+            <Alert id="crm-error" severity="error">
+              {invalid
+                ? t('الرمز غير صحيح. حاول مرة أخرى.', 'Incorrect PIN. Try again.')
+                : error === 'CRM_PIN_THROTTLED'
+                  ? t('محاولات كثيرة. انتظر 15 دقيقة.', 'Too many attempts. Wait 15 minutes.')
+                  : error === 'lock'
+                    ? t(
+                        'تعذّر تأكيد القفل على الخادم. أعد المحاولة.',
+                        'Server lock not confirmed. Retry.',
+                      )
+                    : t('تعذّر الاتصال بخدمة CRM. حاول مجددًا.', 'CRM is unavailable. Try again.')}
+            </Alert>
           )}
-        </Typography>
-        <SixDigitPin
-          id="crm-pin"
-          label={t('رمز CRM', 'CRM PIN')}
-          pin={pin}
-          invalid={invalid}
-          disabled={busy || !status?.configured}
-          describedBy={error ? 'crm-hint crm-error' : 'crm-hint'}
-          onPinChange={(v) => {
-            setPin(v);
-            setError('');
-          }}
-        />
-        {error && (
-          <Alert id="crm-error" severity="error">
-            {invalid
-              ? t('الرمز غير صحيح. حاول مرة أخرى.', 'Incorrect PIN. Try again.')
-              : error === 'CRM_PIN_THROTTLED'
-                ? t('محاولات كثيرة. انتظر 15 دقيقة.', 'Too many attempts. Wait 15 minutes.')
-                : error === 'lock'
-                  ? t(
-                      'تعذّر تأكيد القفل على الخادم. أعد المحاولة.',
-                      'Server lock not confirmed. Retry.',
-                    )
-                  : t('تعذّر الاتصال بخدمة CRM. حاول مجددًا.', 'CRM is unavailable. Try again.')}
-          </Alert>
-        )}
-        {status && !status.configured && (
-          <Alert severity="warning">
-            {t('راجع إعداد رمز الدخول على الخادم.', 'Check the server PIN configuration.')}
-          </Alert>
-        )}
-        {(!status && error) || error === 'lock' ? (
-          <Button
-            type="button"
+          {status && !status.configured && (
+            <Alert severity="warning">
+              {t('راجع إعداد رمز الدخول على الخادم.', 'Check the server PIN configuration.')}
+            </Alert>
+          )}
+          {(!status && error) || error === 'lock' ? (
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() => void access(error === 'lock' ? 'lock' : 'status')}
+            >
+              {t('إعادة المحاولة', 'Retry')}
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              variant="contained"
+              disabled={!status?.configured || busy || pin.length !== PIN_LENGTH}
+            >
+              {t('فتح CRM', 'Unlock CRM')}
+            </Button>
+          )}
+          <TrialAndPlans
+            locale={props.locale}
             disabled={busy}
-            onClick={() => void access(error === 'lock' ? 'lock' : 'status')}
-          >
-            {t('إعادة المحاولة', 'Retry')}
-          </Button>
-        ) : (
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={!status?.configured || busy || pin.length !== PIN_LENGTH}
-          >
-            {t('فتح CRM', 'Unlock CRM')}
-          </Button>
-        )}
-        <Button type="button" variant="outlined" onClick={() => setPlans(true)}>
-          {t('عرض الباقات', 'View plans')}
-        </Button>
-      </Paper>
+            onTrial={() => {
+              setPin('');
+              if (invalid) setError('');
+              setPreview(true);
+            }}
+            onPlans={openPlans}
+          />
+        </Paper>
+      )}
       <SubscriptionPlansDialog
         locale={props.locale}
         id="crm"
-        prices={{ monthly: 75, annual: 650 }}
+        prices={{ monthly: 75, annual: 600 }}
         open={plans}
         onClose={() => setPlans(false)}
         closeLabel={t('إغلاق', 'Close')}

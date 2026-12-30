@@ -39,6 +39,35 @@
 .crm-row {
   justify-content: space-between;
 }
+.crm-preview-banner.MuiPaper-root {
+  padding: 14px 18px;
+  border-inline-start: 3px solid var(--primary);
+  border-radius: var(--radius-md);
+}
+.crm-preview-banner > div {
+  flex: 1 1 260px;
+}
+.crm-preview-banner strong {
+  color: var(--primary);
+}
+.crm-workspace[data-preview='true'] :is(.crm-figure, .crm-dir-person bdi[dir='ltr']) {
+  display: inline-block;
+}
+.crm-workspace[data-preview='true']
+  :is(
+    .crm-figure,
+    .crm-metrics strong,
+    .crm-link,
+    .crm-dir-person bdi[dir='ltr'],
+    article.crm-dir-row strong,
+    article.crm-dir-row > div:not(.crm-dir-person) .crm-info,
+    .crm-grid tbody td:not(:first-child),
+    .crm-grid .plus-rows bdi[dir='ltr'],
+    .crm-provinces strong
+  ) {
+  filter: blur(5px);
+  user-select: none;
+}
 .crm-row > *,
 .crm-actions > * {
   min-inline-size: 0;
@@ -66,6 +95,7 @@
   display: none;
 }
 .crm-tabs .MuiTab-root {
+  gap: 6px;
   min-height: 44px;
   min-width: 0;
   padding: 8px 14px;
@@ -73,6 +103,9 @@
   color: var(--muted);
   font-size: 0.92rem;
   text-transform: none;
+}
+.crm-tabs .MuiTab-root .MuiTab-icon {
+  margin: 0;
 }
 .crm-tabs .MuiTab-root.Mui-selected {
   background: var(--navigation-pill);

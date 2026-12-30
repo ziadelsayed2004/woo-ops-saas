@@ -183,7 +183,7 @@
     animation: finance-navigation-pop 520ms var(--ease-out);
   }
 
-  .workspace-shell__navigation-item--woo-plus:is(:hover, .Mui-focusVisible)
+  .workspace-shell__navigation-item--featured:is(:hover, .Mui-focusVisible)
     .workspace-shell__plus-badge {
     animation-name: finance-navigation-pop, plus-badge-sparkle;
   }
