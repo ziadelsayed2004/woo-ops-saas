@@ -245,44 +245,49 @@ export function WorkspaceShell({
         className={`workspace-shell__app-bar liquid-glass workspace-shell__offset--${collapsed ? 'collapsed' : 'expanded'}`}
       >
         <Toolbar className="workspace-shell__toolbar">
-          <IconButton
-            onClick={() => setMobileOpen(true)}
-            aria-label={copy.openMenu}
-            className="workspace-shell__mobile-menu"
-          >
-            <MenuIcon />
-          </IconButton>
-          <div className="workspace-shell__mobile-brand">
-            <CodzHubBrand compact />
-          </div>
-          <Box className="workspace-shell__toolbar-spacer" />
-          <Button
-            variant="contained"
-            size="small"
-            onClick={onCreateManual}
-            disabled={!canCreateManual}
-            className="workspace-shell__create-order"
-          >
-            {copy.createManualOrder}
-          </Button>
-          <Button
-            onClick={onToggleLocale}
-            startIcon={<LanguageOutlined />}
-            size="small"
-            className="workspace-shell__language"
-          >
-            {copy.switchLanguage}
-          </Button>
-          <ThemeToggle locale={locale} />
-          <Tooltip title={copy.signOut}>
+          <div className="workspace-shell__toolbar-start">
             <IconButton
-              aria-label={copy.signOut}
-              onClick={onLogout}
-              className="workspace-shell__logout"
+              onClick={() => setMobileOpen(true)}
+              aria-label={copy.openMenu}
+              className="workspace-shell__mobile-menu"
             >
-              <LogoutOutlined />
+              <MenuIcon />
             </IconButton>
-          </Tooltip>
+            <Button
+              variant="contained"
+              size="small"
+              onClick={onCreateManual}
+              disabled={!canCreateManual}
+              className="workspace-shell__create-order"
+            >
+              {copy.createManualOrder}
+            </Button>
+          </div>
+          <div className="workspace-shell__mobile-brand">
+            <CodzHubBrand />
+          </div>
+          <div className="workspace-shell__toolbar-actions">
+            <Tooltip title={copy.switchLanguage}>
+              <IconButton
+                aria-label={copy.switchLanguage}
+                onClick={onToggleLocale}
+                size="small"
+                className="workspace-shell__language"
+              >
+                <LanguageOutlined />
+              </IconButton>
+            </Tooltip>
+            <ThemeToggle locale={locale} />
+            <Tooltip title={copy.signOut}>
+              <IconButton
+                aria-label={copy.signOut}
+                onClick={onLogout}
+                className="workspace-shell__logout"
+              >
+                <LogoutOutlined />
+              </IconButton>
+            </Tooltip>
+          </div>
         </Toolbar>
       </AppBar>
       <Drawer

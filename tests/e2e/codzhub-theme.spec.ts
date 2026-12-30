@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { AxeBuilder } from '@axe-core/playwright';
 
 test('CodzHub brand follows the saved appearance and reduced-motion preference @a11y', async ({
@@ -49,6 +49,73 @@ test('CodzHub brand follows the saved appearance and reduced-motion preference @
   expect(a11y.violations).toEqual([]);
 });
 
+async function openWorkspace(page: Page) {
+  await page.route('**/api/v1/auth/session', (route) =>
+    route.fulfill({
+      json: {
+        user: { id: 'user-1', accountId: 'store-1', email: 'owner@example.test', role: 'owner' },
+      },
+    }),
+  );
+  await page.goto('/');
+}
+
+test('header centers the full mobile logo and keeps controls separate in both languages', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openWorkspace(page);
+  const header = page.getByRole('banner');
+  const wordmark = header.getByRole('img', { name: 'CodzHub WOO' });
+  await header.locator('.ops-theme-toggle').click();
+  await expect(wordmark.locator('.codzhub-brand__mark')).toHaveAttribute(
+    'src',
+    /Mark_Light\.svg$/u,
+  );
+  for (const [dir, switchTo] of [
+    ['rtl', 'English'],
+    ['ltr', 'العربية'],
+  ]) {
+    const language = header.getByRole('button', { name: switchTo, exact: true });
+    await expect(page.locator('html')).toHaveAttribute('dir', dir);
+    await expect(language).toHaveText('');
+    for (const width of [320, 360, 390, 420, 600, 899, 900, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(wordmark).toBeVisible({ visible: width < 900 });
+      await page.evaluate(() => document.fonts.ready);
+      const layout = await header.evaluate((bar) => {
+        const rect = (selector: string) => bar.querySelector(selector)!.getBoundingClientRect();
+        const bounds = bar.getBoundingClientRect();
+        const logo = rect('.codzhub-brand');
+        const items = Array.from(bar.querySelectorAll('button, .codzhub-brand'))
+          .map((el) => el.getBoundingClientRect())
+          .filter((box) => box.width)
+          .sort((a, b) => a.left - b.left);
+        const sizes = ['.workspace-shell__language', '.ops-theme-toggle'].map((selector) => {
+          const { width, height } = rect(selector);
+          return [width, height, rect(selector + ' svg').width];
+        });
+        return {
+          offset: Math.abs(logo.left + logo.width / 2 - (bounds.left + bounds.width / 2)),
+          fits: items.every(
+            (box, i) =>
+              box.left >= (items[i - 1]?.right ?? bounds.left) && box.right <= bounds.right,
+          ),
+          sizes,
+        };
+      });
+      expect(layout.fits, dir + ' ' + width + 'px').toBe(true);
+      expect(layout.sizes[0]).toEqual(layout.sizes[1]);
+      if (width < 900) expect(layout.offset).toBeLessThan(1);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await language.click();
+  }
+
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+});
+
 test('CodzHub WOO stays visible in the expanded sidebar, compact sidebar and mobile header', async ({
   page,
 }) => {
@@ -58,14 +125,7 @@ test('CodzHub WOO stays visible in the expanded sidebar, compact sidebar and mob
     features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }],
   });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.route('**/api/v1/auth/session', (route) =>
-    route.fulfill({
-      json: {
-        user: { id: 'user-1', accountId: 'store-1', email: 'owner@example.test', role: 'owner' },
-      },
-    }),
-  );
-  await page.goto('/');
+  await openWorkspace(page);
   const sidebar = page.locator('.workspace-shell__desktop-drawer');
   const brand = sidebar.getByRole('img', { name: 'CodzHub WOO' });
   await expect(brand).toBeVisible();
@@ -77,8 +137,8 @@ test('CodzHub WOO stays visible in the expanded sidebar, compact sidebar and mob
 
   await page.setViewportSize({ width: 390, height: 844 });
   const header = page.getByRole('banner');
-  const compact = header.getByRole('img', { name: 'CodzHub WOO' });
-  await expect(compact).toBeVisible();
+  const wordmark = header.getByRole('img', { name: 'CodzHub WOO' });
+  await expect(wordmark.locator('.codzhub-brand__edition')).toBeVisible();
   await expect(header).toHaveCSS('backdrop-filter', 'none');
   await expect(header).not.toHaveCSS('background-image', 'none');
 
