@@ -60,7 +60,7 @@ async function openWorkspace(page: Page) {
   await page.goto('/');
 }
 
-test('header centers the full mobile logo and keeps controls separate in both languages', async ({
+test('mobile header groups controls beside a compact logo opposite the menu in both languages', async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -88,6 +88,9 @@ test('header centers the full mobile logo and keeps controls separate in both la
         const rect = (selector: string) => bar.querySelector(selector)!.getBoundingClientRect();
         const bounds = bar.getBoundingClientRect();
         const logo = rect('.codzhub-brand');
+        const menu = rect('.workspace-shell__mobile-menu');
+        const controls = rect('.workspace-shell__toolbar-actions');
+        const rtl = document.documentElement.dir === 'rtl';
         const items = Array.from(bar.querySelectorAll('button, .codzhub-brand'))
           .map((el) => el.getBoundingClientRect())
           .filter((box) => box.width)
@@ -97,17 +100,30 @@ test('header centers the full mobile logo and keeps controls separate in both la
           return [width, height, rect(selector + ' svg').width];
         });
         return {
-          offset: Math.abs(logo.left + logo.width / 2 - (bounds.left + bounds.width / 2)),
+          logoInset: rtl ? logo.left - bounds.left : bounds.right - logo.right,
+          menuInset: rtl ? bounds.right - menu.right : menu.left - bounds.left,
+          controlsGap: rtl ? controls.left - logo.right : logo.left - controls.right,
+          markWidth: rect('.codzhub-brand__mark').width,
           fits: items.every(
             (box, i) =>
-              box.left >= (items[i - 1]?.right ?? bounds.left) && box.right <= bounds.right,
+              box.left >= (items[i - 1]?.right ?? bounds.left) &&
+              box.right <= bounds.right &&
+              box.top >= bounds.top &&
+              box.bottom <= bounds.bottom,
           ),
           sizes,
         };
       });
       expect(layout.fits, dir + ' ' + width + 'px').toBe(true);
       expect(layout.sizes[0]).toEqual(layout.sizes[1]);
-      if (width < 900) expect(layout.offset).toBeLessThan(1);
+      if (width < 900) {
+        expect(layout.logoInset).toBeLessThanOrEqual(24);
+        expect(layout.menuInset).toBeLessThanOrEqual(24);
+        expect(layout.controlsGap).toBeGreaterThanOrEqual(0);
+        expect(layout.controlsGap).toBeLessThanOrEqual(24);
+        expect(layout.markWidth).toBeGreaterThan(0);
+        expect(layout.markWidth).toBeLessThan(42);
+      }
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await language.click();

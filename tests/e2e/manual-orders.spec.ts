@@ -531,6 +531,8 @@ test('stacks the manual-order form cleanly on narrow screens @visual @manual-ord
   page,
 }) => {
   await openManualForm(page, [{ governorate: 'EGSHR', amountMinor: '1500' }]);
+  // Keep the pointer off the toolbar when it switches to the mobile layout.
+  await page.mouse.move(4, 160);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByLabel('اسم المنتج')).toBeVisible();
   await expect(page).toHaveScreenshot('manual-order-form-mobile.png', {

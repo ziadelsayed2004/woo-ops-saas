@@ -270,9 +270,6 @@ export function WorkspaceShell({
               {copy.createManualOrder}
             </Button>
           </div>
-          <div className="workspace-shell__mobile-brand">
-            <CodzHubBrand />
-          </div>
           <div className="workspace-shell__toolbar-actions">
             <Tooltip title={copy.switchLanguage}>
               <IconButton
@@ -294,6 +291,9 @@ export function WorkspaceShell({
                 <LogoutOutlined />
               </IconButton>
             </Tooltip>
+          </div>
+          <div className="workspace-shell__mobile-brand">
+            <CodzHubBrand />
           </div>
         </Toolbar>
       </AppBar>
