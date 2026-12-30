@@ -1276,6 +1276,7 @@ test('keeps export choices and order details aligned across viewport and languag
   expect(mobileDrawer?.width).toBeCloseTo(390, 3);
   await drawer.getByRole('button', { name: /إغلاق/u }).click();
 
+  await page.getByRole('button', { name: 'فتح القائمة', exact: true }).click();
   await page.getByRole('button', { name: 'English' }).click();
   await page.getByTestId('order-row-order-1').press('Enter');
   await expect(drawer).toHaveAttribute('dir', 'ltr');

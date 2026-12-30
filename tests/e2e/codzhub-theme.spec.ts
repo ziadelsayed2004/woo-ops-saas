@@ -60,7 +60,7 @@ async function openWorkspace(page: Page) {
   await page.goto('/');
 }
 
-test('mobile header groups controls beside a compact logo opposite the menu in both languages', async ({
+test('mobile header keeps the mark at the outer edge and moves controls into the drawer in both languages', async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -68,42 +68,46 @@ test('mobile header groups controls beside a compact logo opposite the menu in b
   await openWorkspace(page);
   const header = page.getByRole('banner');
   const wordmark = header.getByRole('img', { name: 'CodzHub WOO' });
-  await header.locator('.ops-theme-toggle').click();
-  await expect(wordmark.locator('.codzhub-brand__mark')).toHaveAttribute(
-    'src',
-    /Mark_Light\.svg$/u,
-  );
+  const menu = header.locator('.workspace-shell__mobile-menu');
+  const toolbar = header.locator('.workspace-shell__toolbar-actions');
+  const drawer = page.locator('.workspace-shell__mobile-drawer');
+  const actions = drawer.locator('.workspace-shell__toolbar-actions');
+
   for (const [dir, switchTo] of [
     ['rtl', 'English'],
     ['ltr', 'العربية'],
   ]) {
-    const language = header.getByRole('button', { name: switchTo, exact: true });
     await expect(page.locator('html')).toHaveAttribute('dir', dir);
-    await expect(language).toHaveText('');
     for (const width of [320, 360, 390, 420, 600, 899, 900, 1280]) {
       await page.setViewportSize({ width, height: 844 });
-      await expect(wordmark).toBeVisible({ visible: width < 900 });
+      const mobile = width < 900;
+      await expect(wordmark).toBeVisible({ visible: mobile });
+      await expect(menu).toBeVisible({ visible: mobile });
+      await expect(toolbar).toBeVisible({ visible: !mobile });
+      await expect(toolbar.getByRole('button')).toHaveCount(mobile ? 0 : 3);
       await page.evaluate(() => document.fonts.ready);
-      const layout = await header.evaluate((bar) => {
+      const layout = await header.evaluate((bar, mobile) => {
         const rect = (selector: string) => bar.querySelector(selector)!.getBoundingClientRect();
         const bounds = bar.getBoundingClientRect();
-        const logo = rect('.codzhub-brand');
+        const mark = rect('.codzhub-brand__mark');
+        const text = rect('.codzhub-brand__text');
         const menu = rect('.workspace-shell__mobile-menu');
-        const controls = rect('.workspace-shell__toolbar-actions');
         const rtl = document.documentElement.dir === 'rtl';
         const items = Array.from(bar.querySelectorAll('button, .codzhub-brand'))
           .map((el) => el.getBoundingClientRect())
           .filter((box) => box.width)
           .sort((a, b) => a.left - b.left);
-        const sizes = ['.workspace-shell__language', '.ops-theme-toggle'].map((selector) => {
-          const { width, height } = rect(selector);
-          return [width, height, rect(selector + ' svg').width];
-        });
+        const sizes = mobile
+          ? []
+          : ['.workspace-shell__language', '.ops-theme-toggle'].map((selector) => {
+              const { width, height } = rect(selector);
+              return [width, height, rect(selector + ' svg').width];
+            });
         return {
-          logoInset: rtl ? logo.left - bounds.left : bounds.right - logo.right,
+          markInset: rtl ? mark.left - bounds.left : bounds.right - mark.right,
           menuInset: rtl ? bounds.right - menu.right : menu.left - bounds.left,
-          controlsGap: rtl ? controls.left - logo.right : logo.left - controls.right,
-          markWidth: rect('.codzhub-brand__mark').width,
+          markGap: rtl ? text.left - mark.right : mark.left - text.right,
+          markWidth: mark.width,
           fits: items.every(
             (box, i) =>
               box.left >= (items[i - 1]?.right ?? bounds.left) &&
@@ -113,23 +117,50 @@ test('mobile header groups controls beside a compact logo opposite the menu in b
           ),
           sizes,
         };
-      });
+      }, mobile);
       expect(layout.fits, dir + ' ' + width + 'px').toBe(true);
-      expect(layout.sizes[0]).toEqual(layout.sizes[1]);
-      if (width < 900) {
-        expect(layout.logoInset).toBeLessThanOrEqual(24);
+      if (mobile) {
+        expect(layout.markInset).toBeLessThanOrEqual(24);
         expect(layout.menuInset).toBeLessThanOrEqual(24);
-        expect(layout.controlsGap).toBeGreaterThanOrEqual(0);
-        expect(layout.controlsGap).toBeLessThanOrEqual(24);
+        expect(layout.markGap).toBeGreaterThanOrEqual(0);
+        expect(layout.markGap).toBeLessThanOrEqual(24);
         expect(layout.markWidth).toBeGreaterThan(0);
         expect(layout.markWidth).toBeLessThan(42);
+      } else {
+        expect(layout.sizes[0]).toEqual(layout.sizes[1]);
+        await expect(toolbar.getByRole('button', { name: switchTo, exact: true })).toHaveText('');
       }
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await language.click();
+    await menu.click();
+    await expect(actions.getByRole('button')).toHaveCount(3);
+    await expect(actions.locator('.workspace-shell__logout')).toBeInViewport();
+    await actions.locator('.ops-theme-toggle').click();
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-theme',
+      dir === 'rtl' ? 'light' : 'dark',
+    );
+    await actions.getByRole('button', { name: switchTo, exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('dir', dir === 'rtl' ? 'ltr' : 'rtl');
+    await expect(drawer).toBeHidden();
+    await expect(wordmark.locator('.codzhub-brand__mark')).toHaveAttribute(
+      'src',
+      dir === 'rtl' ? /Mark_Light\.svg$/u : /Mark_Dark\.svg$/u,
+    );
   }
 
-  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await page.route('**/api/v1/auth/setup', (route) =>
+    route.fulfill({ json: { registrationOpen: false } }),
+  );
+  await page.route('**/api/v1/auth/logout', (route) => route.fulfill({ status: 204 }));
+  await menu.click();
+  await Promise.all([
+    page.waitForRequest(
+      (request) => request.url().endsWith('/api/v1/auth/logout') && request.method() === 'POST',
+    ),
+    actions.locator('.workspace-shell__logout').click(),
+  ]);
+  await expect(page.locator('.ops-auth__card')).toBeVisible();
 });
 
 test('CodzHub WOO stays visible in the expanded sidebar, compact sidebar and mobile header', async ({

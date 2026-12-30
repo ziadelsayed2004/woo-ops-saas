@@ -307,7 +307,10 @@ test('mobile breakdown scrolls inside its card without widening Arabic or Englis
   const scroll = page.getByTestId('analytics-breakdown-scroll');
   await expect(scroll.getByText('اسم منتج طويل', { exact: false })).toBeVisible();
   for (const locale of ['ar', 'en'] as const) {
-    if (locale === 'en') await page.getByRole('button', { name: 'English', exact: true }).click();
+    if (locale === 'en') {
+      await page.getByRole('button', { name: 'فتح القائمة' }).click();
+      await page.getByRole('button', { name: 'English', exact: true }).click();
+    }
     await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
     const widths = await scroll.evaluate((element) => ({
       client: element.clientWidth,

@@ -414,7 +414,9 @@ test('lists every missing field, validates edits and keeps incomplete orders off
   await expect(summary).toContainText('Transfer proof must be a supported');
   expect(creates).toBe(0);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open menu' }).click();
   await page.getByRole('button', { name: 'العربية', exact: true }).click();
+  await expect(page.locator('.workspace-shell__mobile-drawer')).toBeHidden();
   await expect(summary).toContainText('راجع الحقول دي');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await summary.evaluate((element) => element.scrollIntoView({ block: 'start' }));

@@ -18,6 +18,7 @@ import {
   Toolbar,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import AddShoppingCartOutlined from '@mui/icons-material/AddShoppingCartOutlined';
 import AnalyticsOutlined from '@mui/icons-material/AnalyticsOutlined';
@@ -101,6 +102,10 @@ export function WorkspaceShell({
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const desktop = useMediaQuery('(min-width: 900px)');
+  useLayoutEffect(() => {
+    if (desktop) setMobileOpen(false);
+  }, [desktop]);
   const main = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (main.current) main.current.scrollTop = 0;
@@ -111,6 +116,34 @@ export function WorkspaceShell({
   const mobileDrawerTransition: Pick<SlideProps, 'direction'> = {
     direction: drawerAnchor === 'right' ? 'left' : 'right',
   };
+
+  const toolbarActions = (
+    <div className="workspace-shell__toolbar-actions">
+      <Tooltip title={copy.switchLanguage}>
+        <IconButton
+          aria-label={copy.switchLanguage}
+          onClick={() => {
+            setMobileOpen(false);
+            onToggleLocale();
+          }}
+          size="small"
+          className="workspace-shell__language"
+        >
+          <LanguageOutlined />
+        </IconButton>
+      </Tooltip>
+      <ThemeToggle locale={locale} />
+      <Tooltip title={copy.signOut}>
+        <IconButton
+          aria-label={copy.signOut}
+          onClick={onLogout}
+          className="workspace-shell__logout"
+        >
+          <LogoutOutlined />
+        </IconButton>
+      </Tooltip>
+    </div>
+  );
 
   const drawer = (mobile = false) => (
     <Stack
@@ -230,14 +263,17 @@ export function WorkspaceShell({
           </Tooltip>
         )}
         {mobile && (
-          <Typography
-            variant="caption"
-            dir="ltr"
-            title={userEmail}
-            className="workspace-shell__mobile-email"
-          >
-            {userEmail}
-          </Typography>
+          <>
+            {toolbarActions}
+            <Typography
+              variant="caption"
+              dir="ltr"
+              title={userEmail}
+              className="workspace-shell__mobile-email"
+            >
+              {userEmail}
+            </Typography>
+          </>
         )}
       </Stack>
     </Stack>
@@ -270,34 +306,14 @@ export function WorkspaceShell({
               {copy.createManualOrder}
             </Button>
           </div>
-          <div className="workspace-shell__toolbar-actions">
-            <Tooltip title={copy.switchLanguage}>
-              <IconButton
-                aria-label={copy.switchLanguage}
-                onClick={onToggleLocale}
-                size="small"
-                className="workspace-shell__language"
-              >
-                <LanguageOutlined />
-              </IconButton>
-            </Tooltip>
-            <ThemeToggle locale={locale} />
-            <Tooltip title={copy.signOut}>
-              <IconButton
-                aria-label={copy.signOut}
-                onClick={onLogout}
-                className="workspace-shell__logout"
-              >
-                <LogoutOutlined />
-              </IconButton>
-            </Tooltip>
-          </div>
+          {desktop && toolbarActions}
           <div className="workspace-shell__mobile-brand">
             <CodzHubBrand />
           </div>
         </Toolbar>
       </AppBar>
       <Drawer
+        key={direction}
         variant="temporary"
         open={mobileOpen}
         onClose={() => setMobileOpen(false)}

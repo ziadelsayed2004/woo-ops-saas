@@ -305,7 +305,7 @@
 
 .workspace-shell__toolbar.MuiToolbar-root {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto;
   column-gap: clamp(8px, 3vw, 14px);
 }
 
@@ -319,6 +319,10 @@
 
 .workspace-shell__mobile-brand {
   --wordmark-size: clamp(13px, 4vw, 16px);
+}
+
+.workspace-shell__mobile-brand .codzhub-brand {
+  flex-direction: row-reverse;
 }
 
 .workspace-shell__mobile-brand .codzhub-brand__mark {
@@ -336,20 +340,22 @@
   min-block-size: 36px;
 }
 
-@media (max-width: 419px) {
-  .workspace-shell__toolbar.MuiToolbar-root {
-    padding-inline: clamp(6px, 10vw - 20px, 16px);
-  }
+.workspace-shell__mobile-drawer .workspace-shell__footer {
+  gap: 6px;
+  padding-block-end: max(10px, env(safe-area-inset-bottom));
+  text-align: center;
+}
 
-  .workspace-shell__toolbar-actions {
-    gap: 2px;
-  }
+.workspace-shell__mobile-drawer .workspace-shell__toolbar-actions {
+  justify-content: space-around;
+  background-color: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
 
-  .workspace-shell__toolbar-actions .MuiIconButton-root {
-    min-inline-size: 36px;
-    min-block-size: 36px;
-    padding: 4px;
-  }
+.workspace-shell__mobile-drawer .workspace-shell__toolbar-actions .MuiIconButton-root {
+  min-inline-size: 44px;
+  min-block-size: 44px;
 }
 
 .workspace-shell__desktop-drawer.MuiDrawer-root {
