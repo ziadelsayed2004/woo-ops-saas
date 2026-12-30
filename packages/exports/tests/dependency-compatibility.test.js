@@ -17,19 +17,20 @@ const archiver = excelRequire('archiver');
 const unzipper = excelRequire('unzipper');
 
 test('Excel archive dependencies resolve patched glob and minimatch implementations', () => {
-  const globManifest = utilsRequire('glob/package.json');
-  const [globMajor, globMinor, globPatch] = globManifest.version.split('.').map(Number);
-  assert.ok(
-    globMajor > 15 || (globMajor === 15 && (globMinor > 0 || globPatch >= 14)),
-    globManifest.version,
-  );
+  const zipRequire = createRequire(archiveRequire.resolve('zip-stream'));
+  const zipUtilsRequire = createRequire(zipRequire.resolve('archiver-utils'));
+  for (const resolver of [utilsRequire, zipUtilsRequire]) {
+    const { version } = resolver('glob/package.json');
+    const [major, minor, patch] = version.split('.').map(Number);
+    assert.ok(major > 15 || (major === 15 && (minor > 0 || patch >= 20)), version);
+  }
   for (const dependencyRequire of [
     createRequire(utilsRequire.resolve('glob')),
     createRequire(archiveRequire.resolve('readdir-glob')),
   ]) {
     const manifest = dependencyRequire('minimatch/package.json');
     const [major, minor, patch] = manifest.version.split('.').map(Number);
-    assert.ok(major > 11 || (major === 11 && (minor > 0 || patch >= 27)), manifest.version);
+    assert.ok(major > 11 || (major === 11 && (minor > 0 || patch >= 31)), manifest.version);
     assert.equal(typeof dependencyRequire('minimatch').Minimatch, 'function');
   }
 });
