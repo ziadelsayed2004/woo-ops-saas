@@ -121,6 +121,7 @@ import { FinanceRepository, InventoryRepository } from '@woo-ops/persistence';
 import { readFinancePin, registerFinanceRoutes } from './finance.js';
 import { readPlusConfig } from './plus-bridge.js';
 import { registerPlusPaymob } from './plus-paymob.js';
+import { registerCrm } from './crm.js';
 import { registerWooPlus } from './woo-plus.js';
 import { readInventoryBridge, registerInventoryRoutes, usesStoreBundle } from './inventory.js';
 import { createPublicContent } from './public-content.js';
@@ -485,6 +486,7 @@ app.use((request, response, next) => {
   next();
 });
 registerPublicMcp(app, { origin: publicSite.origin, resources: publicSite.pages });
+app.post('/api/v1/crm/exports', express.json({ limit: '2mb' }));
 app.use(
   express.json({
     type: (request) =>
@@ -582,6 +584,16 @@ const financeAccess = registerFinanceRoutes(app, {
   context: operationContext,
   binding: (request) => auth.sessionBinding(request),
   active: (request) => auth.current(request)?.role === 'owner',
+  csrf: (request) => auth.csrfValid(request),
+  error: sendApiError,
+});
+const crmAccess = registerCrm(app, {
+  store,
+  storageRoot: exportStorageRoot,
+  verifyPin: verifyFinancePin,
+  user: authenticatedUser,
+  context: operationContext,
+  binding: (request) => auth.sessionBinding(request),
   csrf: (request) => auth.csrfValid(request),
   error: sendApiError,
 });
@@ -2139,6 +2151,7 @@ app.post('/api/v1/account/reset', (request, response) => {
   try {
     const result = store.resetAccountOperationalData(operationContext(user, response));
     financeAccess.lockAccount(user.accountId);
+    crmAccess.lockAccount(user.accountId);
     inventoryAccess.lockAccount(user.accountId);
     plusAccess.lockAccount(user.accountId);
     purgeAccountPrivateFiles(

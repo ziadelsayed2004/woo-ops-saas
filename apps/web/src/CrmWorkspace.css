@@ -1,0 +1,187 @@
+.crm-workspace,
+.crm-dialog {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.crm-workspace h1 {
+  font-weight: 800;
+  font-size: clamp(1.55rem, 3vw, 2rem);
+}
+:is(.crm-workspace, .crm-dialog) :is(h2, h3, p) {
+  margin: 0;
+}
+:is(.crm-workspace, .crm-dialog) :is(h2, h3) {
+  font-size: 1.08rem;
+  line-height: 1.5;
+}
+.crm-stack,
+.crm-card.MuiPaper-root {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.crm-card.MuiPaper-root {
+  padding: clamp(14px, 1.75vw, 22px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.crm-row,
+.crm-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  min-inline-size: 0;
+}
+.crm-row {
+  justify-content: space-between;
+}
+.crm-row > *,
+.crm-actions > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.crm-actions .MuiButton-root {
+  white-space: normal;
+  overflow-wrap: normal;
+  min-block-size: 40px;
+}
+.crm-tabs-bar.MuiPaper-root {
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.crm-tabs-bar .crm-actions {
+  padding-inline: 4px;
+}
+.crm-tabs.MuiTabs-root {
+  min-inline-size: 0;
+  max-width: 100%;
+  min-height: 44px;
+}
+.crm-tabs .MuiTabs-indicator {
+  display: none;
+}
+.crm-tabs .MuiTab-root {
+  min-height: 44px;
+  min-width: 0;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 0.92rem;
+  text-transform: none;
+}
+.crm-tabs .MuiTab-root.Mui-selected {
+  background: var(--navigation-pill);
+  color: var(--primary);
+  font-weight: 700;
+}
+:is(.crm-workspace, .crm-dialog)
+  :is(.MuiButtonBase-root.Mui-focusVisible, .plus-table:focus-visible, button:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.crm-info {
+  font-size: 0.87rem;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.crm-wide {
+  grid-column: 1/-1;
+}
+.crm-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.crm-subtle {
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+.crm-dialog .MuiDialogTitle-root {
+  padding: 15px var(--dialog-gutter);
+  border-block-end: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.crm-dialog .MuiDialogContent-root.MuiDialogContent-root {
+  padding-block: 18px;
+}
+.crm-dialog .MuiDialogActions-root {
+  flex-shrink: 0;
+}
+.crm-link {
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 700;
+  text-align: start;
+}
+.crm-link:hover {
+  text-decoration: underline;
+}
+.crm-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.crm-tag {
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 0.78rem;
+  color: var(--primary);
+  line-height: 1.55;
+  background: var(--navigation-pill);
+  font-weight: 650;
+}
+.crm-tag[data-kind='loyal'],
+.crm-tag[data-kind='completed'] {
+  color: var(--success);
+  background: var(--success-soft);
+}
+.crm-tag[data-kind='inactive'] {
+  color: var(--muted);
+  background: var(--surface-soft);
+}
+.crm-tag[data-kind='recovery'] {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+.crm-tag[data-kind='review'],
+.crm-tag[data-kind='failed'] {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.crm-warning {
+  color: var(--danger);
+}
+@media (max-width: 600px) {
+  .crm-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .crm-tabs-bar.MuiPaper-root {
+    gap: 4px;
+  }
+  .crm-tabs-bar .crm-actions {
+    width: 100%;
+    padding: 4px;
+    justify-content: space-between;
+  }
+  .crm-tabs-bar .MuiButton-root {
+    flex: 1 1 auto;
+  }
+  .crm-actions {
+    gap: 6px;
+  }
+  .crm-stack {
+    gap: 12px;
+  }
+}

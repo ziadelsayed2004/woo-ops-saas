@@ -1,3 +1,4 @@
+import { createCrmExportEffect } from './crm-export.js';
 import type { DurableJob, JobExecutionContext } from '@woo-ops/application';
 import { generateExport } from '@woo-ops/exports';
 import type { ExportProfile as EngineExportProfile } from '@woo-ops/exports';
@@ -51,6 +52,8 @@ const pageProgress = (
 export const createExportEffect =
   (store: SqliteStore, storageRoot: string): ExportEffect =>
   async (job, execution) => {
+    if (isRecord(job.payload) && typeof job.payload.crmExportId === 'string')
+      return createCrmExportEffect(store, storageRoot)(job, execution, job.payload.crmExportId);
     if (isRecord(job.payload) && typeof job.payload.customerReportId === 'string') {
       await createCustomerRecoveryExportEffect(store, storageRoot)(
         job,

@@ -113,6 +113,7 @@ const ManualOrderImport = lazy(() =>
 );
 
 const WooPlusWorkspace = lazy(() => import('./WooPlusWorkspace'));
+const CustomerAccess = lazy(() => import('./CustomerAccess'));
 const FinanceWorkspace = lazy(() =>
   import('./FinanceWorkspace').then(({ FinanceWorkspace }) => ({ default: FinanceWorkspace })),
 );
@@ -4312,6 +4313,7 @@ type AppView =
   | 'analytics'
   | 'exports'
   | 'finance'
+  | 'crm'
   | 'woo-plus'
   | AdminSection;
 type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated';
@@ -4325,6 +4327,7 @@ const viewFromPath = (path: string): AppView => {
     'manual',
     'manual-create',
     'finance',
+    'crm',
     'woo-plus',
     'analytics',
     'exports',
@@ -5311,6 +5314,7 @@ export function App({
     { view: 'connections', label: adminLabel('connections', locale) },
     { view: 'settings', label: adminLabel('settings', locale) },
     { view: 'members', label: adminLabel('members', locale) },
+    { view: 'crm', label: locale === 'ar' ? 'إدارة العملاء CRM' : 'Customer CRM' },
     { view: 'operations', label: adminLabel('operations', locale) },
     ...(authUser.role === 'owner'
       ? [
@@ -5333,6 +5337,7 @@ export function App({
       'field-mappings': 'connections:read',
       settings: 'settings:read',
       members: 'customers:read',
+      crm: 'customers:read',
       operations: 'operations:read',
       users: null,
       finance: null,
@@ -5456,6 +5461,25 @@ export function App({
               authUser.role !== 'viewer' && hasAdminPermission(authUser, 'documents:write')
             }
           />
+        ) : view === 'crm' ? (
+          <Suspense fallback={<LinearProgress aria-label={t.loading} />}>
+            <CustomerAccess
+              key={authUser.accountId + ':' + authUser.id}
+              locale={locale}
+              userId={authUser.id}
+              csrfToken={csrfToken}
+              onOpenOrder={
+                hasAdminPermission(authUser, 'orders:read') ? openCustomerOrder : undefined
+              }
+              canManage={authUser.role === 'owner'}
+              canWrite={
+                authUser.role !== 'viewer' && hasAdminPermission(authUser, 'customers:write')
+              }
+              canExport={
+                authUser.role !== 'viewer' && hasAdminPermission(authUser, 'exports:write')
+              }
+            />
+          </Suspense>
         ) : view === 'woo-plus' ? (
           <Suspense fallback={<LinearProgress aria-label={t.loading} />}>
             <WooPlusWorkspace

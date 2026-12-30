@@ -108,6 +108,7 @@
   --navigation-accent: var(--success);
 }
 
+.workspace-shell__navigation-item--crm,
 .workspace-shell__navigation-item--woo-plus {
   --navigation-accent: var(--primary-hover);
 }

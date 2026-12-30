@@ -1,0 +1,82 @@
+.crm-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.crm-metrics > * {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: start;
+  gap: 8px;
+  padding: clamp(12px, 1.35vw, 20px);
+  text-align: start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text);
+  min-width: 0;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.crm-metrics span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.crm-metrics span svg {
+  color: var(--primary);
+}
+.crm-metrics strong {
+  font-size: clamp(1rem, 1.65vw, 1.4rem);
+  line-height: 1.35;
+  max-inline-size: 100%;
+}
+.crm-metrics button {
+  cursor: pointer;
+}
+.crm-metrics button:hover {
+  border-color: var(--primary);
+  background: var(--navigation-pill);
+}
+.crm-provinces {
+  max-block-size: 460px;
+  overflow: auto;
+  padding-inline-end: 8px;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+  scrollbar-width: thin;
+}
+.crm-provinces progress {
+  display: block;
+  inline-size: 100%;
+  block-size: 6px;
+  margin-block-start: 6px;
+  accent-color: var(--primary);
+  border: 0;
+}
+.crm-provinces progress::-webkit-progress-bar {
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+.crm-provinces progress::-webkit-progress-value {
+  border-radius: 8px;
+  background: var(--primary);
+}
+@media (max-width: 1100px) {
+  .crm-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 450px) {
+  .crm-metrics {
+    gap: 8px;
+  }
+  .crm-metrics span {
+    font-size: 0.82rem;
+  }
+  .crm-metrics span svg {
+    display: none;
+  }
+}

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 export * from './finance.js';
 export * from './inventory.js';
+export * from './crm.js';
 
 export const customerRecoveryFilterSchema = z
   .object({

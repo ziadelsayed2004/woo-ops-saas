@@ -206,6 +206,36 @@ const order = (row: Row): FinanceOrder => {
   };
 };
 
+export function verifySectionPin(
+  db: SqliteDatabase,
+  context: Owner,
+  verify: () => boolean,
+  now: number,
+): void {
+  const failure = db.transaction(() => {
+    const current = db
+      .prepare(
+        'SELECT attempts,locked_until FROM finance_pin_attempts WHERE account_id=? AND user_id=?',
+      )
+      .get(context.accountId, context.actorId);
+    const lockedUntil = Number(current?.locked_until ?? 0);
+    if (lockedUntil > now) return 'FINANCE_PIN_THROTTLED';
+    if (verify()) {
+      db.prepare('DELETE FROM finance_pin_attempts WHERE account_id=? AND user_id=?').run(
+        context.accountId,
+        context.actorId,
+      );
+      return '';
+    }
+    const attempts = (lockedUntil ? 0 : Number(current?.attempts ?? 0)) + 1;
+    db.prepare(
+      'INSERT INTO finance_pin_attempts VALUES(?,?,?,?) ON CONFLICT(account_id,user_id) DO UPDATE SET attempts=excluded.attempts,locked_until=excluded.locked_until',
+    ).run(context.accountId, context.actorId, attempts, attempts >= 5 ? now + 15 * 60_000 : 0);
+    return attempts >= 5 ? 'FINANCE_PIN_THROTTLED' : 'FINANCE_PIN_INVALID';
+  })();
+  if (failure) throw new Error(failure);
+}
+
 export class FinanceRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
@@ -238,29 +268,7 @@ export class FinanceRepository {
 
   unlock(context: Owner, verify: () => boolean, now: number): void {
     this.owner(context);
-    const failure = this.db.transaction(() => {
-      const current = this.db
-        .prepare(
-          'SELECT attempts,locked_until FROM finance_pin_attempts WHERE account_id=? AND user_id=?',
-        )
-        .get(context.accountId, context.actorId);
-      const lockedUntil = Number(current?.locked_until ?? 0);
-      if (lockedUntil > now) return 'FINANCE_PIN_THROTTLED';
-      if (verify()) {
-        this.db
-          .prepare('DELETE FROM finance_pin_attempts WHERE account_id=? AND user_id=?')
-          .run(context.accountId, context.actorId);
-        return '';
-      }
-      const attempts = (lockedUntil ? 0 : Number(current?.attempts ?? 0)) + 1;
-      this.db
-        .prepare(
-          'INSERT INTO finance_pin_attempts VALUES(?,?,?,?) ON CONFLICT(account_id,user_id) DO UPDATE SET attempts=excluded.attempts,locked_until=excluded.locked_until',
-        )
-        .run(context.accountId, context.actorId, attempts, attempts >= 5 ? now + 15 * 60_000 : 0);
-      return attempts >= 5 ? 'FINANCE_PIN_THROTTLED' : 'FINANCE_PIN_INVALID';
-    })();
-    if (failure) throw new Error(failure);
+    verifySectionPin(this.db, context, verify, now);
   }
 
   accounts(context: Owner): FinanceAccount[] {

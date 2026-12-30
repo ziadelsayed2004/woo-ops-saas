@@ -13,6 +13,11 @@ export const requiredAdminPermissions = (
     (resource === 'analytics' && !path.endsWith('/rebuilds'));
   const mode = read ? 'read' : 'write';
   if (resource === 'members' || resource === 'finance') return 'owner';
+  if (resource === 'crm') {
+    if (path.split('/')[4] === 'exports') return ['customers:read', 'exports:write'];
+    if (path.endsWith('/settings')) return 'owner';
+    return read || /\/(unlock|lock|search)$/u.test(path) ? ['customers:read'] : ['customers:write'];
+  }
   if (resource === 'orders') {
     if (/\/(documents)$/u.test(path)) return ['orders:read', 'documents:read'];
     if (path.includes('/export-')) return ['orders:read', `exports:${mode}`];

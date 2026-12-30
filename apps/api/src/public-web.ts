@@ -18,6 +18,7 @@ const workspaceTitles = {
   '/connections/woocommerce/callback': 'WooCommerce connection',
   '/field-mappings': 'Field mappings',
   '/settings': 'Settings',
+  '/crm': 'CRM',
   '/members': 'Customers',
   '/operations': 'Operations',
   '/users': 'Users and permissions',

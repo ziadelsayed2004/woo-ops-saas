@@ -1,4 +1,5 @@
 import './WorkspaceShell.css';
+import GroupsOutlined from '@mui/icons-material/GroupsOutlined';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import {
   AppBar,
@@ -62,6 +63,7 @@ const iconFor = (id: string): ReactNode =>
     'field-mappings': <MapOutlined />,
     settings: <SettingsOutlined />,
     members: <ManageAccountsOutlined />,
+    crm: <GroupsOutlined />,
     users: <ManageAccountsOutlined />,
     operations: <SyncOutlined />,
   })[id] ?? <DashboardOutlined />;
@@ -143,7 +145,7 @@ export function WorkspaceShell({
                         }}
                         className={[
                           'workspace-shell__navigation-item',
-                          (item.id === 'finance' || item.id === 'woo-plus') &&
+                          (item.id === 'finance' || item.id === 'woo-plus' || item.id === 'crm') &&
                             `workspace-shell__navigation-item--featured workspace-shell__navigation-item--${item.id}`,
                           collapsed && !mobile && 'workspace-shell__navigation-item--collapsed',
                         ]

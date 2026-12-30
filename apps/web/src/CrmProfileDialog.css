@@ -1,0 +1,44 @@
+.crm-profile-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 10px;
+}
+.crm-profile-metrics > div {
+  padding: 12px 14px;
+  background: var(--surface-soft);
+  border-radius: var(--radius-sm);
+  font-size: 1.14rem;
+  font-weight: 700;
+}
+.crm-profile-metrics .crm-info {
+  font-weight: 500;
+}
+.crm-profile-tabs.MuiTabs-root {
+  flex: none;
+  padding: 5px;
+  border-block-end: 1px solid var(--border);
+}
+.crm-timeline li {
+  padding-inline-start: 14px;
+  border-inline-start: 2px solid var(--primary);
+}
+.crm-timeline .crm-info {
+  margin-block: 5px;
+}
+.crm-memo {
+  white-space: pre-wrap;
+}
+.crm-dialog .MuiFormControlLabel-root {
+  margin-inline: 0;
+}
+.crm-dialog .MuiDialogTitle-root {
+  font-size: 1.12rem;
+  line-height: 1.55;
+}
+@media (max-width: 600px) {
+  .crm-dialog .MuiDialogTitle-root {
+    max-block-size: 20dvh;
+    overflow-y: auto;
+    font-size: 1rem;
+  }
+}

@@ -1,3 +1,8 @@
+import { crmSql } from './crm.js';
+import { crmExportSql } from './crm-export.js';
+export * from './crm.js';
+export * from './crm-export.js';
+export * from './crm-read.js';
 import { SqliteDatabase } from './sqlite.js';
 import {
   effectiveCategories,
@@ -1932,7 +1937,7 @@ const compileFilter = (
   };
 };
 
-export const schemaVersion = 37;
+export const schemaVersion = 38;
 
 type Migration = { version: number; name: string; sql: string };
 const migrations: readonly Migration[] = [
@@ -2682,6 +2687,7 @@ const migrations: readonly Migration[] = [
       ON CONFLICT(account_id, type, idempotency_key) DO NOTHING;
     `,
   },
+  { version: 38, name: 'crm', sql: crmSql + crmExportSql },
 ];
 
 const MAX_SELECTION_IDS = 5_000;
@@ -3846,6 +3852,13 @@ export class SqliteStore {
         'finance_gateway_collections',
         'manual_import_orders',
         'manual_imports',
+        'crm_export_rows',
+        'crm_exports',
+        'crm_events',
+        'crm_exclusions',
+        'crm_profiles',
+        'crm_segments',
+        'crm_settings',
         'customer_recovery_snapshots',
         'customer_recovery_reports',
         'document_artifacts',

@@ -1,0 +1,9 @@
+.crm-files .crm-actions {
+  flex-basis: 100%;
+}
+.crm-files .crm-info {
+  margin-block-start: 5px;
+}
+.crm-files strong {
+  font-size: 0.9rem;
+}

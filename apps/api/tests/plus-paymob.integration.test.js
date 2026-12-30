@@ -361,7 +361,7 @@ test('schema 35 keeps old Paymob observations without assuming live mode or bank
   db.close();
   const upgraded = new SqliteStore(path);
   try {
-    assert.equal(upgraded.healthSnapshot().schemaVersion, 37);
+    assert.equal(upgraded.healthSnapshot().schemaVersion, 38);
     const { items, totals } = new PaymobRepository(upgraded.db.native).list(context, 'c', {});
     assert.equal(items[0].transactionId, '1');
     assert.equal(items[0].mode, null);

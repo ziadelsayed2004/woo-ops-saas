@@ -149,6 +149,11 @@ customer's order count and currency-separated spend remain lifetime totals. The 
 the same account and filter selection. `GET /api/v1/customers/:customerKey` returns the profile and
 recent orders; opening an order uses the existing account-scoped `GET /api/v1/orders/:id` endpoint.
 
+## Customer CRM
+
+The independent [CRM plan and operator guide](docs/crm.md) covers Customer 360, book audiences,
+follow-ups, attribution, loyalty and private exports at `/crm`. Existing customer tools stay free.
+
 ## Catalog category filtering
 
 The authenticated `GET /api/v1/catalog` endpoint accepts repeated `categoryId` query parameters,

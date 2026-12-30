@@ -1,0 +1,14 @@
+.crm-access {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.crm-access__heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.crm-access__heading h1 {
+  color: var(--primary);
+}

@@ -1,0 +1,104 @@
+.crm-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: 18px 14px;
+}
+.crm-filter-grid .MuiButton-root {
+  min-block-size: 40px;
+}
+.crm-saved {
+  inline-size: min(220px, 100%);
+}
+.crm-directory {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  font-size: 0.91rem;
+}
+.crm-dir-row {
+  display: grid;
+  grid-template-columns: 1.5fr repeat(4, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 14px;
+}
+.crm-dir-row > * {
+  min-inline-size: 0;
+}
+.crm-dir-head,
+.crm-dir-label {
+  color: var(--muted);
+  font-size: 0.83rem;
+  font-weight: 700;
+}
+.crm-dir-head {
+  background: var(--surface-soft);
+  padding-block: 10px;
+}
+.crm-dir-row + .crm-dir-row {
+  border-block-start: 1px solid var(--border);
+}
+.crm-dir-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.crm-dir-person > div {
+  min-inline-size: 0;
+}
+.crm-dir-person .MuiCheckbox-root {
+  margin-inline-start: -7px;
+  flex: none;
+}
+.crm-dir-person .crm-link {
+  min-block-size: 32px;
+  overflow-wrap: anywhere;
+}
+.crm-dir-label {
+  display: none;
+}
+@media (hover: hover) {
+  article.crm-dir-row:hover {
+    background: var(--surface-hover);
+  }
+}
+@media (max-width: 1120px) {
+  .crm-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .crm-dir-head {
+    display: none;
+  }
+  .crm-dir-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+  .crm-dir-row:nth-child(2) {
+    border: none;
+  }
+  .crm-dir-person {
+    grid-column: span 2;
+  }
+  .crm-dir-label {
+    display: block;
+  }
+}
+@media (max-width: 660px) {
+  .crm-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .crm-dir-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px;
+  }
+  .crm-dir-row > :is(.crm-tags, .crm-dir-next) {
+    grid-column: 1/-1;
+  }
+  .crm-dir-row .crm-tags:empty {
+    display: none;
+  }
+}
