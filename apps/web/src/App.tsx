@@ -5315,14 +5315,10 @@ export function App({
     { view: 'settings', label: adminLabel('settings', locale) },
     { view: 'members', label: adminLabel('members', locale) },
     { view: 'crm', label: locale === 'ar' ? 'إدارة العملاء' : 'Customer hub' },
+    { view: 'woo-plus', label: tr(locale, 'wooPlus.title') },
+    { view: 'finance', label: tr(locale, 'finance.title') },
     { view: 'operations', label: adminLabel('operations', locale) },
-    ...(authUser.role === 'owner'
-      ? [
-          { view: 'woo-plus' as const, label: tr(locale, 'wooPlus.title') },
-          { view: 'finance' as const, label: tr(locale, 'finance.title') },
-          { view: 'users' as const, label: tr(locale, 'userManagement.title') },
-        ]
-      : []),
+    { view: 'users', label: tr(locale, 'userManagement.title') },
   ];
   const viewPermission = (candidate: AppView): AdminPermission | null =>
     ({

@@ -122,13 +122,23 @@ test('managed admins only see allowed navigation and cannot open the users scree
   );
   await page.route('**/api/v1/auth/session', (route) =>
     route.fulfill({
-      json: { user: { ...owner, id: 'lura', role: 'admin', permissions: ['catalog:read'] } },
+      json: {
+        user: {
+          ...owner,
+          id: 'lura',
+          role: 'admin',
+          permissions: ['catalog:read', 'operations:read'],
+        },
+      },
     }),
   );
   await page.goto('/users');
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await expect(page.getByText('You do not have access to this section.')).toBeVisible();
   await expect(page.getByTestId('navigation-users')).toHaveCount(0);
+  await expect(page.getByTestId('navigation-woo-plus')).toHaveCount(0);
+  await expect(page.getByTestId('navigation-finance')).toHaveCount(0);
+  await expect(page.locator('[data-testid="navigation-operations"]:visible')).toHaveCount(1);
   await expect(page.getByTestId('navigation-orders')).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Create manual order', exact: true }),

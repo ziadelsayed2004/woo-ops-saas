@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { AxeBuilder } from '@axe-core/playwright';
 
 test('CodzHub brand follows the saved appearance and reduced-motion preference @a11y', async ({
@@ -58,6 +58,20 @@ async function openWorkspace(page: Page) {
     }),
   );
   await page.goto('/');
+}
+
+async function expectOwnerNavigationOrder(drawer: Locator) {
+  const ids = await drawer
+    .locator('.workspace-shell__navigation-item')
+    .evaluateAll((items) => items.map((item) => item.getAttribute('data-testid')));
+  expect(ids.slice(-6)).toEqual([
+    'navigation-members',
+    'navigation-crm',
+    'navigation-woo-plus',
+    'navigation-finance',
+    'navigation-operations',
+    'navigation-users',
+  ]);
 }
 
 test('mobile header keeps the mark at the outer edge and moves controls into the drawer in both languages', async ({
@@ -177,9 +191,11 @@ test('CodzHub WOO stays visible in the expanded sidebar, compact sidebar and mob
   const brand = sidebar.getByRole('img', { name: 'CodzHub WOO' });
   await expect(brand).toBeVisible();
   await expect(brand.locator('.codzhub-brand__edition')).toHaveText('WOO');
+  await expectOwnerNavigationOrder(sidebar);
 
   await page.getByTestId('sidebar-account-toggle').click();
   await expect(brand).toHaveAttribute('src', '/brand/CodzHub_WOO_32.png');
+  await expectOwnerNavigationOrder(sidebar);
   await expect.poll(() => brand.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(32);
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -193,6 +209,7 @@ test('CodzHub WOO stays visible in the expanded sidebar, compact sidebar and mob
   await menu.click();
   const drawer = page.locator('.workspace-shell__mobile-drawer .MuiDrawer-paper');
   await expect(drawer.getByRole('img', { name: 'CodzHub WOO' })).toBeVisible();
+  await expectOwnerNavigationOrder(drawer);
   await expect(drawer).toHaveCSS('backdrop-filter', 'none');
   await page.keyboard.press('Escape');
   await expect(drawer).toBeHidden();
