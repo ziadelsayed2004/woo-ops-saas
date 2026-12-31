@@ -3,7 +3,7 @@ import { plusDeleteSupport } from '@woo-ops/contracts';
 import { PlusDelete, deleteLabel } from './PlusDelete';
 import { PlusConnection, type ConnectionProps } from './PlusConnection';
 import { useState } from 'react';
-import { Alert, Button, Chip, Paper, Typography } from '@mui/material';
+import { Alert, Button, Chip, Paper, Tooltip, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import Refresh from '@mui/icons-material/Refresh';
 import {
@@ -164,14 +164,18 @@ export function PlusOverview({
             (!q.data.recent.length ? (
               <span>{t.noResults}</span>
             ) : (
-              <ul className="plus-rows">
+              <ul className="plus-rows plus-recent-products">
                 {q.data.recent.map((item) => (
-                  <li className="plus-row" key={item.id}>
-                    <div className="plus-actions">
-                      <Thumbnail item={item.images?.[0]} />
-                      <bdi>{item.name}</bdi>
-                    </div>
-                    <bdi className="plus-figure">{item.sku}</bdi>
+                  <li key={item.id}>
+                    <Thumbnail item={item.images?.[0]} />
+                    <Tooltip describeChild title={item.name}>
+                      <span className="plus-recent-name">
+                        <bdi>{item.name}</bdi>
+                      </span>
+                    </Tooltip>
+                    <Tooltip describeChild title={preview ? '' : item.sku}>
+                      <bdi className="plus-figure">{item.sku}</bdi>
+                    </Tooltip>
                   </li>
                 ))}
               </ul>

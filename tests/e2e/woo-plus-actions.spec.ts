@@ -778,6 +778,54 @@ test('confirmed retry of a failed operation reuses its job history instead of sa
 });
 
 for (const width of [360, 1366]) {
+  test('Arabic overview keeps recent products on one line at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 820 });
+    const { product } = await mockPlus(page, false, undefined, true);
+    product.name =
+      'كتاب الكيمياء للصف الثالث الثانوي – Chemistry Revision Workbook مع نماذج الامتحانات والإجابات النموذجية';
+    product.sku = '106';
+    await page.reload();
+
+    const row = page.locator('.plus-recent-products > li');
+    const name = row.locator('.plus-recent-name');
+    const sku = row.locator('.plus-figure');
+    await expect(name).toHaveText(product.name);
+    await expect(name).toHaveAttribute('title', product.name);
+    await expect(name).toHaveCSS('white-space', 'nowrap');
+    await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(name).toHaveCSS('overflow-x', 'hidden');
+    await expect(sku).toHaveText('106');
+    await row.scrollIntoViewIfNeeded();
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    await expect(sku).toBeInViewport({ ratio: 1 });
+    expect(await name.evaluate((n) => n.scrollWidth > n.clientWidth)).toBeTruthy();
+    expect(await sku.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBeTruthy();
+    const centers = await row
+      .locator(':scope > :is(.plus-thumb, .plus-recent-name, .plus-figure)')
+      .evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { y, height } = node.getBoundingClientRect();
+          return y + height / 2;
+        }),
+      );
+    expect(centers).toHaveLength(3);
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+    expect(
+      await row.evaluate((n) =>
+        [n, n.closest('.plus-card')!, document.documentElement].every(
+          (el) => el.scrollWidth <= el.clientWidth + 1,
+        ),
+      ),
+    ).toBeTruthy();
+    if (process.env.PLUS_SHOTS)
+      await row.locator('..').screenshot({
+        path: 'artifacts/T1008-recent-' + width + '.png',
+        animations: 'disabled',
+      });
+    await name.hover();
+    await expect(page.getByRole('tooltip')).toHaveText(product.name);
+  });
+
   test(
     'Arabic product list separates errors, read-only snapshots and live retry at ' + width,
     async ({ page }) => {
