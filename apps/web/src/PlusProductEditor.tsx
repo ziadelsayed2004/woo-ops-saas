@@ -12,6 +12,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import InfoOutlined from '@mui/icons-material/InfoOutlined';
 import { ImageList, Selector, TermPicker } from './PlusPickers';
 import { usePlus, useQuery, useWrite, type Product, type Variation } from './wooPlus';
 import {
@@ -129,8 +130,7 @@ function TextArea({
         label={label}
         multiline
         inputRef={ref}
-        minRows={3}
-        maxRows={10}
+        rows={5}
         slotProps={{ htmlInput: { maxLength } }}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -410,16 +410,19 @@ function EditProduct({ item, change }: EditProps) {
             options={backorderLabels(t)}
             onChange={(backorders) => change({ backorders })}
           />
-          <div>
-            {item.id > 0 && (
-              <strong>
-                {stockLabels(t)[item.stockStatus] || item.stockStatus}{' '}
-                {item.stockQuantity?.toLocaleString('en-US')}
-              </strong>
-            )}
-            <Typography variant="body2" color="text.secondary">
-              {t.stockHint}
-            </Typography>
+          <div className="plus-editor-stock-note">
+            <InfoOutlined fontSize="small" color="primary" />
+            <div>
+              {item.id > 0 && (
+                <strong>
+                  {stockLabels(t)[item.stockStatus] || item.stockStatus}{' '}
+                  {item.stockQuantity?.toLocaleString('en-US')}
+                </strong>
+              )}
+              <Typography variant="body2" color="text.secondary">
+                {item.id || !item.manageStock ? t.stockMovementHint : t.stockHint}
+              </Typography>
+            </div>
           </div>
         </div>
       </Section>
@@ -542,10 +545,16 @@ function ProductReview({ item, initial }: { item: Product; initial: Product }) {
   );
 }
 
+function withDefaultSlug(product: Product) {
+  return product.slug.trim() ? product : { ...product, slug: product.sku.trim() };
+}
+
 function ProductForm({ snapshot, close }: { snapshot: Product; close: () => void }) {
   const { t, locale } = usePlus();
-  const [initial] = useState(snapshot);
+  const [initial] = useState(() => withDefaultSlug(snapshot));
   const [item, setItem] = useState(initial);
+  // Keep saved and hand-edited URLs stable, including across review and back.
+  const autoSlug = useRef(!snapshot.slug.trim());
   const [review, setReview] = useState(false);
   const [error, setError] = useState('');
   const mutation = useWrite();
@@ -554,11 +563,13 @@ function ProductForm({ snapshot, close }: { snapshot: Product; close: () => void
     if (!mutation.busy && (!changed || window.confirm(t.discard))) close();
   };
   const handleReview = () => {
-    const validation = validateProduct(item, t);
-    if (validation || !changed) {
+    const draft = withDefaultSlug(item);
+    const validation = validateProduct(draft, t);
+    if (validation || JSON.stringify(draft) === JSON.stringify(snapshot)) {
       setError(validation || t.noChange);
       return;
     }
+    setItem(draft);
     setError('');
     setReview(true);
   };
@@ -579,12 +590,17 @@ function ProductForm({ snapshot, close }: { snapshot: Product; close: () => void
       </PlusDialogTitle>
       <DialogContent key={review ? 'review' : 'edit'} className="plus-editor-body">
         {review ? (
-          <ProductReview item={item} initial={initial} />
+          <ProductReview item={item} initial={snapshot} />
         ) : (
           <EditProduct
             item={item}
             change={(patch) => {
-              setItem((prev) => ({ ...prev, ...patch }));
+              if (patch.slug !== undefined) autoSlug.current = !patch.slug.trim();
+              const updates =
+                patch.sku !== undefined && autoSlug.current
+                  ? { ...patch, slug: patch.sku.trim() }
+                  : patch;
+              setItem((prev) => ({ ...prev, ...updates }));
               setError('');
             }}
           />

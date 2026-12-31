@@ -1262,6 +1262,7 @@
     "featured": "Featured product",
     "stockStatus": "Stock status",
     "manageStock": "Manage stock",
+    "stockMovementHint": "Receive and withdraw units in Stock management.",
     "stockHint": "New managed products start at zero. Receive and withdraw units in Stock management.",
     "backordersSetting": "Allow backorders",
     "notify": "Yes, notify customers",

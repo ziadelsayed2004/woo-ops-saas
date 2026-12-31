@@ -101,7 +101,23 @@ export function TermPicker({
       isOptionEqualToValue={(a, b) => a.id === b.id}
       noOptionsText={query.error || t.noResults}
       onChange={(_, next) => onChange(Array.isArray(next) ? next : next ? [next] : [])}
-      renderInput={(params) => <TextField {...params} label={label || t[resource]} />}
+      renderInput={({ InputProps, ...params }) => (
+        <TextField
+          {...params}
+          label={label || t[resource]}
+          slotProps={{
+            input: {
+              ...InputProps,
+              startAdornment:
+                multiple && InputProps.startAdornment ? (
+                  <div className="plus-term-selections">{InputProps.startAdornment}</div>
+                ) : (
+                  InputProps.startAdornment
+                ),
+            },
+          }}
+        />
+      )}
     />
   );
 }

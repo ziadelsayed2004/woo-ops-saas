@@ -7,6 +7,23 @@
 .plus-dialog .MuiAutocomplete-inputRoot .MuiChip-root {
   max-inline-size: calc(100% - 12px);
 }
+.plus-term-selections {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+.plus-term-selections .MuiChip-root.MuiAutocomplete-tag {
+  flex: none;
+  margin: 0;
+}
+[dir='rtl'] .plus-term-selections .MuiChip-deleteIcon {
+  margin-inline: -4px 4px;
+}
 .plus-dialog .MuiSelect-select.MuiInputBase-input {
   white-space: normal;
   overflow-wrap: anywhere;

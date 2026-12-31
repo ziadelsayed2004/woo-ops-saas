@@ -24,6 +24,7 @@ async function mockPlus(page: Page, locked = false, setup?: PlusSetupInfo, arabi
     version: 'first',
     name: 'Chemistry',
     sku: 'CHM',
+    slug: 'chemistry-book',
     stockQuantity: 7,
     stockStatus: 'instock',
     regularPrice: '80',
@@ -263,6 +264,7 @@ async function mockPlus(page: Page, locked = false, setup?: PlusSetupInfo, arabi
     writes,
     inquiries,
     term,
+    product,
     failNext: () => {
       failNext = true;
     },
@@ -425,6 +427,53 @@ test('Plus preview exposes only two checkout plans and unlocks with a six-digit 
   expect(calls).toContain('lock');
 });
 
+test('an existing product without a slug suggests its SKU and shows the change for review', async ({
+  page,
+}) => {
+  const { product, writes } = await mockPlus(page);
+  product.slug = '';
+  await page.getByTestId('plus-tab-products').click();
+  await page
+    .getByRole('row')
+    .filter({ hasText: product.name })
+    .getByRole('button', { name: 'Edit' })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('textbox', { name: 'Slug' })).toHaveValue(product.sku);
+  await dialog.getByTestId('plus-save').click();
+  await expect(dialog.getByRole('row').filter({ hasText: 'Slug' })).toContainText(product.sku);
+  expect(writes).toHaveLength(0);
+});
+
+test('product slug follows the SKU until customized and survives review', async ({ page }) => {
+  const { writes } = await mockPlus(page);
+  await page.getByRole('button', { name: 'Add product', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const sku = dialog.getByRole('textbox', { name: 'SKU' });
+  const slug = dialog.getByRole('textbox', { name: 'Slug' });
+  await dialog.getByRole('textbox', { name: 'Product name' }).fill('Workbook');
+  await sku.fill(' 0012 ');
+  await expect(slug).toHaveValue('0012');
+  await sku.fill('0013');
+  await expect(slug).toHaveValue('0013');
+  await slug.fill('custom');
+  await slug.clear();
+  await dialog.getByTestId('plus-save').click();
+  const slugRow = dialog.getByRole('row').filter({ hasText: 'Slug' });
+  await expect(slugRow).toContainText('0013');
+  await dialog.getByRole('button', { name: 'Back to edit' }).click();
+  await slug.fill('my-workbook');
+  await dialog.getByTestId('plus-save').click();
+  await expect(slugRow).toContainText('my-workbook');
+  await dialog.getByRole('button', { name: 'Back to edit' }).click();
+  await sku.fill('0014');
+  await expect(slug).toHaveValue('my-workbook');
+  await dialog.getByTestId('plus-save').click();
+  await dialog.getByTestId('plus-confirm').click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes[0]?.data).toMatchObject({ sku: '0014', slug: 'my-workbook' });
+});
+
 test('owner confirms a draft then reviews a published edit using its original version', async ({
   page,
 }) => {
@@ -464,6 +513,7 @@ test('owner confirms a draft then reviews a published edit using its original ve
     data: {
       name: 'Biology',
       sku: 'BIO',
+      slug: 'BIO',
       regularPrice: '100',
       salePrice: '85',
       imageIds: [4],
@@ -479,6 +529,8 @@ test('owner confirms a draft then reviews a published edit using its original ve
     .getByRole('button', { name: 'Edit' })
     .click();
   await expect(dialog.getByRole('checkbox', { name: 'Manage stock' })).toBeDisabled();
+  await dialog.getByRole('textbox', { name: 'SKU' }).fill('CHM-2');
+  await expect(dialog.getByRole('textbox', { name: 'Slug' })).toHaveValue('chemistry-book');
   await dialog.getByRole('textbox', { name: 'Product name' }).fill('Chemistry 2');
   await review.click();
   const diff = dialog.getByRole('row').filter({ hasText: 'Product name' });
@@ -490,7 +542,13 @@ test('owner confirms a draft then reviews a published edit using its original ve
   await expect(page.getByRole('row').filter({ hasText: 'Chemistry 2' })).toBeVisible();
   expect(writes[2]).toMatchObject({
     resource: 'products',
-    data: { id: 45, version: 'first', status: 'publish', name: 'Chemistry 2' },
+    data: {
+      id: 45,
+      version: 'first',
+      status: 'publish',
+      name: 'Chemistry 2',
+      slug: 'chemistry-book',
+    },
   });
   expect(writes[2]!.data).not.toHaveProperty('stockQuantity');
   expect(writes[2]!.data).not.toHaveProperty('stockStatus');
@@ -628,6 +686,7 @@ test('variable product review rejects duplicate SKUs and saves the chosen option
     resource: 'products',
     data: {
       sku: 'M-1',
+      slug: 'M-1',
       type: 'variable',
       attributes: [{ name: 'Cover', variation: true, options: ['Paperback', 'Hardcover'] }],
       variations: [
@@ -864,6 +923,81 @@ test('deletion failures show next steps and history retries require fresh confir
   expect(writes).toHaveLength(1);
 });
 
+async function checkProductLayout(page: Page, term: Term) {
+  const editor = page.locator('.plus-editor-body');
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+
+  const stock = editor.locator('.plus-editor-stock');
+  const note = stock.locator('.plus-editor-stock-note');
+  await expect(note).toBeVisible();
+  const hint = (await note.boundingBox())!;
+  const setting = (await stock.getByRole('combobox').boundingBox())!;
+  if (page.viewportSize()!.width < 600)
+    expect(hint.y).toBeGreaterThanOrEqual(setting.y + setting.height);
+  else
+    expect(Math.max(hint.y, setting.y)).toBeLessThan(
+      Math.min(hint.y + hint.height, setting.y + setting.height),
+    );
+
+  const choices = [1, 2, 3].map((id) => ({
+    ...term,
+    id,
+    name: 'الصف الثاني الثانوي – English language revision workbook ' + id,
+  }));
+  await page.route(/\/api\/v1\/woo-plus\/(categories|authors|brands)\?/, (route) =>
+    route.fulfill({ json: paged(choices) }),
+  );
+  const terms = editor.locator('.plus-editor-terms');
+  const pickers = terms.locator('.MuiAutocomplete-root');
+  await expect(pickers).toHaveCount(3);
+  const fullWidth = await terms.evaluate((node) => node.clientWidth);
+  for (const picker of await pickers.all()) {
+    const input = picker.getByRole('combobox');
+    const before = (await picker.boundingBox())!;
+    expect(before.width).toBeGreaterThanOrEqual(fullWidth - 1);
+    for (const { name } of choices) {
+      await input.press('ArrowDown');
+      await page.getByRole('option', { name, exact: true }).click();
+    }
+    await expect(picker.locator('.MuiChip-root')).toHaveCount(choices.length);
+    await expect(input).toBeFocused();
+    expect(Math.abs((await picker.boundingBox())!.height - before.height)).toBeLessThanOrEqual(1);
+    const scrolled = await picker.locator('.plus-term-selections').evaluate((node) => {
+      node.scrollLeft =
+        getComputedStyle(node).direction === 'rtl' ? -node.scrollWidth : node.scrollWidth;
+      return Math.abs(node.scrollLeft);
+    });
+    expect(scrolled).toBeGreaterThan(0);
+    await input.press('Backspace');
+    await expect(picker.locator('.MuiChip-root')).toHaveCount(choices.length - 1);
+  }
+
+  const descriptions = editor.locator('.plus-editor-description').getByRole('textbox');
+  await expect(descriptions).toHaveCount(2);
+  for (const box of await descriptions.all()) {
+    const emptyHeight = await box.evaluate((node) => node.clientHeight);
+    await box.fill('محتويات الباكدج • Revision exercises\n'.repeat(50));
+    await expect(box).toHaveCSS('overflow-y', /auto|scroll/);
+    const height = await box.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+      return { visible: node.clientHeight, scrolled: node.scrollTop };
+    });
+    expect(height.visible).toBe(emptyHeight);
+    expect(height.scrolled).toBeGreaterThan(0);
+  }
+  expect(
+    await editor
+      .locator(
+        '.plus-editor-stock,.plus-editor-terms,.MuiAutocomplete-root,.plus-editor-description',
+      )
+      .evaluateAll((nodes) =>
+        nodes
+          .filter((node) => node.scrollWidth > node.clientWidth + 1)
+          .map((node) => node.className),
+      ),
+  ).toEqual([]);
+}
+
 for (const [width, height, arabic, theme] of [
   [360, 740, true, 'light'],
   [390, 844, false, 'dark'],
@@ -876,9 +1010,9 @@ for (const [width, height, arabic, theme] of [
     async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript((mode) => localStorage.setItem('codzhub-ops-theme', mode), theme);
-      const { writes } = await mockPlus(page, false, undefined, arabic);
+      const { writes, term } = await mockPlus(page, false, undefined, arabic);
       const dialog = page.getByRole('dialog').last();
-      const fit = async (name: string) => {
+      const fit = async (name: string, task = 'T0997') => {
         await expect(dialog).toBeVisible();
         await expect(dialog.locator('.MuiDialogActions-root')).toBeInViewport({ ratio: 0.98 });
         await expect(dialog.locator('.MuiDialogTitle-root')).toBeInViewport();
@@ -900,7 +1034,7 @@ for (const [width, height, arabic, theme] of [
           }),
         ).toBeTruthy();
         await page.screenshot({
-          path: 'artifacts/T0997-' + name + '-' + width + '.png',
+          path: 'artifacts/' + task + '-' + name + '-' + width + '.png',
           animations: 'disabled',
         });
       };
@@ -908,6 +1042,12 @@ for (const [width, height, arabic, theme] of [
       await page.getByTestId('plus-new-product').click();
       await dialog.getByRole('textbox', { name: 'SKU' }).fill('BOOK-12');
       await fit('product');
+      await checkProductLayout(page, term);
+      await fit('product-filled', 'T1006');
+      await dialog
+        .locator('.plus-editor-stock')
+        .evaluate((node) => node.scrollIntoView({ block: 'start' }));
+      await fit('stock-and-terms', 'T1006');
       await dialog
         .getByRole('button', { name: arabic ? 'اختيار صورة' : 'Choose image' })
         .first()

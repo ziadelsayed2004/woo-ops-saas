@@ -33,8 +33,28 @@
 .plus-editor-stock {
   display: grid;
   grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr);
-  align-items: center;
+  align-items: end;
   gap: 10px 16px;
+}
+.plus-editor-stock-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 40px;
+  padding: 8px 12px;
+  background-color: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.plus-editor-stock-note strong {
+  font-size: 0.875rem;
+}
+.plus-editor-description textarea:not([aria-hidden='true']) {
+  resize: none;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 .plus-editor-description {
   gap: 4px;
@@ -53,8 +73,18 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
 }
-.plus-editor-details,
-.plus-editor-terms {
+.plus-form.plus-editor-terms {
+  grid-template-columns: minmax(0, 1fr);
+}
+.plus-editor-terms .MuiAutocomplete-inputRoot.MuiOutlinedInput-root {
+  flex-wrap: nowrap;
+  block-size: 46px;
+  padding-inline-end: 64px !important;
+}
+.plus-editor-terms .MuiAutocomplete-inputRoot .MuiAutocomplete-input {
+  min-inline-size: 64px;
+}
+.plus-editor-details {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .plus-editor-pricing {
@@ -79,7 +109,6 @@
   .plus-editor-details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .plus-editor-terms,
   .plus-editor-stock {
     grid-template-columns: minmax(0, 1fr);
   }
