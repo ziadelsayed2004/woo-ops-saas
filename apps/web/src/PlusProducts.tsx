@@ -14,6 +14,7 @@ import {
   Typography,
 } from '@mui/material';
 import Add from '@mui/icons-material/Add';
+import OpenInNew from '@mui/icons-material/OpenInNew';
 import {
   count,
   listPath,
@@ -25,7 +26,7 @@ import {
   type ProductRow,
   type Term,
 } from './wooPlus';
-import { statusLabels, stockLabels } from './plusProduct';
+import { statusLabels, stockLabels, storefrontProductUrl } from './plusProduct';
 import { Pager, QueryState, Thumbnail } from './PlusCommon';
 import { Selector, TermPicker } from './PlusPickers';
 const PlusProductEditor = lazy(() =>
@@ -70,11 +71,38 @@ function amount(value: string) {
   return BigInt(whole).toLocaleString('en-US') + (decimals ? '.' + decimals : '');
 }
 
+function ProductName({ item, storeUrl }: { item: ProductRow; storeUrl: string | undefined }) {
+  const { t } = usePlus();
+  const href = storefrontProductUrl(storeUrl, item);
+  return (
+    <td className="plus-wrap">
+      <strong>
+        <bdi>{item.name}</bdi>
+      </strong>
+      {href && (
+        <div>
+          <a
+            className="plus-storefront-link"
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={t.viewProduct + ' ' + item.name}
+          >
+            {t.viewProduct} <OpenInNew fontSize="inherit" />
+          </a>
+        </div>
+      )}
+    </td>
+  );
+}
+
 export function PlusProducts({
   create,
   initialFilter,
+  storeUrl,
 }: {
   create: boolean;
+  storeUrl: string | undefined;
   initialFilter?: { resource: 'categories' | 'authors' | 'brands'; item: Term } | undefined;
 }) {
   const { t, preview, onPlans } = usePlus();
@@ -270,11 +298,7 @@ export function PlusProducts({
               <tbody>
                 {query.data.items.map((item) => (
                   <tr key={item.id}>
-                    <td className="plus-wrap">
-                      <strong>
-                        <bdi>{item.name}</bdi>
-                      </strong>
-                    </td>
+                    <ProductName item={item} storeUrl={storeUrl} />
                     {selected.map((c) => (
                       <td
                         key={c}

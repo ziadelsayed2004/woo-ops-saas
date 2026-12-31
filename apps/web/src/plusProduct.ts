@@ -1,5 +1,24 @@
 import type { Product, PlusCopy, Variation, Term, Media } from './wooPlus';
 
+export function storefrontProductUrl(
+  storeUrl: string | undefined,
+  item: Pick<Product, 'id' | 'status'>,
+): string | undefined {
+  if (!storeUrl || item.status !== 'publish' || !Number.isSafeInteger(item.id) || item.id <= 0)
+    return;
+  try {
+    const url = new URL(storeUrl);
+    if (url.protocol !== 'https:' || url.username || url.password) return;
+    // Let WordPress resolve the permalink, including custom product bases and subdirectory stores.
+    if (!url.pathname.endsWith('/')) url.pathname += '/';
+    url.search = '?post_type=product&p=' + item.id;
+    url.hash = '';
+    return url.href;
+  } catch {
+    return;
+  }
+}
+
 export function blankProduct(): Product {
   return {
     id: 0,
@@ -7,7 +26,7 @@ export function blankProduct(): Product {
     sku: '',
     version: '',
     slug: '',
-    status: 'draft',
+    status: 'publish',
     type: 'simple',
     regularPrice: '',
     salePrice: '',

@@ -280,6 +280,52 @@ const stores: [Store, Store] = [
   { id: 'store-2', storeUrl: 'https://sandbox.test/shop' },
 ];
 
+for (const arabic of [true, false]) {
+  test(
+    'Published product opens the connected storefront in a new tab ' + (arabic ? 'ar' : 'en'),
+    async ({ page }) => {
+      const width = arabic ? 360 : 1366;
+      await page.setViewportSize({ width, height: 820 });
+      const { writes, product } = await mockPlus(
+        page,
+        false,
+        { source: 'saved', connections: stores, connectionId: 'store-2' },
+        arabic,
+      );
+      await page.getByTestId('plus-tab-products').click();
+      const row = page.getByRole('row').filter({ hasText: 'Chemistry' });
+      const link = row.getByRole('link', {
+        name: arabic ? 'عرض المنتج Chemistry' : 'View product Chemistry',
+      });
+      const url = 'https://sandbox.test/shop/?post_type=product&p=45';
+      await expect(link).toHaveAttribute('href', url);
+      await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      await link.scrollIntoViewIfNeeded();
+      await expect(link).toBeInViewport();
+      if (process.env.PLUS_SHOTS)
+        await page.screenshot({
+          path: 'artifacts/T1007-products-' + width + '.png',
+          animations: 'disabled',
+        });
+      await page
+        .context()
+        .route('https://sandbox.test/**', (route) =>
+          route.fulfill({ contentType: 'text/html', body: '<h1>Chemistry</h1>' }),
+        );
+      const [other] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+      await expect(other).toHaveURL(url);
+      await other.close();
+      await expect(page.getByTestId('plus-tab-products')).toHaveAttribute('aria-selected', 'true');
+      product.status = 'draft';
+      await page.getByTestId('plus-tab-overview').click();
+      await page.getByTestId('plus-tab-products').click();
+      await expect(row).toBeVisible();
+      await expect(row.getByRole('link')).toHaveCount(0);
+      expect(writes).toEqual([]);
+    },
+  );
+}
+
 test('Plus setup after PIN verifies the selected store and clears keys on failure and success', async ({
   page,
 }) => {
@@ -432,6 +478,7 @@ test('an existing product without a slug suggests its SKU and shows the change f
 }) => {
   const { product, writes } = await mockPlus(page);
   product.slug = '';
+  product.status = 'draft';
   await page.getByTestId('plus-tab-products').click();
   await page
     .getByRole('row')
@@ -439,9 +486,11 @@ test('an existing product without a slug suggests its SKU and shows the change f
     .getByRole('button', { name: 'Edit' })
     .click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('combobox', { name: /Status/ })).toHaveText('Draft');
   await expect(dialog.getByRole('textbox', { name: 'Slug' })).toHaveValue(product.sku);
   await dialog.getByTestId('plus-save').click();
   await expect(dialog.getByRole('row').filter({ hasText: 'Slug' })).toContainText(product.sku);
+  await expect(dialog.getByTestId('plus-confirm')).toHaveText('Confirm and save');
   expect(writes).toHaveLength(0);
 });
 
@@ -452,6 +501,7 @@ test('product slug follows the SKU until customized and survives review', async 
   const sku = dialog.getByRole('textbox', { name: 'SKU' });
   const slug = dialog.getByRole('textbox', { name: 'Slug' });
   await dialog.getByRole('textbox', { name: 'Product name' }).fill('Workbook');
+  await dialog.getByRole('textbox', { name: 'Regular price' }).fill('90');
   await sku.fill(' 0012 ');
   await expect(slug).toHaveValue('0012');
   await sku.fill('0013');
@@ -469,14 +519,14 @@ test('product slug follows the SKU until customized and survives review', async 
   await sku.fill('0014');
   await expect(slug).toHaveValue('my-workbook');
   await dialog.getByTestId('plus-save').click();
+  await expect(dialog.getByTestId('plus-confirm')).toHaveText('Confirm and publish');
+  expect(writes).toHaveLength(0);
   await dialog.getByTestId('plus-confirm').click();
   await expect(dialog).toHaveCount(0);
-  expect(writes[0]?.data).toMatchObject({ sku: '0014', slug: 'my-workbook' });
+  expect(writes[0]?.data).toMatchObject({ sku: '0014', slug: 'my-workbook', status: 'publish' });
 });
 
-test('owner confirms a draft then reviews a published edit using its original version', async ({
-  page,
-}) => {
+test('new products default to published, but the owner can choose a draft', async ({ page }) => {
   const { calls, writes, dropNext } = await mockPlus(page);
   await page.getByTestId('plus-tab-products').click();
   await page.getByTestId('plus-new-product').click();
@@ -487,6 +537,14 @@ test('owner confirms a draft then reviews a published edit using its original ve
   await expect(dialog.getByText('Enter a product name and SKU.')).toBeVisible();
   await dialog.getByRole('textbox', { name: 'Product name' }).fill('Biology');
   await dialog.getByRole('textbox', { name: 'SKU' }).fill('BIO');
+  const status = dialog.getByRole('combobox', { name: /Status/ });
+  await expect(status).toHaveText('Published');
+  await review.click();
+  await expect(dialog.getByRole('alert')).toContainText('Enter a valid price.');
+  await expect(confirm).toHaveCount(0);
+  await status.click();
+  await page.getByRole('option', { name: 'Draft' }).click();
+  await expect(status).toHaveText('Draft');
   await dialog.getByRole('textbox', { name: 'Regular price' }).fill('100');
   await dialog.getByRole('textbox', { name: 'Sale price' }).fill('130');
   await review.click();
@@ -674,11 +732,11 @@ test('variable product review rejects duplicate SKUs and saves the chosen option
   await page.getByRole('option', { name: 'Paperback' }).click();
   const sku = dialog.getByRole('textbox', { name: 'SKU' }).last();
   await sku.fill('M-1');
+  await dialog.getByRole('textbox', { name: 'Regular price' }).fill('68.5');
   await dialog.getByTestId('plus-save').click();
   await expect(dialog.getByText(/Check variation prices/)).toBeVisible();
   expect(writes).toHaveLength(0);
   await sku.fill('M-1-P');
-  await dialog.getByRole('textbox', { name: 'Regular price' }).fill('68.5');
   await dialog.getByTestId('plus-save').click();
   await dialog.getByTestId('plus-confirm').click();
   await expect(dialog).toHaveCount(0);
@@ -687,6 +745,7 @@ test('variable product review rejects duplicate SKUs and saves the chosen option
     data: {
       sku: 'M-1',
       slug: 'M-1',
+      status: 'publish',
       type: 'variable',
       attributes: [{ name: 'Cover', variation: true, options: ['Paperback', 'Hardcover'] }],
       variations: [
@@ -705,6 +764,7 @@ test('confirmed retry of a failed operation reuses its job history instead of sa
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: 'Product name' }).fill('History');
   await dialog.getByRole('textbox', { name: 'SKU' }).fill('HIS');
+  await dialog.getByRole('textbox', { name: 'Regular price' }).fill('99');
   await dialog.getByTestId('plus-save').click();
   failNext();
   await dialog.getByTestId('plus-confirm').click();

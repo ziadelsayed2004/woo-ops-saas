@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   blankProduct,
+  storefrontProductUrl,
   blankVariation,
   productPayload,
   validateProduct,
@@ -10,10 +11,31 @@ import { validateImage } from '../src/plusFiles.ts';
 import catalog from '../src/locales/en.json' with { type: 'json' };
 
 const t = catalog.wooPlus;
+test('Storefront links use the connected store path and a published product ID', () => {
+  const item = { id: 45, status: 'publish' };
+  assert.equal(
+    storefrontProductUrl('https://sandbox.test/shop?old=1#top', item),
+    'https://sandbox.test/shop/?post_type=product&p=45',
+  );
+  assert.equal(
+    storefrontProductUrl('https://sandbox.test/', item),
+    'https://sandbox.test/?post_type=product&p=45',
+  );
+  for (const url of [undefined, '', 'bad url', 'javascript:void(0)', 'https://user@store.test/'])
+    assert.equal(storefrontProductUrl(url, item), undefined);
+  for (const status of ['draft', 'pending', 'private', 'unknown'])
+    assert.equal(storefrontProductUrl('https://store.test/', { ...item, status }), undefined);
+  for (const id of [0, -1, 4.5, NaN])
+    assert.equal(storefrontProductUrl('https://store.test/', { ...item, id }), undefined);
+});
+
 const simple = () => ({ ...blankProduct(), name: 'Physics', sku: 'PHY-1' });
 test('Plus requires identity, verifies decimal precision, scheduled discounts and pricing on publish', () => {
   const item = simple();
   assert.equal(validateProduct(blankProduct(), t), t.required);
+  assert.equal(item.status, 'publish');
+  assert.equal(productPayload(item).status, 'publish');
+  item.status = 'draft';
   assert.equal(validateProduct(item, t), null);
   item.status = 'publish';
   assert.equal(validateProduct(item, t), t.priceError);

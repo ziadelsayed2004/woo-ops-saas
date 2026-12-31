@@ -276,7 +276,17 @@ function PlusManager({
           ) : (
             renderInventory({ grant, onLocked })
           ))}
-        {tab === 'products' && <PlusProducts create={create} initialFilter={initialFilter} />}
+        {tab === 'products' && (
+          <PlusProducts
+            create={create}
+            initialFilter={initialFilter}
+            storeUrl={
+              preview
+                ? undefined
+                : setup?.connections.find((c) => c.id === setup.connectionId)?.storeUrl
+            }
+          />
+        )}
         {(tab === 'categories' || tab === 'authors' || tab === 'brands') && (
           <PlusTerms
             key={tab}

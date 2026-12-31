@@ -25,6 +25,20 @@
   min-inline-size: 220px;
   line-height: 1.65;
 }
+.plus-storefront-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 28px;
+  color: var(--primary);
+  font-size: 0.85rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+.plus-storefront-link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .plus-products .plus-thumb img {
   object-fit: contain;
 }
